@@ -365,6 +365,9 @@ pub mod code {
     /// `optional` before what is not a call of a game function (`optional MR::f(..)`, `optional obj.f(..)`): only a
     /// game function's row can be missing from a game.
     pub const OPTIONAL_NOT_GAME_CALL: u16 = 162;
+    /// M-123: the game reads `{field}` without testing it for none: a write takes a `{expected}`; clearing it on
+    /// purpose is an `extern c fn`'s.
+    pub const FIELD_TAKES_SOME: u16 = 163;
     /// The back end does not write `{what}` yet; the build stops here rather than guess.
     pub const BACKEND_NOT_YET: u16 = 800;
 
@@ -528,6 +531,7 @@ pub mod code {
         MATCH_TOO_LARGE,
         TASK_VAR_PARAM,
         OPTIONAL_NOT_GAME_CALL,
+        FIELD_TAKES_SOME,
         BACKEND_NOT_YET,
     ];
 
