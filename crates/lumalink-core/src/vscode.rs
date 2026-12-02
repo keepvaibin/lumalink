@@ -242,4 +242,41 @@ mod tests {
             assert!(f.is_absolute(), "{}", f.display());
         }
     }
+
+    /// installer/vsix.py writes the extension's own name and description into the .vsix's manifest (what VS Code's
+    /// list of extensions shows), each `%key%` of package.json replaced by package.nls.json's text, as Visual Studio
+    /// Code's own packer does; a key package.nls.json does not have stops the packing (it wrote `%description%`).
+    #[test]
+    fn the_vsix_manifest_has_the_extensions_own_words() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let dir = tempfile::tempdir().unwrap();
+        let pack = |script: &std::path::Path, out: &std::path::Path| {
+            std::process::Command::new(python).arg("-I").arg(script).arg(out).output().unwrap_or_else(|e| panic!("{python} (installer/vsix.py needs it): {e}"))
+        };
+        let out = dir.path().join("l.vsix");
+        let made = pack(&repo.join("installer").join("vsix.py"), &out);
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let manifest = String::from_utf8(crate::luma_file::read_entry(&out, "extension.vsixmanifest").unwrap()).unwrap();
+        let nls: serde_json::Value = serde_json::from_slice(&std::fs::read(repo.join("editors/vscode/package.nls.json")).unwrap()).unwrap();
+        let description = nls["description"].as_str().unwrap();
+        let escaped = description.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        assert!(manifest.contains(&format!("<Description xml:space=\"preserve\">{escaped}</Description>")), "{manifest}");
+        assert!(manifest.contains("<DisplayName>LumaScript</DisplayName>"), "{manifest}");
+        assert!(!manifest.contains('%'), "a key left in:\n{manifest}");
+        // A copy of the packer and the extension whose package.nls.json lacks the description: refused, nothing made.
+        let copy = dir.path().join("copy");
+        std::fs::create_dir_all(copy.join("installer")).unwrap();
+        std::fs::copy(repo.join("installer/vsix.py"), copy.join("installer/vsix.py")).unwrap();
+        let vscode = copy.join("editors").join("vscode");
+        std::fs::create_dir_all(&vscode).unwrap();
+        std::fs::copy(repo.join("editors/vscode/package.json"), vscode.join("package.json")).unwrap();
+        let mut lacking = nls.clone();
+        lacking.as_object_mut().unwrap().remove("description");
+        std::fs::write(vscode.join("package.nls.json"), serde_json::to_vec(&lacking).unwrap()).unwrap();
+        let out = dir.path().join("lacking.vsix");
+        let made = pack(&copy.join("installer").join("vsix.py"), &out);
+        assert!(!made.status.success() && String::from_utf8_lossy(&made.stderr).contains("%description%"), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(!out.exists());
+    }
 }
