@@ -5,11 +5,16 @@
 //! runs of blank lines become one, the file has none at its start or end, ends in one line end, and every line end is
 //! LF. Strings and comments are never changed inside; a line that starts inside a block comment keeps its own
 //! leading spaces. What the formatter writes reads to the same tokens as what it read, and formatting it again
-//! changes nothing.
+//! changes nothing. A line nested deeper than [`crate::MAX_DEPTH`] (text the compiler refuses, S0022) stands at that
+//! depth's indent, so no line starts further in than [`MOST_INDENT`] whatever the text: indenting each of 20 000 nested
+//! blocks four further wrote gigabytes.
 
 use crate::lex::{is_word, CONTINUES, OPERATORS};
 
 const INDENT: usize = 4;
+
+/// The furthest in a code line starts: [`crate::MAX_DEPTH`] brackets' indent.
+const MOST_INDENT: usize = crate::MAX_DEPTH as usize * INDENT;
 
 /// The last token of a line as far as the next line cares: whether the statement goes on past the line end.
 #[derive(Clone, Copy, PartialEq)]
@@ -109,7 +114,7 @@ fn indent_of(chars: &[char], state: &State, last: Last) -> usize {
     if ends_statements && matches!(last, Last::GoesOn | Last::Member) && !starts_word(chars, "else") {
         indent += INDENT;
     }
-    indent
+    indent.min(MOST_INDENT)
 }
 
 fn starts_word(chars: &[char], word: &str) -> bool {
