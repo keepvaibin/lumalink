@@ -2,6 +2,8 @@
 //! tests/data/svc are copied from the SDK as they are (luma_services.h, luma_time.h,
 //! luma_system.h, luma_mods.h, luma_content.h, luma_content_fx.h).
 
+mod common;
+
 use lumascript::svc::{case_name, Face, Gives, Header, ParamWhy, SParam, STy, Services, Shape, Unfit, CT};
 
 fn header(name: &str) -> Header {
@@ -373,7 +375,7 @@ fn enum_values_fold_and_sections_carry_statuses() {
 /// are 32 faces with no error: a header the reader refuses takes its services away from every script.
 #[test]
 fn every_sdk_header_reads() {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("the SDK's headers are not read: LUMA_SDK is not set");
         return;
     };

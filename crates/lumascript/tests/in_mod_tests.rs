@@ -2,6 +2,8 @@
 //! the plain tests run from `luma_tests` with no game (a host as LumaLink's runner is), and the game tests one after
 //! another from start, each saying its end as a fact. Built and run with clang against the SDK (`LUMA_SDK`).
 
+mod common;
+
 use luma_validate::names::Types;
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::emit;
@@ -15,7 +17,7 @@ fn game() -> Game {
     let mut functions: HashMap<String, Vec<(String, bool)>> = HashMap::new();
     functions.entry("MR::isPlayerDead".to_string()).or_default().push(("bool()".to_string(), false));
     let mut game = Game::new(functions, Some(Types::from_json(GAME.as_bytes()).unwrap()));
-    if let Some(sdk) = std::env::var_os("LUMA_SDK") {
+    if let Some(sdk) = common::sdk() {
         let mut headers = std::collections::BTreeMap::new();
         for e in std::fs::read_dir(&sdk).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -52,7 +54,7 @@ fn files(text: &str, tests: bool) -> Vec<(String, String)> {
 
 /// The program's test build linked as a library and run by `host` (C): its exit code and its lines. None without the SDK.
 fn run(name: &str, text: &str, host: &str) -> Option<(i32, Vec<String>)> {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("not run: LUMA_SDK is not set");
         return None;
     };

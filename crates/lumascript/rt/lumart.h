@@ -253,6 +253,17 @@ static inline void lm_cp_lumart_fn(lumart_fn* d, lumart_fn s) {
    script error, said in its maker's log): `out` holds what it had, zero as the caller made it unless written. */
 int32_t lumart_call_other(lumart_fn f, void* const* argv, void* out);
 
+/* M-136: a function value another mod made that reaches a library (a parameter or a field of one, copied by the
+   export's lm_in_<n>) is held through a proxy: a block of the library's own whose entry calls the maker's value while
+   that mod runs. When the maker stops, the loader calls the library's dependent_gone, which gives each such value back
+   (lumart_fns_gone); the proxy then runs nothing, and its call reports "did not run" (as lumart_call_other's for a
+   maker that is off). The library may keep the proxy in any list: no call and no drop reaches the stopped mod's code or
+   memory. A mod with no exports (lumart_is_library 0) is no one's library and takes the value itself.
+   lumart_fn_in: `*d` = `s` held so (a value this mod made is taken as it is); 0, or 1 when no memory is left (S0911). */
+extern uint8_t lumart_is_library;
+int32_t lumart_fn_in(lumart_fn* d, lumart_fn s, const char* file, uint32_t line);
+void lumart_fns_gone(const LumaMod* maker);
+
 /* LumaScript's `can(F)`: LumaCore.can_call of each row slot (0 for a null slot, or a kernel without it). */
 uint8_t lumart_can_call(const LumaFunction* f);
 /* Whether the set `name` holds now (LumaCore.holds): 1, 0, or -1 for a kernel without it or no such set. The

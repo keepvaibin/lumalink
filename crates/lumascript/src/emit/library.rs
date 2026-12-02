@@ -210,7 +210,8 @@ impl Gen<'_> {
                 // A text row made before the game's messages exist stays a row (lumart_text_cross); JSON is copied.
                 Ty::Text => b.push_str("    return lumart_text_cross(d, *s, f, l);\n"),
                 Ty::Json => b.push_str("    return lumart_text_make(d, lumart_text_p(*s), lumart_text_n(*s), f, l);\n"),
-                Ty::Fn(..) => b.push_str("    *d = *s;\n    lm_ret_lumart_fn(d);\n    return 0;\n"),
+                // Shared, its count taken; in a library, held through a proxy its maker's stop revokes (M-136).
+                Ty::Fn(..) => b.push_str("    return lumart_fn_in(d, *s, f, l);\n"),
                 // Bytes (a waited request's data, a library's): a block of this mod's own, the bytes copied.
                 Ty::Bytes => b.push_str(
                     "    const uint64_t n = lumart_list_n(*s);\n    if (n == 0) return 0;\n    if (lumart_list_own(d, &lumart_u8, n, f, l) != 0) return 1;\n    __builtin_memcpy(lumart_bytes_p(*d), lumart_bytes_p(*s), n);\n    (*d)->len = n;\n    return 0;\n",

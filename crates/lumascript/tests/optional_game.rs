@@ -4,6 +4,8 @@
 //! with the slot filled it is the call, its result an option. One plain call of the function makes its row required.
 //! `optional` before anything but a game call is S0162.
 
+mod common;
+
 use luma_validate::names::Types;
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::diag::code;
@@ -159,7 +161,7 @@ int main(int argc, char** argv) {
 
 /// The program's own build linked as a library and run by HOST with `mode`: its lines. None without the SDK.
 fn run(mode: &str) -> Option<Vec<String>> {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("not run: LUMA_SDK is not set");
         return None;
     };

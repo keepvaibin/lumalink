@@ -2,6 +2,8 @@
 //! function that takes its parameters and gives its result, is a program the checker takes with nothing to say. So a
 //! page that prints a form prints what a script can write (`LUMA_SDK`, the SDK's headers).
 
+mod common;
+
 use luma_validate::names::Types;
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::game::Game;
@@ -18,7 +20,7 @@ const GAME: &str = r#"{
 }"#;
 
 fn services() -> Option<Services> {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("skipped: LUMA_SDK is not set (the SDK's headers)");
         return None;
     };

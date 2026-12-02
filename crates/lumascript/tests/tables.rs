@@ -1,6 +1,8 @@
 //! The game's tables by name (docs/modding/language/numbers.md: `set_table`, `table`) and the downcast `as_class<T>`
 //! (docs/modding/language/objects.md), against a small game: the C each writes, and each refusal by its code.
 
+mod common;
+
 use luma_validate::names::Types;
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::diag::{code, Arg};
@@ -112,7 +114,7 @@ fn build(text: &str) -> String {
 }
 
 fn compiles(files: &[(String, String)]) {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("the generated C is not compiled: LUMA_SDK is not set");
         return;
     };
@@ -417,7 +419,7 @@ int main(int argc, char** argv) {
 
 /// The library a program builds to, run in END_HOST: the host's lines.
 fn run_to_the_end(mod_id: &str, path: &str, text: &str) -> Option<Vec<String>> {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("not run: LUMA_SDK is not set");
         return None;
     };
