@@ -93,11 +93,13 @@ impl Layout {
             }
             let riivolution_dir = entry.path().to_path_buf();
             let sd_root = riivolution_dir.parent().unwrap_or(root).to_path_buf();
+            // A file of the mod's own, not a link to one elsewhere.
             let mut xmls: Vec<PathBuf> = fs::read_dir(&riivolution_dir)
                 .map(|e| {
                     e.filter_map(Result::ok)
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                         .map(|e| e.path())
-                        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")))
+                        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xml")))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -117,7 +119,8 @@ impl Layout {
             }
         }
         layout.wii_code.sort();
-        if let Some(files) = child_any_case(root, "files").filter(|p| p.is_dir()) {
+        // A folder of the mod's own: a link (a junction too) may lead anywhere.
+        if let Some(files) = child_any_case(root, "files").filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())) {
             layout.files_root = Some(files);
         } else if has_disc_folder(root) {
             layout.files_root = Some(root.to_path_buf());
