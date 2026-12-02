@@ -23,11 +23,37 @@ What it does
      reason, not as broken. The example mods in docs/modding/examples are built whole, in a copy, and their errors
      are listed under their own paths.
      Blocks with an elision inside a line (`{ ... }`) and EBNF grammars are skipped, with the reason.
+     Three things a page can say about a block, and how each is checked:
+       expected error   the line before the fence is `<!-- sample: S0075 -->` (the docs' own mark, also read by
+                        tools/modding/samples_check.py): the block shows that mistake on purpose. It passes only when
+                        the compiler gives exactly the marked code(s) and no other error; it is broken when a marked
+                        code does not appear (the demo no longer shows its mistake) or any other error appears.
+                        Reported under "Expected errors, shown", apart from the clean blocks.
+       sample file      the line before the fence is `<!-- sample file: source/grow.c -->`: the block (C, a header,
+                        C++, LumaScript) is that file of the page's sample mod. The page's blocks are built in a mod
+                        of their own with the page's files written into it at their paths, so a block that calls the
+                        C links. The C compiler's errors and a LumaScript file's are mapped to the file's block in
+                        the page; a file with errors is left out of the next build, so the blocks that do not need it
+                        are still judged. A file is checked even when the page has no block to build (an empty module
+                        is built with it). Reported as "Sample files", not among the blocks.
+       kit excerpt      a block on the reference page of a LumaKit module (the page has `use kit.hud`) that declares
+                        names of it (`pub struct State {...}`) shows a piece of the module's source. Alone it cannot
+                        compile: it names the module's other declarations (a function of the module as a value is
+                        S0800) and its functions take the module's type of the same name (S0049). The sound check is
+                        the text: LumaKit's own build (done first, in the scratch folder) compiles the module, so a
+                        block whose lines (each part between `...` lines, in order) are lines of the module's source,
+                        one after the other, compiles in it, and is listed under "Excerpts of a LumaKit module". A
+                        block that declares names of the module and is not in its source (a name, a type or a field
+                        changed, a line added or left out) has no such proof: all its errors are findings (nothing is
+                        left to "Needs its mod"), and with the errors the report says the text is not in the module.
+                        That also finds a page that has fallen behind its module. Only a block that has errors alone
+                        is looked at, and only on a page of a module: a block elsewhere is never taken as an excerpt.
   3. Checks the relative links of every page: the target exists, and for `#anchor` the heading exists (M-016).
   4. Looks at the audit rows and says what findings fall under each (some rows are about things a compile
      cannot check; the report says so).
   5. Writes doc_errors_report.md next to this script and prints a short summary. Exit code 1 when anything is
-     broken (a broken block, a dead link, an example mod that does not build), 2 when it could not run.
+     broken (a broken block, a sample file with errors, a dead link, an example mod that does not build), 2 when
+     it could not run.
 
 How to run (the paths below are the defaults; every one can be changed by a flag)
   python -I tools/doc_check/check_mod_docs.py
@@ -35,8 +61,9 @@ How to run (the paths below are the defaults; every one can be changed by a flag
       --names <game's self-description folder> --sdk <folder with luma.h> --kit <lumakit folder> --work <scratch>
 
 Needs Python 3.8 or later and a built lumalink (this script never runs cargo, the game or the tests). The scratch
-folder holds a copy of LumaKit, built once (`use kit.x` reads its interface file code/lumakit.lumi), the batch
-mod and the generated C. Nothing outside the scratch folder and the report is written.
+folder holds a copy of LumaKit, built once (`use kit.x` reads its interface file code/lumakit.lumi; built again
+when LumaKit or lumalink changed since, a stamp file tells), the batch mod and the generated C. Nothing outside the
+scratch folder and the report is written.
 """
 
 import argparse
@@ -82,11 +109,12 @@ NEEDS_ITS_MOD: Dict[str, str] = {
     "S0079": "a `self` of a class or struct the sample does not declare",
     "S0136": "content the mod's own files give (a model, sound, text or movie)",
 }
-SAME_NAME_RE = re.compile(r"^an? `([^`]+)` where an? `\1` goes")      # two types of one name: one is declared here
 OTHER_MODULE_RE = re.compile(r"\bb\d{4}(?:p\d+)?:\d+")                  # a message that names another module of the batch
 
 MODULE_RE = re.compile(r"^source/(b\d{4}(?:p\d+)?)\.lum$")
 DIAG_RE = re.compile(r"^(error|warning|note)\s+([A-Z]\d+):\s*(.*?)\s*\((source/[^():]+\.lum):(\d+):(\d+)\)\s*$")
+C_DIAG_RE = re.compile(r"^(.+?):(\d+):(\d+): (?:fatal )?error: (.*)$")     # clang's, with the file's whole path
+FILES_ONLY = "b0000"           # an empty module: a mod of sample files alone is built too, so the files are checked
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -106,8 +134,6 @@ class Diag:
         """Why this error is about the mod around the sample, or "" when it is a finding about the sample."""
         if self.in_signature:
             return ""
-        if SAME_NAME_RE.match(self.message):
-            return "an excerpt of the module's own source: its functions take the module's type of the same name"
         return NEEDS_ITS_MOD.get(self.code, "")
 
 
@@ -118,6 +144,18 @@ class Block:
     line: int          # line of the opening fence (1-based)
     text: str          # the lines of the block, the fence's indent removed
     skip_reason: str = ""
+    expect: List[str] = dataclasses.field(default_factory=list)    # codes of a `<!-- sample: S0075 -->` mark
+
+
+@dataclasses.dataclass
+class SampleFile:
+    """A fenced block (C, a header, C++, LumaScript...) marked `<!-- sample file: source/grow.c -->`: a file of the
+    sample mod of its page, written into it at that path."""
+    page: str
+    line: int          # line of the opening fence
+    path: str          # in the mod, `source/grow.c`
+    text: str
+    diags: List["Diag"] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass
@@ -136,11 +174,15 @@ class Result:
     block: Block
     diags: List[Diag]
     modes: List[str]
-    outcome: str       # clean | broken | needs-mod | skipped
+    outcome: str       # clean | broken | needs-mod | skipped | expected | kit-excerpt
+    strict: bool = False       # every error is a finding: nothing is left to a mod around the block
+    excerpt: str = ""          # kit-excerpt: the LumaKit source file the text is in
 
     @property
     def broken_diags(self) -> List[Diag]:
-        return [d for d in self.diags if not d.needs_reason()]
+        if self.outcome in ("expected", "kit-excerpt"):
+            return []
+        return [d for d in self.diags if d.code not in self.block.expect and (self.strict or not d.needs_reason())]
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -150,8 +192,18 @@ class Result:
 FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)")
 
 
-def extract_blocks(docs: Path) -> List[Block]:
+# The comment on the line before a fence (the docs' convention, also read by tools/modding/samples_check.py):
+#   <!-- sample: S0075 -->                 the block shows that mistake (`S0075, S0076` for more than one code)
+#   <!-- sample file: source/grow.c -->    the block is that file of its page's sample mod
+# (`<!-- sample: examples/<path> -->` says the block is a file of a worked example: no mark of ours.)
+EXPECT_MARK = re.compile(r"^<!--\s*sample:\s*(S\d{4}(?:\s*,\s*S\d{4})*)\s*-->$")
+FILE_MARK = re.compile(r"^<!--\s*sample file:\s*(source/[A-Za-z0-9_./-]+)\s*-->$")
+
+
+def extract_blocks(docs: Path) -> Tuple[List[Block], List[SampleFile]]:
+    """The `lumascript` blocks of every page, and the blocks marked as files of their page's sample mod."""
     blocks: List[Block] = []
+    files: List[SampleFile] = []
     for page in sorted(docs.rglob("*.md"), key=lambda p: p.relative_to(docs).as_posix()):
         rel = page.relative_to(docs).as_posix()
         lines = page.read_text(encoding="utf-8").split("\n")
@@ -167,11 +219,17 @@ def extract_blocks(docs: Path) -> List[Block]:
             while j < len(lines) and not closer.match(lines[j]):
                 body.append(lines[j])
                 j += 1
-            if lang == "lumascript":
-                text = "\n".join(l[indent:] if l[:indent].strip() == "" else l.lstrip() for l in body)
-                blocks.append(Block(len(blocks) + 1, rel, i + 1, text))
+            mark = lines[i - 1].strip() if i else ""
+            text = "\n".join(l[indent:] if l[:indent].strip() == "" else l.lstrip() for l in body)
+            as_file = FILE_MARK.match(mark)
+            if as_file and ".." not in as_file.group(1):
+                files.append(SampleFile(rel, i + 1, as_file.group(1), text + "\n"))
+            elif lang == "lumascript":
+                expect = EXPECT_MARK.match(mark)
+                codes = re.findall(r"S\d{4}", expect.group(1)) if expect else []
+                blocks.append(Block(len(blocks) + 1, rel, i + 1, text, expect=codes))
             i = j + 1
-    return blocks
+    return blocks, files
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -535,15 +593,27 @@ class Compiler:
         return cp.returncode, (cp.stdout + cp.stderr).splitlines()
 
     def prepare_kit(self) -> None:
-        """Copy LumaKit into the scratch folder and build it once: `use kit.x` reads code/lumakit.lumi."""
+        """Copy LumaKit into the scratch folder and build it once: `use kit.x` reads code/lumakit.lumi. A copy built
+        before from another LumaKit or another LumaLink (the stamp tells) is built again."""
         target = self.mods / "lumakit"
-        if (target / "code" / "lumakit.lumi").is_file():
+        stamp = self.mods / "lumakit.stamp"
+        wanted = self.kit_stamp()
+        if (target / "code" / "lumakit.lumi").is_file() and stamp.is_file() and stamp.read_text() == wanted:
             return
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(self.kit, target)
         code, out = self.build(target, self.work / "kit-work")
         if code != 0 or not (target / "code" / "lumakit.lumi").is_file():
             sys.exit("LumaKit did not build in the scratch folder:\n" + "\n".join(out[-20:]))
+        stamp.write_text(wanted)
+
+    def kit_stamp(self) -> str:
+        """What the built copy of LumaKit depends on: the size and time of lumalink and of every file of LumaKit."""
+        def of(f: Path) -> str:
+            st = f.stat()
+            return f"{f.as_posix()} {st.st_size} {st.st_mtime_ns}"
+        files = sorted(p for p in Path(self.kit).rglob("*") if p.is_file())
+        return "\n".join([of(Path(self.lumalink))] + [of(p) for p in files])
 
     def services(self) -> Dict[str, str]:
         """The call prefix of each service (`microphone` -> `audio.microphone`), from `lumalink services --forms`."""
@@ -568,22 +638,41 @@ class Compiler:
                 found.setdefault(parts[1], set()).add(parts[2])
         return found
 
-    def compile_modules(self, modules: Dict[str, str], tag: str) -> Dict[str, List[Diag]]:
+    def compile_modules(self, modules: Dict[str, str], tag: str, files: Optional[Dict[str, str]] = None,
+                        file_diags: Optional[Dict[str, List[Diag]]] = None) -> Dict[str, List[Diag]]:
         """Compile the modules (name -> source) as one scratch mod; the errors of each module.
+
+        `files` (path in the mod -> text) are the page's sample files, written into the mod. Their errors (clang's,
+        or a LumaScript file's) go to `file_diags`, and a file that has errors is left out of the next build, so the
+        modules that do not need it are still checked.
 
         Parse errors stop the check phase, and the check phase stops the code phase, so a module whose errors
         are found leaves the batch and the build runs again, until it passes. Two modules that cannot be in one
         mod (a second `on step`) are told apart by an error that names the other: the later one is built in a
         batch of its own. A failure no module owns (the C compiler) is cut in halves to find its module."""
         result: Dict[str, List[Diag]] = {name: [] for name in modules}
+        files = dict(files or {})
         pending, deferred = sorted(modules), []
         folder = self.work / f"mod-{tag}"
         while pending:
-            self.write_mod(folder, {n: modules[n] for n in pending})
+            self.write_mod(folder, {n: modules[n] for n in pending}, files)
             code, out = self.build(folder, self.work / f"work-{tag}")
             errors = [d for d in map(parse_diag, out) if d and d[0] == "error"]
             if code == 0 and not errors:
                 break
+            in_files: Dict[str, List[Diag]] = {}
+            for _, d in errors:
+                if d.file in files:
+                    in_files.setdefault(d.file, []).append(d)
+            for d in c_diags(out, folder):
+                if d.file in files:
+                    in_files.setdefault(d.file, []).append(d)
+            if in_files:
+                for path, ds in in_files.items():
+                    if file_diags is not None:
+                        file_diags.setdefault(path, []).extend(ds)
+                    del files[path]
+                continue
             by_module: Dict[str, List[Diag]] = {}
             for _, d in errors:
                 m = MODULE_RE.match(d.file)
@@ -602,13 +691,13 @@ class Compiler:
                 break
             half = len(pending) // 2
             for i, part in enumerate((pending[:half], pending[half:])):
-                result.update(self.compile_modules({n: modules[n] for n in part}, f"{tag}-{i}"))
+                result.update(self.compile_modules({n: modules[n] for n in part}, f"{tag}-{i}", files, file_diags))
             break
         if deferred:
-            result.update(self.compile_modules({n: modules[n] for n in deferred}, f"{tag}-d"))
+            result.update(self.compile_modules({n: modules[n] for n in deferred}, f"{tag}-d", files, file_diags))
         return result
 
-    def write_mod(self, folder: Path, modules: Dict[str, str]) -> None:
+    def write_mod(self, folder: Path, modules: Dict[str, str], files: Optional[Dict[str, str]] = None) -> None:
         shutil.rmtree(folder / "source", ignore_errors=True)
         (folder / "source").mkdir(parents=True, exist_ok=True)
         manifest = (
@@ -618,6 +707,26 @@ class Compiler:
         (folder / "luma.json").write_text(manifest, encoding="utf-8")
         for name, text in modules.items():
             (folder / "source" / f"{name}.lum").write_text(text, encoding="utf-8", newline="\n")
+        for path, text in (files or {}).items():
+            target = folder / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8", newline="\n")
+
+
+def c_diags(out: List[str], folder: Path) -> List[Diag]:
+    """The errors clang printed for a file of the mod (`<whole path>:4:12: error: ...`), as `source/grow.c`."""
+    found: List[Diag] = []
+    for line in out:
+        m = C_DIAG_RE.match(line.strip())
+        if not m:
+            continue
+        try:
+            rel = os.path.relpath(os.path.abspath(m.group(1)), os.path.abspath(folder)).replace("\\", "/")
+        except ValueError:                                  # another drive: not a file of the mod
+            continue
+        if not rel.startswith(".."):
+            found.append(Diag("clang", m.group(4).strip(), int(m.group(2)), int(m.group(3)), rel))
+    return found
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -650,15 +759,97 @@ def map_signature(d: Diag, spans: List[Tuple[int, int]]) -> Diag:
     return dataclasses.replace(d, line=line, in_signature=True)
 
 
-def compile_blocks(blocks: List[Block], cc: Compiler, src: Sources) -> List[Result]:
+def lines_of(text: str) -> List[str]:
+    """The lines of a text without their indent, and without the empty ones."""
+    return [l.strip() for l in text.split("\n") if l.strip()]
+
+
+def text_in_source(text: str, source: str) -> bool:
+    """Whether the lines of the block (each part between `...` lines, in their order) are lines of the source, one
+    after the other."""
+    have, at = lines_of(source), 0
+    for part in split_at_elisions(text):
+        want = lines_of(part)
+        for i in range(at, len(have) - len(want) + 1):
+            if have[i:i + len(want)] == want:
+                at = i + len(want)
+                break
+        else:
+            return False
+    return True
+
+
+def kit_excerpt(b: Block, ctx: PageContext, kit: Path) -> Optional[str]:
+    """An excerpt of a LumaKit module: a block on the page of a module (the page has `use kit.hud`) that declares
+    names of it (`pub struct State {...}`). The module's source file when the block's text is in it, "" when it is
+    not, None when the block is no such excerpt.
+
+    Compiled alone, an excerpt cannot be right: it is a part of its module, which names the module's other
+    declarations (a function of the module as a value, S0800) and has the types its functions take (two types of
+    one name, S0049). LumaKit's own build is the proof that the module's text compiles, so an excerpt whose text is
+    in the module's source compiles with it. A text that is not in the module (a name or a type changed, a line
+    added) has no such proof: its errors count as they are."""
+    if not ctx.kit_module or not ctx.declared.get(b.index):
+        return None
+    source = kit / "source" / Path(*ctx.kit_module.split(".")[1:]).with_suffix(".lum")
+    if source.is_file() and text_in_source(b.text, source.read_text(encoding="utf-8")):
+        return source.relative_to(kit).as_posix()
+    return ""
+
+
+def classify(r: Result, ctx: PageContext, kit: Path) -> None:
+    """The outcome of a block whose errors are known: a mistake it is marked to show, an excerpt of a LumaKit
+    module, or what its errors say."""
+    b = r.block
+    if b.expect:
+        codes = {d.code for d in r.diags}
+        missing = [c for c in b.expect if c not in codes]
+        r.strict = True                                  # the marked code and no other error
+        if missing:
+            r.diags.append(Diag("-", f"the block is marked to show {', '.join(missing)}, and the compiler does not "
+                                     f"give {'it' if len(missing) == 1 else 'them'}", 0, 1))
+        r.outcome = "expected" if codes == set(b.expect) else "broken"
+    elif r.diags:
+        found = kit_excerpt(b, ctx, kit)
+        if found:
+            r.outcome, r.excerpt = "kit-excerpt", found
+            return
+        if found == "":
+            r.strict = True
+            r.diags.append(Diag("-", f"an excerpt of `{ctx.kit_module}` that is not in LumaKit's source of it", 0, 1))
+        r.outcome = "broken" if r.broken_diags else "needs-mod"
+    r.diags.sort(key=lambda d: (d.line, d.col))
+
+
+def compile_blocks(blocks: List[Block], files: List[SampleFile], cc: Compiler, src: Sources) -> List[Result]:
     ctxs = page_contexts(blocks)
     units = make_units(blocks, ctxs, src)
     by_name = {u.name: u for u in units}
+    page_files: Dict[str, Dict[str, str]] = {}
+    for f in files:
+        page_files.setdefault(f.page, {})[f.path] = f.text
+    file_diags: Dict[str, Dict[str, List[Diag]]] = {}          # page -> path -> errors of the file
+
+    def compile_all(texts: Dict[str, str], tag: str, with_files: bool) -> Dict[str, List[Diag]]:
+        """Compile the modules. Those of a page with sample files are built in a mod of their own, with the files."""
+        groups: Dict[str, Dict[str, str]] = {"": {}}
+        for page in page_files if with_files else ():
+            groups[page] = {FILES_ONLY: ""}
+        for name, text in texts.items():
+            page = by_name[name].block.page
+            groups.setdefault(page if page in page_files else "", {})[name] = text
+        found: Dict[str, List[Diag]] = {}
+        for k, (page, mods) in enumerate(sorted(groups.items())):
+            if mods:
+                found.update(cc.compile_modules(mods, tag if not page else f"{tag}-f{k}", page_files.get(page),
+                                                file_diags.setdefault(page, {}) if with_files else None))
+        found.pop(FILES_ONLY, None)
+        return found
 
     plain = {u.name: u.text + "\n" + u.context for u in units if not u.signature}
     sigs = {u.name: u.text for u in units if u.signature}
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        f_plain = pool.submit(cc.compile_modules, plain, "module")
+        f_plain = pool.submit(compile_all, plain, "module", True)
         f_sigs = pool.submit(cc.compile_modules, sigs, "signature") if sigs else None
         first = f_plain.result()
         sig_diags = f_sigs.result() if f_sigs else {}
@@ -670,7 +861,7 @@ def compile_blocks(blocks: List[Block], cc: Compiler, src: Sources) -> List[Resu
         if ds and all(d.code == "S0001" for d in ds):
             u = by_name[n]
             wrapped[n] = wrap_fragment(u.text) + context_text(u.block, ctxs[u.block.index], src.aliases, True)
-    again = cc.compile_modules(wrapped, "fragment") if wrapped else {}
+    again = compile_all(wrapped, "fragment", False) if wrapped else {}
 
     per_block: Dict[int, Tuple[List[Diag], List[str]]] = {}
 
@@ -699,10 +890,12 @@ def compile_blocks(blocks: List[Block], cc: Compiler, src: Sources) -> List[Resu
         ds = [dataclasses.replace(d, line=min(d.line, last)) for d in ds]      # a line of the appended `use` lines
         ds.sort(key=lambda d: (d.line, d.col))
         r = Result(b, ds, modes, "clean")
-        if ds:
-            r.outcome = "broken" if r.broken_diags else "needs-mod"
+        if ds or b.expect:
+            classify(r, ctxs[b.index], Path(cc.kit))
         results.append(r)
     results.sort(key=lambda r: (r.block.page, r.block.line))
+    for f in files:
+        f.diags = file_diags.get(f.page, {}).get(f.path, [])
     return results
 
 
@@ -986,6 +1179,8 @@ def classify_rows(results: List[Result], dead: List[DeadLink], extras: List[Find
     m170 = ("reference/lumascript/functions-structs-and-enums.md", "reference/lumascript/hooks.md",
             "reference/lumascript/values-and-memory.md", "reference/lumascript/tasks.md")
     for r in results:
+        if r.outcome in ("expected", "kit-excerpt"):
+            continue                                  # the errors are a mistake shown on purpose, or the module's
         for d in r.diags:
             where = f"`{r.block.page}:{md_line(r.block, d)}` {d.code} {one_line(d.message)}"
             if d.code == "S0083" and r.block.page == "reference/lumascript/detailed-rules.md":
@@ -1024,9 +1219,9 @@ def docs_commit(docs: Path) -> str:
     return head + (", with changes not committed" if dirty else "")
 
 
-def write_report(path: Path, results: List[Result], examples: List[ExampleResult], total_links: int,
-                 dead: List[DeadLink], rows: Dict[str, List[str]], titles: Dict[str, str], pages: int,
-                 seconds: float, builds: int, commit: str) -> None:
+def write_report(path: Path, results: List[Result], files: List[SampleFile], examples: List[ExampleResult],
+                 total_links: int, dead: List[DeadLink], rows: Dict[str, List[str]], titles: Dict[str, str],
+                 pages: int, seconds: float, builds: int, commit: str) -> None:
     count: Dict[str, int] = {}
     for r in results:
         count[r.outcome] = count.get(r.outcome, 0) + 1
@@ -1043,7 +1238,10 @@ def write_report(path: Path, results: List[Result], examples: List[ExampleResult
     w(f"| Compiled clean | {count.get('clean', 0)} |")
     w(f"| Broken | {count.get('broken', 0)} |")
     w(f"| Needs its mod | {count.get('needs-mod', 0)} |")
+    w(f"| Excerpts of a LumaKit module | {count.get('kit-excerpt', 0)} |")
+    w(f"| Expected errors, shown | {count.get('expected', 0)} |")
     w(f"| Skipped | {count.get('skipped', 0)} |")
+    w(f"| Sample files (`sample file:` blocks) | {len(files)}, with errors {sum(1 for f in files if f.diags)} |")
     w(f"| Relative links checked | {total_links} |")
     w(f"| Dead links | {len(dead)} |")
     w(f"| Example mods built | {len(examples)}, with errors {sum(1 for e in examples if e.diags or e.note)} |")
@@ -1098,6 +1296,39 @@ def write_report(path: Path, results: List[Result], examples: List[ExampleResult
         for d in r.broken_diags:
             w(f"- `{b.page}:{md_line(b, d)}` {d.code} {one_line(d.message)} (block at line {b.line}, "
               f"{'+'.join(r.modes)}, column {d.col})")
+    w("")
+
+    w("### Sample files\n")
+    w("Errors of the files the pages give their sample mods (C, headers), on the line in the page.\n")
+    bad_files = [f for f in files if f.diags]
+    if not bad_files:
+        w("None.\n")
+    for f in bad_files:
+        for d in f.diags:
+            w(f"- `{f.page}:{f.line + d.line}` {d.code} {one_line(d.message)} (`{f.path}`, block at line {f.line}, "
+              f"column {d.col})")
+    w("")
+
+    w("## Excerpts of a LumaKit module\n")
+    w("Blocks of a LumaKit page that show declarations of its module. Each text is a run of lines of the module's "
+      "source, which LumaKit's own build compiles, so it is not compiled alone (alone it names the module's other "
+      "declarations).\n")
+    excerpts = [r for r in results if r.outcome == "kit-excerpt"]
+    if not excerpts:
+        w("None.\n")
+    for r in excerpts:
+        w(f"- `{r.block.page}:{r.block.line}` is in `{r.excerpt}` ({', '.join(sorted({d.code for d in r.diags}))} "
+          f"alone)")
+    w("")
+
+    w("## Expected errors, shown\n")
+    w("Blocks marked `<!-- sample: S0075 -->`: a mistake the page shows on purpose. Each passes because the "
+      "compiler gives the marked code and no other error.\n")
+    shown = [r for r in results if r.outcome == "expected"]
+    if not shown:
+        w("None.\n")
+    for r in shown:
+        w(f"- `{r.block.page}:{r.block.line}` {', '.join(r.block.expect)}")
     w("")
 
     w("## Needs its mod\n")
@@ -1179,9 +1410,9 @@ def main() -> int:
     cc.prepare_kit()
     prefixes = cc.services()
     src = Sources(prefixes, module_aliases(Path(args.kit), prefixes))
-    blocks = extract_blocks(docs)
+    blocks, files = extract_blocks(docs)
     pages = len(list(docs.rglob("*.md")))
-    results = compile_blocks(blocks, cc, src)
+    results = compile_blocks(blocks, files, cc, src)
 
     examples: List[ExampleResult] = []
     if not args.no_examples:
@@ -1192,17 +1423,19 @@ def main() -> int:
     extras = check_service_pages(docs, Path(args.sdk), cc.functions()) + check_inline_code(docs)
     rows = classify_rows(results, dead, extras)
     titles = {r: row_title(docs.parent.parent, r) for r in ROWS}
-    write_report(Path(args.report), results, examples, total_links, dead, rows, titles, pages,
+    write_report(Path(args.report), results, files, examples, total_links, dead, rows, titles, pages,
                  time.time() - started, cc.builds, docs_commit(docs))
 
     n = lambda o: sum(1 for r in results if r.outcome == o)
     bad_examples = sum(1 for e in examples if e.diags or e.note)
+    bad_files = sum(1 for f in files if f.diags)
     print(f"blocks {len(results)}: clean {n('clean')}, broken {n('broken')}, needs its mod {n('needs-mod')}, "
-          f"skipped {n('skipped')}; dead links {len(dead)} of {total_links}; "
+          f"kit excerpts {n('kit-excerpt')}, expected errors {n('expected')}, skipped {n('skipped')}; "
+          f"sample files {len(files)}, with errors {bad_files}; dead links {len(dead)} of {total_links}; "
           f"example mods with errors {bad_examples} of {len(examples)}")
     print("rows: " + ", ".join(f"{r} {len(rows[r])}" for r in ROWS))
     print(f"report: {args.report} ({time.time() - started:.0f} s, {cc.builds} builds)")
-    return 1 if (n("broken") or dead or bad_examples) else 0
+    return 1 if (n("broken") or bad_files or dead or bad_examples) else 0
 
 
 if __name__ == "__main__":

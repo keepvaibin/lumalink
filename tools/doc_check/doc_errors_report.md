@@ -2,7 +2,7 @@
 
 Written by `tools/doc_check/check_mod_docs.py`. Paths are relative to `docs/modding`. A line is the line in the page, so `path:line` can be opened as it is.
 
-Docs read at commit 9f309c16c.
+Docs read at commit 4d0ba9e6b.
 
 ## Summary
 
@@ -11,9 +11,12 @@ Docs read at commit 9f309c16c.
 | Pages scanned | 154 |
 | `lumascript` blocks found | 598 |
 | Compiled clean | 525 |
-| Broken | 23 |
-| Needs its mod | 49 |
+| Broken | 25 |
+| Needs its mod | 15 |
+| Excerpts of a LumaKit module | 32 |
+| Expected errors, shown | 0 |
 | Skipped | 1 |
+| Sample files (`sample file:` blocks) | 0, with errors 0 |
 | Relative links checked | 1043 |
 | Dead links | 0 |
 | Example mods built | 14, with errors 0 |
@@ -24,11 +27,12 @@ Errors in broken blocks, by compiler code:
 
 | Code | Errors | First message |
 |---|---|---|
-| S0800 | 6 | LumaLink cannot build this name as a value yet |
+| S0049 | 12 | a `Text` where a `Text` goes |
 | S0034 | 5 | `content.model.Model` is not a type |
 | S0083 | 5 | `vec3` is a function (call it with `( )`), not a value |
+| - | 4 | an excerpt of `kit.hud` that is not in LumaKit's source of it |
 | S0001 | 4 | found `->`, expected `(` |
-| S0049 | 3 | a `bytes?` where a `u64?` goes |
+| S0800 | 4 | LumaLink cannot build a stream whose events' fields or takes are not written yet yet |
 | S0067 | 3 | a `f32?` where a `f32` goes: take its value first with `if let`, `guard let` or `??` |
 | S0075 | 2 | this `net.internet.HttpRequest` lacks its field `timeout_ms`, which has no default |
 | S0030 | 1 | `Event` is not in the module `svc.draw` |
@@ -74,10 +78,8 @@ What is checked: S0083 in the blocks of the four pages the row names (functions-
 
 ### M-171: docs wrong: features documented as working that the compiler refuses with S0800
 
-What is checked: S0800 (not built yet) in any block. A block that has an earlier error never reaches the code phase, so S0800 shows only in a block whose other errors are fixed. Findings: **6**.
+What is checked: S0800 (not built yet) in any block. A block that has an earlier error never reaches the code phase, so S0800 shows only in a block whose other errors are fixed. Findings: **4**.
 
-- `reference/lumakit/player-state.md:60` S0800 LumaLink cannot build this name as a value yet
-- `reference/lumakit/projectile.md:50` S0800 LumaLink cannot build this name as a value yet
 - `reference/services/mods.md:124` S0800 LumaLink cannot build a stream whose events' fields or takes are not written yet yet
 - `reference/services/mods.md:142` S0800 LumaLink cannot build a stream whose events' fields or takes are not written yet yet
 - `reference/services/system.md:178` S0800 LumaLink cannot build a request whose event's take its value does not size yet
@@ -152,13 +154,21 @@ None.
 Each line is the error's own line in the page; the block opens at the fence line given.
 
 
-### reference/lumakit/player-state.md
+### reference/lumakit/hud.md
 
-- `reference/lumakit/player-state.md:60` S0800 LumaLink cannot build this name as a value yet (block at line 53, module, column 48)
-
-### reference/lumakit/projectile.md
-
-- `reference/lumakit/projectile.md:50` S0800 LumaLink cannot build this name as a value yet (block at line 36, module, column 53)
+- `reference/lumakit/hud.md:58` - an excerpt of `kit.hud` that is not in LumaKit's source of it (block at line 58, module, column 1)
+- `reference/lumakit/hud.md:61` S0049 a `Text` where a `Text` goes (block at line 58, module, column 38)
+- `reference/lumakit/hud.md:62` S0049 a `Text` where a `Text` goes (block at line 58, module, column 35)
+- `reference/lumakit/hud.md:70` - an excerpt of `kit.hud` that is not in LumaKit's source of it (block at line 70, module, column 1)
+- `reference/lumakit/hud.md:73` S0049 a `Counter` where a `Counter` goes (block at line 70, module, column 44)
+- `reference/lumakit/hud.md:74` S0049 a `Counter` where a `Counter` goes (block at line 70, module, column 38)
+- `reference/lumakit/hud.md:80` - an excerpt of `kit.hud` that is not in LumaKit's source of it (block at line 80, module, column 1)
+- `reference/lumakit/hud.md:84` S0049 a `Meter` where a `Meter` goes (block at line 80, module, column 42)
+- `reference/lumakit/hud.md:85` S0049 a `Meter` where a `Meter` goes (block at line 80, module, column 36)
+- `reference/lumakit/hud.md:91` - an excerpt of `kit.hud` that is not in LumaKit's source of it (block at line 91, module, column 1)
+- `reference/lumakit/hud.md:94` S0049 a `Timer` where a `Timer` goes (block at line 91, module, column 43)
+- `reference/lumakit/hud.md:95` S0049 a `Timer` where a `Timer` goes (block at line 91, module, column 46)
+- `reference/lumakit/hud.md:96` S0049 a `Timer` where a `Timer` goes (block at line 91, module, column 36)
 
 ### reference/lumascript/c-and-cpp.md
 
@@ -235,15 +245,64 @@ Each line is the error's own line in the page; the block opens at the fence line
 - `reference/services/system.md:178` S0800 LumaLink cannot build a request whose event's take its value does not size yet (block at line 177, signature, column 43)
 - `reference/services/system.md:179` S0800 LumaLink cannot build a request whose event's take its value does not size yet (block at line 177, signature, column 36)
 
+### Sample files
+
+Errors of the files the pages give their sample mods (C, headers), on the line in the page.
+
+None.
+
+
+## Excerpts of a LumaKit module
+
+Blocks of a LumaKit page that show declarations of its module. Each text is a run of lines of the module's source, which LumaKit's own build compiles, so it is not compiled alone (alone it names the module's other declarations).
+
+- `reference/lumakit/actor.md:100` is in `source/actor.lum` (S0049 alone)
+- `reference/lumakit/actor.md:121` is in `source/actor.lum` (S0049 alone)
+- `reference/lumakit/area.md:52` is in `source/area.lum` (S0049 alone)
+- `reference/lumakit/camera.md:45` is in `source/camera.lum` (S0049 alone)
+- `reference/lumakit/gravity.md:47` is in `source/gravity.lum` (S0049 alone)
+- `reference/lumakit/gravity.md:63` is in `source/gravity.lum` (S0049 alone)
+- `reference/lumakit/item.md:81` is in `source/item.lum` (S0049 alone)
+- `reference/lumakit/menu.md:38` is in `source/menu.lum` (S0049 alone)
+- `reference/lumakit/net-kit.md:53` is in `source/net/kit.lum` (S0049 alone)
+- `reference/lumakit/net-kit.md:73` is in `source/net/kit.lum` (S0049 alone)
+- `reference/lumakit/player-character.md:45` is in `source/player/character.lum` (S0034 alone)
+- `reference/lumakit/player-character.md:60` is in `source/player/character.lum` (S0049 alone)
+- `reference/lumakit/player-character.md:80` is in `source/player/character.lum` (S0049 alone)
+- `reference/lumakit/player-form.md:58` is in `source/player/form.lum` (S0034 alone)
+- `reference/lumakit/player-form.md:85` is in `source/player/form.lum` (S0049 alone)
+- `reference/lumakit/player-state.md:53` is in `source/player/state.lum` (S0800 alone)
+- `reference/lumakit/player-state.md:112` is in `source/player/state.lum` (S0049 alone)
+- `reference/lumakit/player-state.md:124` is in `source/player/state.lum` (S0049 alone)
+- `reference/lumakit/pointer.md:69` is in `source/pointer.lum` (S0049 alone)
+- `reference/lumakit/progress.md:54` is in `source/progress.lum` (S0049 alone)
+- `reference/lumakit/progress.md:64` is in `source/progress.lum` (S0049 alone)
+- `reference/lumakit/projectile.md:36` is in `source/projectile.lum` (S0800 alone)
+- `reference/lumakit/replay.md:71` is in `source/replay.lum` (S0049 alone)
+- `reference/lumakit/replay.md:83` is in `source/replay.lum` (S0049 alone)
+- `reference/lumakit/replay.md:93` is in `source/replay.lum` (S0049 alone)
+- `reference/lumakit/replay.md:106` is in `source/replay.lum` (S0049 alone)
+- `reference/lumakit/ride.md:38` is in `source/ride.lum` (S0034 alone)
+- `reference/lumakit/ride.md:56` is in `source/ride.lum` (S0049 alone)
+- `reference/lumakit/screen.md:42` is in `source/screen.lum` (S0049 alone)
+- `reference/lumakit/stage.md:93` is in `source/stage.lum` (S0049 alone)
+- `reference/lumakit/stage.md:206` is in `source/stage.lum` (S0049 alone)
+- `reference/lumakit/ui-kit.md:62` is in `source/ui/kit.lum` (S0049 alone)
+
+## Expected errors, shown
+
+Blocks marked `<!-- sample: S0075 -->`: a mistake the page shows on purpose. Each passes because the compiler gives the marked code and no other error.
+
+None.
+
+
 ## Needs its mod
 
 Blocks whose only errors are about something the sample leaves to its mod or to another block. The reason is the compiler's own code. Where `docs/modding/examples/<page name>` exists it was built whole (see Example mods).
 
-- 31 blocks, S0049: an excerpt of the module's own source: its functions take the module's type of the same name
 - 7 blocks, S0040: an option the mod's luma.json declares
 - 5 blocks, S0047: a name the sample does not declare (another block, or the mod's own)
 - 4 blocks, S0136: content the mod's own files give (a model, sound, text or movie)
-- 3 blocks, S0034: a type the sample does not declare (another block, or the mod's own)
 - 1 blocks, S0032: a C header of the mod
 - 1 blocks, S0072: a `return` of a fragment: the result type of its function is not in the block
 - 1 blocks, S0079: a `self` of a class or struct the sample does not declare
@@ -251,40 +310,6 @@ Blocks whose only errors are about something the sample leaves to its mod or to 
 
 - `how-tos/testing-a-mod.md:88` S0047
 - `how-tos/writing-code-in-c.md:50` S0032
-- `reference/lumakit/actor.md:100` S0049
-- `reference/lumakit/actor.md:121` S0049
-- `reference/lumakit/area.md:52` S0049
-- `reference/lumakit/camera.md:45` S0049
-- `reference/lumakit/gravity.md:47` S0049
-- `reference/lumakit/gravity.md:63` S0049
-- `reference/lumakit/hud.md:58` S0049
-- `reference/lumakit/hud.md:70` S0049
-- `reference/lumakit/hud.md:80` S0049
-- `reference/lumakit/hud.md:91` S0049
-- `reference/lumakit/item.md:81` S0049
-- `reference/lumakit/menu.md:38` S0049
-- `reference/lumakit/net-kit.md:53` S0049
-- `reference/lumakit/net-kit.md:73` S0049
-- `reference/lumakit/player-character.md:45` S0034
-- `reference/lumakit/player-character.md:60` S0049
-- `reference/lumakit/player-character.md:80` S0049
-- `reference/lumakit/player-form.md:58` S0034
-- `reference/lumakit/player-form.md:85` S0049
-- `reference/lumakit/player-state.md:112` S0049
-- `reference/lumakit/player-state.md:124` S0049
-- `reference/lumakit/pointer.md:69` S0049
-- `reference/lumakit/progress.md:54` S0049
-- `reference/lumakit/progress.md:64` S0049
-- `reference/lumakit/replay.md:71` S0049
-- `reference/lumakit/replay.md:83` S0049
-- `reference/lumakit/replay.md:93` S0049
-- `reference/lumakit/replay.md:106` S0049
-- `reference/lumakit/ride.md:38` S0034
-- `reference/lumakit/ride.md:56` S0049
-- `reference/lumakit/screen.md:42` S0049
-- `reference/lumakit/stage.md:93` S0049
-- `reference/lumakit/stage.md:206` S0049
-- `reference/lumakit/ui-kit.md:62` S0049
 - `reference/lumascript/lifecycle.md:12` S0040
 - `reference/lumascript/state-machines.md:12` S0042, S0047, S0079, S0136
 - `reference/lumascript/statements-and-expressions.md:12` S0047, S0072
@@ -320,4 +345,4 @@ Blocks whose only errors are about something the sample leaves to its mod or to 
 
 - `reference/lumascript/detailed-rules.md:193`: an EBNF grammar, not code
 
-Runtime 87 s, 26 builds.
+Runtime 79 s, 27 builds.
