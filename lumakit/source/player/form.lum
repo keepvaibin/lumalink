@@ -272,8 +272,12 @@ fn take_off(p: MarioActor) {
     applied = 0
 }
 
-// The game's form set by the kit (not a form the game gave).
+// The game's form set by the kit (not a form the game gave). The game makes the change only while what it needs is
+// in the stage (its KarikariDirector among them); otherwise the form stays as it is.
 fn set_mode(p: MarioActor, mode: u16) {
+    if not can(MarioActor::setPlayerMode) {
+        return
+    }
     setting = true
     p.setPlayerMode(mode, true)
     setting = false

@@ -69,7 +69,7 @@ task run() {
     let glow = form.define(form.Form { id: "glow" })
     form.set(glow)
     wait 5 frames
-    guard holds("player") else { return }
+    guard holds("player") and can(MarioActor::setPlayerMode) else { return }
     if let v = pc.second_view(extra) {
         v.setPlayerMode(2, true)
     }

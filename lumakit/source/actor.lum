@@ -58,7 +58,7 @@ fn player_can_talk() -> bool {
         return true
     }
     if let p = MR::getPlayerDemoActor() {
-        if MR::isInWater(p, vec3(0.0, 0.0, 0.0)) {
+        if can(MR::isInWater) and MR::isInWater(p, vec3(0.0, 0.0, 0.0)) {     // a stage with no water: not in it
             return true
         }
     }

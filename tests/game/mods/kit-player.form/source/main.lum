@@ -95,7 +95,7 @@ task run() {
     // the kit follows, and the same form given again is on the player again.
     form.set(form.game(form.GameForm.Bee))
     wait 10 frames
-    guard holds("stage") else { return }
+    guard holds("stage") and can(MarioActor::setPlayerMode) else { return }
     if let p = MarioAccess::getPlayerActor() {
         p.setPlayerMode(0, true)
     }
@@ -113,7 +113,7 @@ task run() {
     let plain = form.define(form.Form { id: "plain", on_end: over })
     form.set(plain)
     wait 5 frames
-    guard holds("stage") else { return }
+    guard holds("stage") and can(MarioActor::setPlayerMode) else { return }
     if let p = MarioAccess::getPlayerActor() {
         p.setPlayerMode(2, true)
     }
@@ -122,7 +122,7 @@ task run() {
     log fact "pickup_ended_by" ended_by
     log fact "pickup_fire" MR::isPlayerElementMode(2)
     log fact "pickup_current_none" form.current() == none
-    if let p = MarioAccess::getPlayerActor() {
+    if can(MarioActor::setPlayerMode), let p = MarioAccess::getPlayerActor() {
         p.setPlayerMode(0, true)
     }
     wait 10 frames
