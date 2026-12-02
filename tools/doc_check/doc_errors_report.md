@@ -2,6 +2,8 @@
 
 Written by `tools/doc_check/check_mod_docs.py`. Paths are relative to `docs/modding`. A line is the line in the page, so `path:line` can be opened as it is.
 
+Docs read at commit 9f309c16c.
+
 ## Summary
 
 | | Count |
@@ -318,4 +320,4 @@ Blocks whose only errors are about something the sample leaves to its mod or to 
 
 - `reference/lumascript/detailed-rules.md:193`: an EBNF grammar, not code
 
-Runtime 55 s, 26 builds.
+Runtime 87 s, 26 builds.

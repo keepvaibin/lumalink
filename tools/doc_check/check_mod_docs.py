@@ -1009,9 +1009,24 @@ def one_line(s: str) -> str:
     return " ".join(s.split())
 
 
+def docs_commit(docs: Path) -> str:
+    """The commit the docs were read at, short, and whether docs/modding had changes not committed."""
+    git = r"C:\Program Files\Git\cmd\git.exe"
+    if not Path(git).is_file():
+        git = "git"
+    try:
+        head = subprocess.run([git, "-C", str(docs), "rev-parse", "--short=9", "HEAD"], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
+        dirty = subprocess.run([git, "-C", str(docs), "status", "--porcelain", "--", "."], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "not in a git checkout"
+    return head + (", with changes not committed" if dirty else "")
+
+
 def write_report(path: Path, results: List[Result], examples: List[ExampleResult], total_links: int,
                  dead: List[DeadLink], rows: Dict[str, List[str]], titles: Dict[str, str], pages: int,
-                 seconds: float, builds: int) -> None:
+                 seconds: float, builds: int, commit: str) -> None:
     count: Dict[str, int] = {}
     for r in results:
         count[r.outcome] = count.get(r.outcome, 0) + 1
@@ -1020,6 +1035,7 @@ def write_report(path: Path, results: List[Result], examples: List[ExampleResult
     w("# LumaScript doc samples: compile gate report\n")
     w("Written by `tools/doc_check/check_mod_docs.py`. Paths are relative to `docs/modding`. A line is the line "
       "in the page, so `path:line` can be opened as it is.\n")
+    w(f"Docs read at commit {commit}.\n")
     w("## Summary\n")
     w("| | Count |\n|---|---|")
     w(f"| Pages scanned | {pages} |")
@@ -1177,7 +1193,7 @@ def main() -> int:
     rows = classify_rows(results, dead, extras)
     titles = {r: row_title(docs.parent.parent, r) for r in ROWS}
     write_report(Path(args.report), results, examples, total_links, dead, rows, titles, pages,
-                 time.time() - started, cc.builds)
+                 time.time() - started, cc.builds, docs_commit(docs))
 
     n = lambda o: sum(1 for r in results if r.outcome == o)
     bad_examples = sum(1 for e in examples if e.diags or e.note)
