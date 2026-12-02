@@ -198,6 +198,7 @@ fn emit_in(
         svc_events: BTreeMap::new(),
         lib_exports: Vec::new(),
         in_fns: HashMap::new(),
+        fill_fns: HashMap::new(),
         lumi_sigs: BTreeMap::new(),
         export_code: String::new(),
         sources,
@@ -339,6 +340,9 @@ struct Gen<'a> {
     lib_exports: Vec<(String, String, String)>,
     /// Each type's copy into this mod's memory (library.rs `in_fn`), by the type: `lm_in_<n>`.
     in_fns: HashMap<String, String>,
+    /// Each own struct's or enum case's fill of the fields an older caller does not have (library.rs `fill_fn`), by the
+    /// type and case: `lm_fill_<n>`, or None when none of its fields has a default.
+    fill_fns: HashMap<String, Option<String>>,
     /// Each exported function's signature by (module, name), for the interface file.
     lumi_sigs: BTreeMap<(usize, String), String>,
     /// The export wrappers' C (lum/exports.c).

@@ -886,7 +886,12 @@ fn a_library_exports_and_a_caller_calls_through_kind_6() {
     // A text row made before the game's messages exist stays a row across the call (the host test reads it later).
     assert!(exports_c.contains("lumart_text_cross(&a1, p1, lm_file, lm_line)"), "{exports_c}");
     assert!(exports_c.contains("p0_n < sizeof a0 ? p0_n : sizeof a0"), "{exports_c}");
-    assert!(exports_c.contains("if (p0_case >= 2u)") && exports_c.contains("__builtin_memcpy(&a0.u.Lives, p0, sizeof a0.u.Lives)"), "{exports_c}");
+    // M-135: a case is read no further than the caller's case ends; a result other than a plain value is written no
+    // further than the caller's value (attack_of's Attack?).
+    assert!(exports_c.contains("if (p0_case >= 2u)") && exports_c.contains("__builtin_memcpy(&a0.u.Lives, p0, p0_n < sizeof a0.u.Lives ? p0_n : sizeof a0.u.Lives)"), "{exports_c}");
+    let attack = &exports_c[exports_c.find("__attack_of(const LumaMod* lm_caller").unwrap_or_else(|| panic!("{exports_c}"))..];
+    let attack = &attack[..attack.find("\n}\n").unwrap()];
+    assert!(attack.contains("uint32_t lm_out_n, ") && attack.contains("__builtin_memcpy(lm_out, &lm_val, lm_out_n < sizeof lm_val ? lm_out_n : sizeof lm_val);"), "{attack}");
     // Deep: a list copied into the library's memory with its own lm_in_<n>; a text result copied by the caller's.
     assert!(exports_c.contains("if (p0_n != (uint32_t)sizeof a0)") && exports_c.contains("(&a1, p1, lm_file, lm_line, lm_peer) != 0) goto lm_done;"), "{exports_c}");
     // The caller's copy function reads handles through the library's own table.
@@ -917,9 +922,13 @@ fn a_library_exports_and_a_caller_calls_through_kind_6() {
         assert_eq!(*s, sig(n.strip_prefix("libmod/").unwrap()), "{n}");
     }
     let main = &files.iter().find(|(p, _)| p == "lum/main.c").unwrap().1;
+    // The caller gives its struct's size as the end of its fields, its case's as the end of the case it holds, and
+    // its result's size (M-135, M-138).
+    assert!(main.contains("(uint32_t)(__builtin_offsetof(") && main.contains(", h) + sizeof(((const "), "{main}");
+    assert!(main.contains(".tag == 0u ? (uint32_t)(__builtin_offsetof(") && main.contains(" - __builtin_offsetof("), "{main}");
     assert!(main.contains("(lumart_caller.mod != 0 ? lumart_caller.mod : luma_rt_self), (lumart_caller.mod != 0 ? lumart_caller.file : \"main.lum\"), (lumart_caller.mod != 0 ? lumart_caller.line : 4u), "), "the first caller and its place pass through an export:
 {main}");
-    assert!(main.contains(".tag, (const void*)&"), "{main}");
+    assert!(main.contains(".tag, (t") && main.contains(" : 0u)), (const void*)&"), "the case, its size, its fields:\n{main}");
     assert!(main.contains("(uint32_t)sizeof "), "{main}");
     // `times` left out: the caller fills in the literal 1.
     assert!(main.contains("((int32_t)(1))"), "{main}");
