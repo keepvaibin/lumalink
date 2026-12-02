@@ -1844,6 +1844,66 @@ out.mkdir(parents=True)
         }
         assert!(!folder.join("layers").exists());
     }
+
+    /// A .luma whose entry names reach outside the folder it is written into (a parent step, a root, a drive, a
+    /// backslash, a name Windows takes as a device) is refused by its container rules before a byte is written, and
+    /// nothing is written anywhere; a whole one is written (M13: `lumalink extract` on a downloaded file).
+    #[test]
+    fn an_entry_named_outside_the_folder_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data.txt");
+        std::fs::write(&data, b"x").unwrap();
+        let json = dir.path().join("luma.json");
+        std::fs::write(&json, br#"{"id": "x.y", "version": "1.0.0"}"#).unwrap();
+        let file = |name: &str| luma_file::FolderFile { name: name.to_string(), path: data.clone() };
+        let bad = [
+            "../escape.txt",
+            "layers/base/files/../../../escape.txt",
+            "/escape.txt",
+            "C:/escape.txt",
+            "C:escape.txt",
+            "layers\\..\\..\\escape.txt",
+            "//server/share/escape.txt",
+            "layers/base/files/CON",
+            "layers/base/files/aux.txt",
+            "layers/base/files/x.",
+        ];
+        let root = dir.path().join("deep").join("er");
+        for (i, name) in bad.iter().enumerate() {
+            let luma = dir.path().join(format!("bad{i}.luma"));
+            luma_file::write(&[luma_file::FolderFile { name: "luma.json".into(), path: json.clone() }, file(name)], &luma).unwrap();
+            let into = root.join(format!("out{i}"));
+            std::fs::create_dir_all(&into).unwrap();
+            for names in [Vec::new(), vec![name.to_string()]] {
+                let got = extract_luma(&luma, &names, &into);
+                assert!(matches!(&got, Ok(Err(found)) if !found.is_empty()), "{name}: {:?}", got.map(|r| r.map_err(|f| f.len())));
+            }
+            assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0, "{name}: written into the folder");
+        }
+        // Nothing reached a parent: the only files are the inputs and the .luma files.
+        let mut stray = Vec::new();
+        let mut stack = vec![dir.path().to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.file_name().is_some_and(|n| n.to_string_lossy().contains("escape")) {
+                    stray.push(p);
+                }
+            }
+        }
+        assert!(stray.is_empty(), "{stray:?}");
+        assert!(!dir.path().parent().unwrap().join("escape.txt").exists());
+        // The same container with a good name is written.
+        let luma = dir.path().join("good.luma");
+        luma_file::write(&[luma_file::FolderFile { name: "luma.json".into(), path: json.clone() }, file("layers/base/files/a.txt")], &luma).unwrap();
+        let into = root.join("good");
+        std::fs::create_dir_all(&into).unwrap();
+        let got = extract_luma(&luma, &[], &into).unwrap();
+        assert_eq!(got.map_err(|f| f.len()), Ok(vec!["luma.json".to_string(), "layers/base/files/a.txt".to_string()]));
+        assert_eq!(std::fs::read(into.join("layers/base/files/a.txt")).unwrap(), b"x");
+    }
 }
 
 /// One line a build says: on the error stream when `to_stderr` (clang's own output, already ending in a newline).

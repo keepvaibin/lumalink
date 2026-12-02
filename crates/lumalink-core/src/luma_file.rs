@@ -399,7 +399,8 @@ fn unpack_checked(bytes: &mut dyn Bytes, entry: &Entry, path: &Path) -> Result<V
 
 /// Writes the entries of a `.luma` whose names are in `names` (all when empty) under `into`. The `.luma` must pass
 /// the validator's container rules (L100 to L107) first, so every name is one that is safe to write on every system;
-/// the caller runs the validator and passes its verdict.
+/// the caller runs the validator and passes its verdict. A name that would leave `into` (a parent step, a root, a
+/// drive, a backslash) is refused here as well, before anything is written.
 pub fn extract(path: &Path, names: &[String], into: &Path) -> Result<Vec<String>> {
     let mut bytes = FileBytes::open(path).with_context(|| say!("LumaLink.CannotRead", path = path.display()))?;
     let entries = lzip::read_directory(&mut bytes).map_err(|_| anyhow::anyhow!(say!("LumaLink.NotReadableLuma", path = path.display())))?;
@@ -409,6 +410,12 @@ pub fn extract(path: &Path, names: &[String], into: &Path) -> Result<Vec<String>
     for wanted in names {
         if !entries.iter().any(|e| e.name.as_deref().is_some_and(|n| under(n, wanted))) {
             bail!(say!("LumaLink.NoEntry", luma = path.display(), entry = wanted));
+        }
+    }
+    for entry in entries.iter().filter(|e| e.kind == EntryKind::File) {
+        let name = entry.name.clone().unwrap_or_else(|| String::from_utf8_lossy(&entry.raw_name).into_owned());
+        if !stays_inside(&name) {
+            bail!(say!("LumaLink.EntryBroken", luma = path.display(), entry = name));
         }
     }
     for entry in entries.iter().filter(|e| e.kind == EntryKind::File) {
@@ -433,9 +440,39 @@ pub fn extract(path: &Path, names: &[String], into: &Path) -> Result<Vec<String>
     Ok(done)
 }
 
+/// Whether an entry's name, written under a folder, stays in it: plain parts between `/`, none `.` or `..`, no root,
+/// drive or backslash.
+fn stays_inside(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(['\\', ':'])
+        && name.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
+        && Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// extract on its own, the validator not run: a name that would leave the folder is refused before anything is
+    /// written, and the good entries beside it are not written either (M13).
+    #[test]
+    fn extract_alone_writes_nothing_for_a_name_outside_the_folder() {
+        let dir = folder(&[("luma.json", b"{}"), ("a.txt", b"a")]);
+        let data = dir.path().join("a.txt");
+        let out = tempfile::tempdir().unwrap();
+        let into = out.path().join("one").join("two");
+        for (i, bad) in ["../escape.txt", "x/../../escape.txt", "./escape.txt", "x//escape.txt", "x\\..\\escape.txt", "C:escape.txt", "/escape.txt", "C:/escape.txt"].iter().enumerate() {
+            let luma = out.path().join(format!("{i}.luma"));
+            write(&[FolderFile { name: "luma.json".into(), path: dir.path().join("luma.json") }, FolderFile { name: (*bad).into(), path: data.clone() }], &luma).unwrap();
+            fs::create_dir_all(&into).unwrap();
+            assert!(extract(&luma, &[], &into).is_err(), "{bad}");
+            assert_eq!(fs::read_dir(&into).unwrap().count(), 0, "{bad}");
+        }
+        assert!(!out.path().join("one").join("escape.txt").exists() && !out.path().join("escape.txt").exists());
+        for good in ["a.txt", "layers/base/files/a b.txt", "x/.hidden", "x/a..b"] {
+            assert!(stays_inside(good), "{good}");
+        }
+    }
 
     fn folder(files: &[(&str, &[u8])]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
