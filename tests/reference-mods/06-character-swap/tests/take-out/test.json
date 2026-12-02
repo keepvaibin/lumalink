@@ -1,0 +1,29 @@
+{
+  "harness": 1,
+  "name": "swap-take-out",
+  "about": "Good Egg, star 1, as Swap Robo (jump 33); with the mod taken out the kit gives Mario back with his own jump (22)",
+  "proves": [
+    "kit.player.character"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 10, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_robo" },
+    { "at": 60, "take_out": "ref-character-swap" },
+    { "at": 70, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_mario" },
+    { "at": 80, "picture": "mario" },
+    { "at": 82, "end": true }
+  ],
+  "expect": [
+    { "fact": "jump_robo", "near": 33.0, "within": 0.001 },
+    { "fact": "jump_mario", "near": 22.0, "within": 0.001 },
+    { "fact": "takeout.ref-character-swap", "exists": true },
+    { "no_log": "script error" }
+  ]
+}

@@ -1,0 +1,23 @@
+// A stage edit with a stage built in code.
+// The edit is data: patches of the Good Egg Galaxy's placement tables (layers/base/patches/StageData): four coins
+// on the way Mario first runs and, in the first planet's zone, bigger Octoombas and no timer block.
+// The built stage is RefPullGalaxy: its files (layers/base/files/StageData) hold only the start and an empty
+// placement, and kit.stage.build makes its planet, three coins and its gravity every time it loads. The gravity is a
+// field, Field.Point at the planet's middle: it pulls the player (and every actor) toward it, so he stands on the
+// planet's side or underside as on its top. The stage places no gravity of its own.
+use kit.stage
+use kit.gravity
+
+let galaxy = "RefPullGalaxy"
+
+on start {
+    stage.define_galaxy(stage.Galaxy { name: galaxy, title: text "RefPullGalaxy", dome: stage.Dome.Terrace,
+        stars: [stage.Star { scenario: 1, title: text "RefPullGalaxy_Star1" }] })
+    stage.build(galaxy, fn(b: stage.Builder) {
+        stage.planet(b, model "RefPlanet", model "RefPlanet", vec3(0.0, 0.0, 0.0))
+        stage.field(b, gravity.Field.Point { at: vec3(0.0, 0.0, 0.0) })
+        stage.place(b, "Coin", vec3(-80.0, 1090.0, 0.0))
+        stage.place(b, "Coin", vec3(0.0, 1090.0, 0.0))
+        stage.place(b, "Coin", vec3(80.0, 1090.0, 0.0))
+    })
+}

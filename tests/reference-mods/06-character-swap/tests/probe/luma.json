@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "id": "ref-swap-probe",
+  "version": "1.0.0",
+  "name": "Swap probe",
+  "summary": "The swap tests' facts: the clip the jump plays and the voice lines asked for.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  }
+}

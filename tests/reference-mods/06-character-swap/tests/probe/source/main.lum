@@ -1,0 +1,25 @@
+// The swap tests' probe, from the Robo example's. Each frame with a player: which clip plays for the jump (Robo's
+// somersault, 空中一回転, or the game's own, ジャンプ), written as the fact "clip" each time it changes; and the
+// name of every voice line the game's code asks the player's sound for ("voice").
+var last_clip = ""
+
+wrap Mario::playSoundJ(name, timing) {
+    if let n = name {
+        log fact "voice" n
+    }
+    proceed()
+}
+
+on frame {
+    guard holds("player"), let p = MarioAccess::getPlayerActor() else { return }
+    var clip = ""
+    if p.isAnimationRun("空中一回転") {
+        clip = "空中一回転"
+    } else if p.isAnimationRun("ジャンプ") {
+        clip = "ジャンプ"
+    }
+    if clip != "" and clip != last_clip {
+        log fact "clip" clip
+    }
+    last_clip = clip
+}

@@ -1,0 +1,180 @@
+// Ghost replay: a deterministic ghost. Each attempt at a star records the player (kit.replay) for `seconds` of the
+// game's world steps with the game's random numbers seeded the same way every time; the next attempt shows the run
+// before it as a ghost, a puppet posed from the recorded track step by step. A track's bytes are the same on every
+// platform ("LKT1", little-endian, IEEE 754 single floats), so the same inputs from the same seed give the same bytes.
+// The mod writes facts that show it: the track's length, its first four bytes, a checksum of all of them, that it reads
+// back to the same bytes, that two attempts with the same inputs give the same bytes, and how far the ghost stood
+// from the player.
+use kit.replay
+use kit.hud
+use svc.time
+
+option seconds: int
+
+let seed_number: u32 = 7
+let draw_every: u32 = 30
+
+var armed = false                        // a stage started: the attempt begins with its play
+var running = false                      // an attempt is being recorded
+var attempt: u32 = 0                     // attempts begun
+var steps: u32 = 0                       // world steps since the attempt began
+var recorder: replay.Recorder? = none
+var ghost: replay.Puppet? = none
+var before: replay.Track? = none         // the run the ghost shows: the attempt before this one
+var before_sum: u32 = 0
+var before_len: int = 0
+var before_draws: list<f32> = []
+var draws: list<f32> = []
+var worst: f32 = 0.0                     // the largest distance between the ghost and the player so far
+var timer: hud.Timer? = none
+
+// FNV-1a over the bytes: 32 bits, the same on every platform.
+fn checksum(data: bytes) -> u32 {
+    var h: u64 = 2166136261
+    for i in 0..data.len() {
+        h = low_bits<u32>((h ^ (data[i] as u64)) * 16777619) as u64
+    }
+    return h as u32
+}
+
+fn head_ok(data: bytes) -> bool {
+    return data.len() > 4 and data[0] == 0x4C and data[1] == 0x4B and data[2] == 0x54 and data[3] == 0x31
+}
+
+fn run_steps() -> u32 {
+    return seconds as u32 * 60
+}
+
+fn end_attempt() {
+    if let r = recorder {
+        replay.discard(r)
+    }
+    recorder = none
+    if let p = ghost {
+        replay.remove(p)
+    }
+    ghost = none
+    if let t = timer {
+        hud.remove_timer(t)
+    }
+    timer = none
+    running = false
+    armed = false
+}
+
+// A stage starts, or starts again after a miss: the attempt begins when its play does, so the opening scene changes
+// nothing.
+hook after GameScene::startStagePlayFirst() {
+    end_attempt()
+    armed = not MR::isStageFileSelect() and not MR::isStageAstroLocation() and MarioAccess::getPlayerActor() != none
+}
+
+hook after GameScene::startStagePlayRetry() {
+    end_attempt()
+    armed = not MR::isStageFileSelect() and not MR::isStageAstroLocation() and MarioAccess::getPlayerActor() != none
+}
+
+hook before GameScene::exeSceneAction() {
+    if armed {
+        armed = false
+        begin_attempt()
+    }
+}
+
+fn begin_attempt() {
+    attempt += 1
+    steps = 0
+    worst = 0.0
+    draws = []
+    replay.seed(seed_number)
+    recorder = replay.record(replay.What.Player)
+    running = true
+    let t = hud.timer(hud.Corner.TopRight)
+    hud.run_timer(t, false)
+    timer = t
+    if before != none {
+        ghost = replay.puppet(model "GhostMario")        // the game's Cosmic Mario model
+        log fact "ghost_alive" ghost != none
+    }
+    log fact "attempt" attempt
+}
+
+// One step of the world's play. The ghost stands where the run before stood at this step; the distance between it and
+// the player is the largest of the steps next to this one (the track's step and the event's step may differ by one).
+on step(now: time.Now) {
+    if not running or now.state != time.State.Play {
+        return
+    }
+    steps += 1
+    if let t = timer {
+        hud.set_timer(t, steps as u64)
+    }
+    if let p = ghost, let t = before {
+        replay.pose(p, t, steps)
+        if let here = replay.current_pose(replay.What.Player) {
+            var near: f32 = 1000000.0
+            var k = steps - 1
+            while k <= steps + 1 {
+                if let g = replay.pose_at(t, k) {
+                    near = min(near, length(g.at - here.at))
+                }
+                k += 1
+            }
+            worst = max(worst, near)
+        }
+    }
+    if steps % draw_every == 0 {
+        draws.push(MR::getRandom())
+    }
+    if steps % 50 == 0 {
+        log fact "mark" attempt * 1000 + steps
+    }
+    if steps >= run_steps() {
+        finish()
+    }
+}
+
+// The run is as long as asked: its track, its bytes and what they say.
+fn finish() {
+    guard let r = recorder else { return }
+    recorder = none
+    running = false
+    let track = replay.stop_recording(r)
+    let data = replay.encode(track)
+    let sum = checksum(data)
+    log fact "frames" track.frames
+    log fact "head_ok" head_ok(data)
+    log fact "bytes_len" data.len()
+    log fact "sum" sum
+    var back_sum: u32 = 0
+    if let again = replay.decode(data) {
+        back_sum = checksum(replay.encode(again))
+        replay.free(again)
+    }
+    log fact "roundtrip" back_sum == sum
+    var in_range = true
+    for d in draws {
+        if d < 0.0 or d >= 1.0 {
+            in_range = false
+        }
+    }
+    log fact "draws_in_range" in_range
+    log fact "draws" draws.len()
+    if before != none {
+        log fact "same_bytes" sum == before_sum and data.len() == before_len
+        log fact "same_draws" draws == before_draws
+        log fact "ghost_dev" worst
+    }
+    if let old = before {
+        replay.free(old)
+    }
+    before = track
+    before_sum = sum
+    before_len = data.len()
+    before_draws = draws
+    if let p = ghost {
+        replay.remove(p)
+    }
+    ghost = none
+    log fact "recorded" attempt
+}

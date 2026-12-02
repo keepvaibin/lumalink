@@ -1,0 +1,29 @@
+{
+  "harness": 1,
+  "name": "pinwheel-wake",
+  "about": "Good Egg, star 1: the stage's placement table makes one Pinwheel near the start (placed by the name ref-new-object/Pinwheel); Mario starts about 350 units from it, so it whirls and faces him (its Whirl clip plays, not its idle Spin)",
+  "proves": [
+    "stage.place",
+    "model.mod_model",
+    "kit.actor"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 5, "count": "object:LumaObj", "near": [-3250.0, -12900.0, -15700.0], "within": 300, "fact": "pinwheels" },
+    { "at": 40, "picture": "whirling" },
+    { "at": 90, "end": true }
+  ],
+  "expect": [
+    { "fact": "pinwheels", "is": 1 },
+    { "fact": "mod.ref-new-object.placed", "is": 1 },
+    { "fact": "mod.ref-new-object.mode", "is": "Whirl", "when": "last" },
+    { "no_log": "script error" }
+  ]
+}

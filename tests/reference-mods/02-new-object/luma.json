@@ -1,0 +1,87 @@
+{
+  "format": "1.0",
+  "id": "ref-new-object",
+  "version": "1.0.0",
+  "name": "Pinwheel",
+  "summary": "A new pinwheel object with its own model and moves: it whirls when Mario comes near and drops coins when he stomps it.",
+  "text": {
+    "UsEnglish": {
+      "name": "Pinwheel",
+      "summary": "A new pinwheel object with its own model and moves: it whirls when Mario comes near and drops coins when he stomps it."
+    },
+    "EuEnglish": {
+      "name": "Pinwheel",
+      "summary": "A new pinwheel object with its own model and moves: it whirls when Mario comes near and drops coins when he stomps it."
+    },
+    "UsFrench": {
+      "name": "Moulinet",
+      "summary": "Un nouvel objet moulinet, avec son modèle et ses mouvements : il tourbillonne quand Mario approche et lâche des pièces quand il le piétine."
+    },
+    "EuFrench": {
+      "name": "Moulinet",
+      "summary": "Un nouvel objet moulinet, avec son modèle et ses mouvements : il tourbillonne quand Mario approche et lâche des pièces quand il le piétine."
+    },
+    "UsSpanish": {
+      "name": "Molinillo",
+      "summary": "Un nuevo objeto molinillo con modelo y movimientos propios: gira deprisa cuando Mario se acerca y suelta monedas si lo pisa."
+    },
+    "EuSpanish": {
+      "name": "Molinillo",
+      "summary": "Un nuevo objeto molinillo con modelo y movimientos propios: gira deprisa cuando Mario se acerca y suelta monedas si lo pisa."
+    },
+    "EuGerman": {
+      "name": "Windrad",
+      "summary": "Ein neues Windrad-Objekt mit eigenem Modell und eigenen Bewegungen: Es wirbelt, wenn Mario sich nähert, und lässt Münzen fallen, wenn er darauf springt."
+    },
+    "EuItalian": {
+      "name": "Girandola",
+      "summary": "Un nuovo oggetto girandola, con modello e movimenti propri: gira veloce quando Mario si avvicina e lascia monete se lo schiaccia."
+    },
+    "EuDutch": {
+      "name": "Windmolentje",
+      "summary": "Een nieuw windmolentje-object met eigen model en bewegingen: het wervelt als Mario dichtbij komt en laat munten vallen als hij erop springt."
+    },
+    "UsPortuguese": {
+      "name": "Cata-vento",
+      "summary": "Um novo objeto cata-vento, com modelo e movimentos próprios: gira rápido quando o Mario se aproxima e solta moedas quando ele o pisa."
+    },
+    "JpJapanese": {
+      "name": "かざぐるま",
+      "summary": "専用のモデルと動きをもつ新しいかざぐるま。マリオが近づくと勢いよく回り、踏むとコインを落とします。"
+    },
+    "KrKorean": {
+      "name": "바람개비",
+      "summary": "고유한 모델과 움직임을 가진 새 바람개비. 마리오가 다가오면 빠르게 돌고, 밟으면 코인을 떨어뜨립니다."
+    },
+    "CnSimpChinese": {
+      "name": "风车",
+      "summary": "带有专属模型和动作的新风车：马力欧靠近时飞速旋转，踩中时掉出金币。"
+    },
+    "TwTradChinese": {
+      "name": "風車",
+      "summary": "帶有專屬模型與動作的新風車：瑪利歐靠近時飛速旋轉，踩中時掉出金幣。"
+    }
+  },
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ],
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}

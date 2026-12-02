@@ -1,0 +1,109 @@
+{
+  "harness": 1,
+  "name": "together-built-stage",
+  "about": "The six reference mods at once in RefPullGalaxy, the stage the stage-edit mod builds in code (the Field.Point gravity): the stage is there with its three coins, Mario stands on its surface, and the other mods run in it",
+  "proves": [
+    "mods.together",
+    "kit.stage",
+    "kit.gravity"
+  ],
+  "mods": [
+    {
+      "path": "../../../01-first-person"
+    },
+    {
+      "path": "../../../02-new-object"
+    },
+    {
+      "path": "../../../03-hud-change"
+    },
+    {
+      "path": "../../../04-ghost-replay"
+    },
+    {
+      "path": "../../../05-stage-edit"
+    },
+    {
+      "path": "../../../06-character-swap"
+    }
+  ],
+  "stage": {
+    "name": "RefPullGalaxy",
+    "scenario": 1
+  },
+  "player": {
+    "position": [
+      1150,
+      0,
+      0
+    ]
+  },
+  "limit_seconds": 120,
+  "steps": [
+    {
+      "at": 5,
+      "count": "class:Coin",
+      "near": [
+        0.0,
+        1090.0,
+        0.0
+      ],
+      "within": 300,
+      "fact": "built_coins"
+    },
+    {
+      "at": 100,
+      "call": "MR::isOnGroundPlayer",
+      "signature": "bool()",
+      "args": [],
+      "fact": "on_ground"
+    },
+    {
+      "at": 100,
+      "call": "getMarioConstant",
+      "signature": "f32(s32, const char *, s32)",
+      "args": [
+        0,
+        "mJumpHeight",
+        0
+      ],
+      "fact": "jump_height"
+    },
+    {
+      "at": 102,
+      "picture": "built"
+    },
+    {
+      "at": 104,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "stage.ready",
+      "has": {
+        "name": "RefPullGalaxy"
+      }
+    },
+    {
+      "fact": "built_coins",
+      "is": 3
+    },
+    {
+      "fact": "on_ground",
+      "is": true
+    },
+    {
+      "fact": "mod.ref-first-person.taken",
+      "is": true
+    },
+    {
+      "fact": "jump_height",
+      "near": 33.0,
+      "within": 0.001
+    },
+    {
+      "no_log": "script error"
+    }
+  ]
+}

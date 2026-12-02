@@ -1,0 +1,58 @@
+// Character swap: the player plays Swap Robo in Mario's place, and a key swaps between Robo and Mario during play.
+// Robo is data (kit/player.character/swap.json): its look (assets/Robot.glb, bound to Mario's skeleton), the clips it
+// plays for the game's jump and landing, its voice lines and a jump half as high again. The kit gives Mario back when
+// this mod is switched off.
+use kit.player.character as pc
+use svc.input
+
+option robot: bool
+
+var swap: pc.CharacterId? = none
+var swapper: input.Action? = none
+var wearing = false
+
+fn put_on() {
+    guard let c = swap else { return }
+    c.play()
+    wearing = true
+    log fact "wearing" true
+}
+
+fn take_off() {
+    pc.mario().play()
+    wearing = false
+    log fact "wearing" false
+}
+
+on start {
+    swapper = input.action("swap")
+    guard let c = pc.find("swap") else {
+        log "swap: kit/player.character/swap.json was not read"
+        return
+    }
+    swap = c
+    if robot {
+        put_on()
+    }
+}
+
+// The swap key: Robo and Mario in turn, while a player is there.
+on frame {
+    guard let a = swapper else { return }
+    if input.read(a).pressed != 0 and holds("player") {
+        if wearing {
+            take_off()
+        } else {
+            put_on()
+        }
+    }
+}
+
+// The option on the Mods page does the same, at once.
+on option robot {
+    if robot and not wearing {
+        put_on()
+    } else if not robot and wearing {
+        take_off()
+    }
+}

@@ -1,0 +1,34 @@
+{
+  "harness": 1,
+  "name": "pinwheel-stomp",
+  "about": "Good Egg, star 1, with the spin: Mario is put 150 units over the Pinwheel and spins; the attack is told to the kind's on_attacked, the kit plays its Down clip, and it drops three coins",
+  "proves": [
+    "kit.actor",
+    "kit.item"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "save": {
+    "spin": true
+  },
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "player": {
+    "at": "LumaObj#0"
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 15, "shake": 10 },
+    { "at": 40, "picture": "hit" },
+    { "at": 150, "call": "MR::getCoinNum", "signature": "s32()", "args": [], "fact": "coins_taken" },
+    { "at": 152, "end": true }
+  ],
+  "expect": [
+    { "fact": "mod.ref-new-object.hits", "at_least": 1 },
+    { "fact": "coins_taken", "at_least": 1 },
+    { "no_log": "script error" }
+  ]
+}

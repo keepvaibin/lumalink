@@ -1,0 +1,18 @@
+{
+  "patch": 1,
+  "key": [
+    "l_id"
+  ],
+  "add": [
+    {
+      "name": "ref-new-object/Pinwheel",
+      "l_id": 9811,
+      "pos_x": -3250.0,
+      "pos_y": -12900.0,
+      "pos_z": -15700.0,
+      "dir_x": 0.0,
+      "dir_y": 0.0,
+      "dir_z": 0.0
+    }
+  ]
+}

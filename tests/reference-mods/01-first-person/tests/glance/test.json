@@ -1,0 +1,36 @@
+{
+  "harness": 1,
+  "name": "fp-glance",
+  "about": "Good Egg, star 1, first person turned 60 degrees; the glance key (C) plays a cutscene that shows Mario from outside (the camera goes to the scene, his body is drawn) and, when it ends, the camera is back at his head with his body hidden and the view turned as before",
+  "proves": [
+    "kit.camera",
+    "kit.cutscene"
+  ],
+  "mods": [
+    "../..",
+    "../probe"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 180,
+  "steps": [
+    { "at": 30, "look": [2, 0], "frames": 30 },
+    { "at": 75, "hold": ["C"], "frames": 2 },
+    { "after": { "fact": "mod.ref-first-person-probe.outside", "is": true, "when": "next" }, "timeout": 600, "picture": "scene" },
+    { "after": { "fact": "mod.ref-first-person.glance_done", "exists": true }, "timeout": 900, "picture": "back" },
+    { "at": 700, "end": true }
+  ],
+  "expect": [
+    { "fact": "mod.ref-first-person-probe.look_offset", "near": 60, "within": 8, "frames": [60, 74] },
+    { "fact": "mod.ref-first-person-probe.outside", "is": true, "when": "any", "frames": [76, 700] },
+    { "fact": "mod.ref-first-person.glance_done", "is": true },
+    { "fact": "mod.ref-first-person-probe.back_inside", "is": true, "when": "last", "frames": [76, 700] },
+    { "fact": "mod.ref-first-person-probe.look_offset", "near": 60, "within": 8, "when": "last" },
+    { "fact": "mod.ref-first-person-probe.hidden_1", "is": true, "when": "last" },
+    { "fact": "mod.ref-first-person-probe.eye_1", "less": 250, "when": "last" },
+    { "fact": "mod.ref-first-person-probe.leaks", "absent": true },
+    { "no_log": "script error" }
+  ]
+}

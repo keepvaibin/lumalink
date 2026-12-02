@@ -1,0 +1,125 @@
+// Eye View: first person through kit.camera. The camera is on Mario's eye joint (camera.eye) and turned by the
+// player's look (camera.look: the mouse held by the window, the pointer stick, a gyro or a finger); the game moves
+// Mario by the stick along the camera, so he runs where the player looks. His body is not drawn while the camera is in
+// his head (his shadow is).
+// The control is taken once, on the first player, and kept. The kit puts the rig on the player of the moment, so it
+// goes on through a death, an arrival at another stage and a scene change with the new actor's body hidden too; the
+// mod ends it only for a stage with no player (the file select) or when the player turns first person off.
+// A cutscene (the glance key plays a short scene that shows Mario from outside) takes the main camera for its time:
+// the newest control holds, and when the scene ends this control holds again, still turned as the player left it.
+// The mirror key flips the picture and the stick's x; the field of view is an option.
+use kit.camera
+use kit.cutscene
+use svc.input
+
+option first_person: bool
+option fov: int
+
+var fp: camera.Control? = none
+var wanted = true
+var mirrored = false
+var glancing = false
+var switcher: input.Action? = none
+var mirror_key: input.Action? = none
+var glance_key: input.Action? = none
+
+on start {
+    wanted = first_person
+    switcher = input.action("switch")
+    mirror_key = input.action("mirror")
+    glance_key = input.action("glance")
+}
+
+// The camera on Mario's eye joint, the look turning it, the field of view the option's. Nothing when one holds.
+fn begin() {
+    if let c = fp {
+        if c.alive() {
+            return
+        }
+    }
+    guard let p = MarioAccess::getPlayerActor() else { return }
+    let c = camera.take(camera.eye(p, "EyePosition"))
+    camera.look(c)
+    camera.fov(fov as f32)
+    fp = c
+    log fact "taken" true
+}
+
+// The game's camera again, and its field of view.
+fn finish() {
+    if let c = fp {
+        camera.end(c)
+    }
+    fp = none
+    camera.fov(none)
+}
+
+// Each stage's player: first person from his first frame (a stage that follows a death or an arrival finds the
+// control still there).
+on player ready {
+    if wanted {
+        begin()
+    }
+}
+
+// The file select has no player: the game's camera shows there.
+on stage ready {
+    if MR::isStageFileSelect() {
+        finish()
+    }
+}
+
+// A short scene that shows Mario from outside: the camera goes to the scene and, when it ends, comes back by itself.
+// A scene that ended because the player fell took the stage with it: the control is taken again when it is gone.
+task glance() {
+    guard holds("player"), let p = MarioAccess::getPlayerActor(), let who = as_class<LiveActor>(p) else { return }
+    glancing = true
+    let shown = wait cutscene.play(cutscene.Scene { shots: [
+        cutscene.Shot.Look(ref(who), vec3(0.0, 120.0, 450.0), 90),
+        cutscene.Shot.Wait(10)] })
+    glancing = false
+    log fact "glance_done" shown
+    if wanted and holds("player") {
+        begin()
+    }
+}
+
+on frame {
+    if let a = switcher {
+        if input.read(a).pressed != 0 and holds("player") {
+            wanted = not wanted
+            if wanted {
+                begin()
+            } else {
+                finish()
+            }
+        }
+    }
+    if let a = mirror_key {
+        if input.read(a).pressed != 0 {
+            mirrored = not mirrored
+            camera.mirror(mirrored)
+            log fact "mirror" mirrored
+        }
+    }
+    if let a = glance_key {
+        if input.read(a).pressed != 0 and holds("player") and not glancing and not cutscene.active() {
+            start glance()
+        }
+    }
+}
+
+on option first_person {
+    wanted = first_person
+    if not wanted {
+        finish()
+    } else if holds("player") {
+        begin()
+    }
+}
+
+on option fov {
+    if fp != none {
+        camera.fov(fov as f32)
+    }
+}

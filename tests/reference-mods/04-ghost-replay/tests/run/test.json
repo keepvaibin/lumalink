@@ -1,0 +1,42 @@
+{
+  "harness": 1,
+  "name": "ghost-replay-run",
+  "about": "Good Egg, star 1, two attempts with the same inputs at the same world steps from the same seed. The first records 240 steps (4 seconds): the track starts with LKT1, has 240 frames, reads back to the same bytes. The stage is entered again; the second attempt shows the first as a ghost (a puppet), and its own track has the same bytes (same length, same checksum), the same random numbers were drawn, and the ghost stood within 0.01 units of the player at every step",
+  "proves": [
+    "kit.replay",
+    "kit.hud",
+    "kernel.hook.before",
+    "kernel.hook.after"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 300,
+  "steps": [
+    { "after": { "fact": "mod.ref-ghost-replay.mark", "is": 1100 }, "timeout": 900, "stick": [0, 1], "frames": 60 },
+    { "after": { "fact": "mod.ref-ghost-replay.mark", "is": 1200 }, "timeout": 900, "stick": [1, 0], "frames": 30 },
+    { "after": { "fact": "mod.ref-ghost-replay.recorded", "is": 1 }, "timeout": 900, "stage": { "name": "EggStarGalaxy", "scenario": 1 } },
+    { "after": { "fact": "mod.ref-ghost-replay.mark", "is": 2100 }, "timeout": 2400, "stick": [0, 1], "frames": 60 },
+    { "after": { "fact": "mod.ref-ghost-replay.mark", "is": 2150 }, "timeout": 900, "picture": "ghost" },
+    { "after": { "fact": "mod.ref-ghost-replay.mark", "is": 2200 }, "timeout": 900, "stick": [1, 0], "frames": 30 },
+    { "after": { "fact": "mod.ref-ghost-replay.recorded", "is": 2 }, "timeout": 900, "end": true }
+  ],
+  "expect": [
+    { "fact": "mod.ref-ghost-replay.attempt", "is": 2, "when": "last" },
+    { "fact": "mod.ref-ghost-replay.head_ok", "is": true, "when": "all" },
+    { "fact": "mod.ref-ghost-replay.frames", "near": 240, "within": 2, "when": "all" },
+    { "fact": "mod.ref-ghost-replay.roundtrip", "is": true, "when": "all" },
+    { "fact": "mod.ref-ghost-replay.bytes_len", "at_least": 100, "when": "all" },
+    { "fact": "mod.ref-ghost-replay.draws", "is": 8, "when": "all" },
+    { "fact": "mod.ref-ghost-replay.draws_in_range", "is": true, "when": "all" },
+    { "fact": "mod.ref-ghost-replay.ghost_alive", "is": true },
+    { "fact": "mod.ref-ghost-replay.same_bytes", "is": true },
+    { "fact": "mod.ref-ghost-replay.same_draws", "is": true },
+    { "fact": "mod.ref-ghost-replay.ghost_dev", "less": 0.01 },
+    { "no_log": "script error" }
+  ]
+}

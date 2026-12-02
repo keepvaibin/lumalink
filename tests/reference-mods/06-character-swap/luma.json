@@ -1,0 +1,216 @@
+{
+  "format": "1.0",
+  "id": "ref-character-swap",
+  "version": "1.0.0",
+  "name": "Swap Robo",
+  "summary": "Plays Robo in Mario's place with its own look, voice and jump clips, and a key swaps back to Mario during play.",
+  "text": {
+    "UsEnglish": {
+      "name": "Swap Robo",
+      "summary": "Plays Robo in Mario's place with its own look, voice and jump clips, and a key swaps back to Mario during play.",
+      "options": {
+        "robot": {
+          "name": "Play as Robo"
+        },
+        "swap": {
+          "name": "Swap key"
+        }
+      }
+    },
+    "EuEnglish": {
+      "name": "Swap Robo",
+      "summary": "Plays Robo in Mario's place with its own look, voice and jump clips, and a key swaps back to Mario during play.",
+      "options": {
+        "robot": {
+          "name": "Play as Robo"
+        },
+        "swap": {
+          "name": "Swap key"
+        }
+      }
+    },
+    "UsFrench": {
+      "name": "Échange Robo",
+      "summary": "Joue Robo à la place de Mario avec son propre aspect, sa voix et ses animations de saut ; une touche rend Mario en cours de jeu.",
+      "options": {
+        "robot": {
+          "name": "Jouer Robo"
+        },
+        "swap": {
+          "name": "Touche d'échange"
+        }
+      }
+    },
+    "EuFrench": {
+      "name": "Échange Robo",
+      "summary": "Joue Robo à la place de Mario avec son propre aspect, sa voix et ses animations de saut ; une touche rend Mario en cours de jeu.",
+      "options": {
+        "robot": {
+          "name": "Jouer Robo"
+        },
+        "swap": {
+          "name": "Touche d'échange"
+        }
+      }
+    },
+    "UsSpanish": {
+      "name": "Cambio a Robo",
+      "summary": "Juega con Robo en lugar de Mario, con su propio aspecto, voz y animaciones de salto; una tecla devuelve a Mario durante la partida.",
+      "options": {
+        "robot": {
+          "name": "Jugar con Robo"
+        },
+        "swap": {
+          "name": "Tecla de cambio"
+        }
+      }
+    },
+    "EuSpanish": {
+      "name": "Cambio a Robo",
+      "summary": "Juega con Robo en lugar de Mario, con su propio aspecto, voz y animaciones de salto; una tecla devuelve a Mario durante la partida.",
+      "options": {
+        "robot": {
+          "name": "Jugar con Robo"
+        },
+        "swap": {
+          "name": "Tecla de cambio"
+        }
+      }
+    },
+    "EuGerman": {
+      "name": "Robo-Tausch",
+      "summary": "Spielt Robo anstelle von Mario, mit eigenem Aussehen, eigener Stimme und eigenen Sprunganimationen; eine Taste wechselt im Spiel zurück zu Mario.",
+      "options": {
+        "robot": {
+          "name": "Als Robo spielen"
+        },
+        "swap": {
+          "name": "Tauschtaste"
+        }
+      }
+    },
+    "EuItalian": {
+      "name": "Scambio con Robo",
+      "summary": "Gioca con Robo al posto di Mario, con aspetto, voce e animazioni di salto propri; un tasto riporta Mario durante il gioco.",
+      "options": {
+        "robot": {
+          "name": "Gioca con Robo"
+        },
+        "swap": {
+          "name": "Tasto scambio"
+        }
+      }
+    },
+    "EuDutch": {
+      "name": "Robo-wissel",
+      "summary": "Speelt Robo in plaats van Mario, met eigen uiterlijk, stem en sprong-animaties; een toets wisselt tijdens het spel terug naar Mario.",
+      "options": {
+        "robot": {
+          "name": "Als Robo spelen"
+        },
+        "swap": {
+          "name": "Wisseltoets"
+        }
+      }
+    },
+    "UsPortuguese": {
+      "name": "Troca por Robo",
+      "summary": "Joga com o Robo no lugar do Mario, com visual, voz e animações de pulo próprios; uma tecla volta ao Mario durante o jogo.",
+      "options": {
+        "robot": {
+          "name": "Jogar como Robo"
+        },
+        "swap": {
+          "name": "Tecla de troca"
+        }
+      }
+    },
+    "JpJapanese": {
+      "name": "ロボに交代",
+      "summary": "マリオの代わりに専用の見た目・声・ジャンプのモーションをもつロボを操作します。プレイ中にキーでマリオへ戻せます。",
+      "options": {
+        "robot": {
+          "name": "ロボで遊ぶ"
+        },
+        "swap": {
+          "name": "交代キー"
+        }
+      }
+    },
+    "KrKorean": {
+      "name": "로보로 교체",
+      "summary": "마리오 대신 고유한 모습, 목소리, 점프 모션을 가진 로보를 플레이합니다. 플레이 중 키로 마리오로 되돌릴 수 있습니다.",
+      "options": {
+        "robot": {
+          "name": "로보로 플레이"
+        },
+        "swap": {
+          "name": "교체 키"
+        }
+      }
+    },
+    "CnSimpChinese": {
+      "name": "切换机器人",
+      "summary": "用拥有专属外观、声音和跳跃动作的机器人代替马力欧，游戏中可按键切回马力欧。",
+      "options": {
+        "robot": {
+          "name": "使用机器人"
+        },
+        "swap": {
+          "name": "切换键"
+        }
+      }
+    },
+    "TwTradChinese": {
+      "name": "切換機器人",
+      "summary": "用擁有專屬外觀、聲音與跳躍動作的機器人取代瑪利歐，遊戲中可按鍵切回瑪利歐。",
+      "options": {
+        "robot": {
+          "name": "使用機器人"
+        },
+        "swap": {
+          "name": "切換鍵"
+        }
+      }
+    }
+  },
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "options": [
+    {
+      "key": "robot",
+      "kind": "toggle",
+      "default": true,
+      "name": "Play as Robo"
+    },
+    {
+      "key": "swap",
+      "kind": "key",
+      "default": "two",
+      "name": "Swap key"
+    }
+  ],
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ],
+  "kit": {
+    "lumakit.player.character": 1
+  },
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}

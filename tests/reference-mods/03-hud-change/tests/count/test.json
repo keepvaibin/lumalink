@@ -1,0 +1,72 @@
+{
+  "harness": 1,
+  "name": "hud-count",
+  "about": "Good Egg, star 1: the widget counts. A jump (A) makes the jumps line read 1, a second makes it 2; the picture shows the three lines on the left edge, clear of the game's HUD in the four corners",
+  "proves": [
+    "kit.hud"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    {
+      "at": 30,
+      "picture": "before"
+    },
+    {
+      "at": 40,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 100,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 130,
+      "picture": "after"
+    },
+    {
+      "at": 160,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ref-hud-change.jumps_text",
+      "is": "Jumps: 0",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.jumps_text",
+      "is": "Jumps: 1",
+      "when": "any",
+      "frames": [
+        40,
+        100
+      ]
+    },
+    {
+      "fact": "mod.ref-hud-change.jumps_text",
+      "is": "Jumps: 2",
+      "when": "last"
+    },
+    {
+      "fact": "mod.ref-hud-change.title",
+      "exists": true
+    },
+    {
+      "no_log": "script error"
+    }
+  ]
+}

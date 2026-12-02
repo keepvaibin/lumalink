@@ -1,0 +1,355 @@
+{
+  "format": "1.0",
+  "id": "ref-first-person",
+  "version": "1.0.0",
+  "name": "Eye View",
+  "summary": "Shows the game through Mario's eyes. The view holds through deaths, scenes and the mirror.",
+  "text": {
+    "UsEnglish": {
+      "name": "Eye View",
+      "summary": "Shows the game through Mario's eyes. The view holds through deaths, scenes and the mirror.",
+      "options": {
+        "first_person": {
+          "name": "First person"
+        },
+        "fov": {
+          "name": "Field of view"
+        },
+        "switch": {
+          "name": "Switch camera"
+        },
+        "mirror": {
+          "name": "Mirror view"
+        },
+        "glance": {
+          "name": "Look at Mario"
+        }
+      }
+    },
+    "EuEnglish": {
+      "name": "Eye View",
+      "summary": "Shows the game through Mario's eyes. The view holds through deaths, scenes and the mirror.",
+      "options": {
+        "first_person": {
+          "name": "First person"
+        },
+        "fov": {
+          "name": "Field of view"
+        },
+        "switch": {
+          "name": "Switch camera"
+        },
+        "mirror": {
+          "name": "Mirror view"
+        },
+        "glance": {
+          "name": "Look at Mario"
+        }
+      }
+    },
+    "UsFrench": {
+      "name": "Vue des yeux",
+      "summary": "Montre le jeu à travers les yeux de Mario. La vue tient à travers les morts, les scènes et le miroir.",
+      "options": {
+        "first_person": {
+          "name": "Vue subjective"
+        },
+        "fov": {
+          "name": "Champ de vision"
+        },
+        "switch": {
+          "name": "Changer de caméra"
+        },
+        "mirror": {
+          "name": "Vue miroir"
+        },
+        "glance": {
+          "name": "Regarder Mario"
+        }
+      }
+    },
+    "EuFrench": {
+      "name": "Vue des yeux",
+      "summary": "Montre le jeu à travers les yeux de Mario. La vue tient à travers les morts, les scènes et le miroir.",
+      "options": {
+        "first_person": {
+          "name": "Vue subjective"
+        },
+        "fov": {
+          "name": "Champ de vision"
+        },
+        "switch": {
+          "name": "Changer de caméra"
+        },
+        "mirror": {
+          "name": "Vue miroir"
+        },
+        "glance": {
+          "name": "Regarder Mario"
+        }
+      }
+    },
+    "UsSpanish": {
+      "name": "Vista de ojos",
+      "summary": "Muestra el juego con los ojos de Mario. La vista se mantiene tras muertes, escenas y el espejo.",
+      "options": {
+        "first_person": {
+          "name": "Primera persona"
+        },
+        "fov": {
+          "name": "Campo de visión"
+        },
+        "switch": {
+          "name": "Cambiar cámara"
+        },
+        "mirror": {
+          "name": "Vista espejo"
+        },
+        "glance": {
+          "name": "Mirar a Mario"
+        }
+      }
+    },
+    "EuSpanish": {
+      "name": "Vista de ojos",
+      "summary": "Muestra el juego con los ojos de Mario. La vista se mantiene tras muertes, escenas y el espejo.",
+      "options": {
+        "first_person": {
+          "name": "Primera persona"
+        },
+        "fov": {
+          "name": "Campo de visión"
+        },
+        "switch": {
+          "name": "Cambiar cámara"
+        },
+        "mirror": {
+          "name": "Vista espejo"
+        },
+        "glance": {
+          "name": "Mirar a Mario"
+        }
+      }
+    },
+    "EuGerman": {
+      "name": "Augenansicht",
+      "summary": "Zeigt das Spiel durch Marios Augen. Die Ansicht bleibt bei Toden, Szenen und dem Spiegel erhalten.",
+      "options": {
+        "first_person": {
+          "name": "Ego-Perspektive"
+        },
+        "fov": {
+          "name": "Sichtfeld"
+        },
+        "switch": {
+          "name": "Kamera wechseln"
+        },
+        "mirror": {
+          "name": "Spiegelansicht"
+        },
+        "glance": {
+          "name": "Mario ansehen"
+        }
+      }
+    },
+    "EuItalian": {
+      "name": "Vista degli occhi",
+      "summary": "Mostra il gioco attraverso gli occhi di Mario. La vista resta dopo morti, scene e specchio.",
+      "options": {
+        "first_person": {
+          "name": "Prima persona"
+        },
+        "fov": {
+          "name": "Campo visivo"
+        },
+        "switch": {
+          "name": "Cambia visuale"
+        },
+        "mirror": {
+          "name": "Vista a specchio"
+        },
+        "glance": {
+          "name": "Guarda Mario"
+        }
+      }
+    },
+    "EuDutch": {
+      "name": "Oogzicht",
+      "summary": "Toont het spel door de ogen van Mario. Het beeld blijft bij sterfgevallen, scènes en de spiegel.",
+      "options": {
+        "first_person": {
+          "name": "Eerste persoon"
+        },
+        "fov": {
+          "name": "Gezichtsveld"
+        },
+        "switch": {
+          "name": "Camera wisselen"
+        },
+        "mirror": {
+          "name": "Spiegelbeeld"
+        },
+        "glance": {
+          "name": "Naar Mario kijken"
+        }
+      }
+    },
+    "UsPortuguese": {
+      "name": "Visão dos olhos",
+      "summary": "Mostra o jogo pelos olhos do Mario. A visão se mantém após mortes, cenas e o espelho.",
+      "options": {
+        "first_person": {
+          "name": "Primeira pessoa"
+        },
+        "fov": {
+          "name": "Campo de visão"
+        },
+        "switch": {
+          "name": "Trocar câmera"
+        },
+        "mirror": {
+          "name": "Visão espelhada"
+        },
+        "glance": {
+          "name": "Olhar para o Mario"
+        }
+      }
+    },
+    "JpJapanese": {
+      "name": "目線ビュー",
+      "summary": "マリオの目線でゲームを映します。やられても、デモの後も、ミラー表示でも視点は保たれます。",
+      "options": {
+        "first_person": {
+          "name": "一人称"
+        },
+        "fov": {
+          "name": "視野角"
+        },
+        "switch": {
+          "name": "カメラ切り替え"
+        },
+        "mirror": {
+          "name": "ミラー表示"
+        },
+        "glance": {
+          "name": "マリオを見る"
+        }
+      }
+    },
+    "KrKorean": {
+      "name": "눈높이 시점",
+      "summary": "마리오의 눈으로 게임을 보여 줍니다. 죽음, 장면, 거울 모드에서도 시점이 유지됩니다.",
+      "options": {
+        "first_person": {
+          "name": "1인칭"
+        },
+        "fov": {
+          "name": "시야각"
+        },
+        "switch": {
+          "name": "카메라 전환"
+        },
+        "mirror": {
+          "name": "거울 모드"
+        },
+        "glance": {
+          "name": "마리오 보기"
+        }
+      }
+    },
+    "CnSimpChinese": {
+      "name": "眼睛视角",
+      "summary": "用马力欧的眼睛看游戏。死亡、过场和镜像后视角依然保持。",
+      "options": {
+        "first_person": {
+          "name": "第一人称"
+        },
+        "fov": {
+          "name": "视野"
+        },
+        "switch": {
+          "name": "切换镜头"
+        },
+        "mirror": {
+          "name": "镜像视角"
+        },
+        "glance": {
+          "name": "看向马力欧"
+        }
+      }
+    },
+    "TwTradChinese": {
+      "name": "眼睛視角",
+      "summary": "用瑪利歐的眼睛看遊戲。死亡、過場與鏡像後視角依然保持。",
+      "options": {
+        "first_person": {
+          "name": "第一人稱"
+        },
+        "fov": {
+          "name": "視野"
+        },
+        "switch": {
+          "name": "切換鏡頭"
+        },
+        "mirror": {
+          "name": "鏡像視角"
+        },
+        "glance": {
+          "name": "看向瑪利歐"
+        }
+      }
+    }
+  },
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "options": [
+    {
+      "key": "first_person",
+      "kind": "toggle",
+      "default": true,
+      "name": "First person"
+    },
+    {
+      "key": "fov",
+      "kind": "number",
+      "min": 40,
+      "max": 110,
+      "step": 5,
+      "default": 75,
+      "name": "Field of view"
+    },
+    {
+      "key": "switch",
+      "kind": "key",
+      "default": "one",
+      "name": "Switch camera"
+    },
+    {
+      "key": "mirror",
+      "kind": "key",
+      "default": "minus",
+      "name": "Mirror view"
+    },
+    {
+      "key": "glance",
+      "kind": "key",
+      "default": "c",
+      "name": "Look at Mario"
+    }
+  ],
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ]
+}

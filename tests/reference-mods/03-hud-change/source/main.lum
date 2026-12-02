@@ -1,0 +1,62 @@
+// Trip Log: a HUD widget of the mod's own, three lines at the middle of the screen's left edge (hud.Corner.Left). The
+// kit keeps its corners clear of the game's own HUD (the star count top left, the life meter top right, the lives bottom
+// left, the coins and star bits bottom right), and this mod uses a side corner, so the widget covers none of it. Its
+// words are the mod's text rows (layers/base/merge/MessageData/messages.json), one row of each line for each of the
+// game's 14 languages; the code asks for a row by its key and the game gives the player's language. A popup says what
+// the widget counts when a stage starts. tests/reference-mods/tools/check_rows.py checks the rows.
+use kit.hud
+
+var title: hud.Text? = none
+var jumps_line: hud.Text? = none
+var coins_line: hud.Text? = none
+var jumps = 0
+var coins = 0
+var rising = false
+
+// The three lines, made when a stage's player is there; the screen's elements go with their stage, so they are made
+// again with the next one.
+on player ready {
+    jumps = 0
+    coins = MR::getCoinNum()
+    rising = false
+    let head = text "RefHud_Title"
+    let a = text "RefHud_Jumps"(count: jumps)
+    let b = text "RefHud_Coins"(count: coins)
+    title = hud.text(hud.Corner.Left, head)
+    jumps_line = hud.text(hud.Corner.Left, a)
+    coins_line = hud.text(hud.Corner.Left, b)
+    hud.popup(head, text "RefHud_PopLine")
+    log fact "title" head
+    log fact "jumps_text" a
+    log fact "coins_text" b
+    log fact "popup" text "RefHud_PopLine"
+}
+
+// A jump counts when it starts: the frame the player begins to rise.
+on play {
+    let now = MR::isPlayerJumpRising()
+    if now and not rising {
+        jumps += 1
+        let a = text "RefHud_Jumps"(count: jumps)
+        if let t = jumps_line {
+            hud.set_text(t, a)
+        }
+        log fact "jumps_text" a
+    }
+    rising = now
+    let c = MR::getCoinNum()
+    if c != coins {
+        coins = c
+        let b = text "RefHud_Coins"(count: coins)
+        if let t = coins_line {
+            hud.set_text(t, b)
+        }
+        log fact "coins_text" b
+    }
+}
+
+on stage ended {
+    title = none
+    jumps_line = none
+    coins_line = none
+}

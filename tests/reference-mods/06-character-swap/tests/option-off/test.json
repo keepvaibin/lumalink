@@ -1,0 +1,28 @@
+{
+  "harness": 1,
+  "name": "swap-option-off",
+  "about": "Good Egg, star 1, with the mod's robot option off: Mario plays (jump 22); the swap key puts Robo on (33)",
+  "proves": [
+    "kit.player.character"
+  ],
+  "mods": [
+    { "path": "../..", "options": { "robot": false } }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 10, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_mario" },
+    { "at": 30, "hold": ["TWO"], "frames": 2 },
+    { "at": 40, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_robo" },
+    { "at": 45, "picture": "robo" },
+    { "at": 47, "end": true }
+  ],
+  "expect": [
+    { "fact": "jump_mario", "near": 22.0, "within": 0.001 },
+    { "fact": "jump_robo", "near": 33.0, "within": 0.001 },
+    { "no_log": "script error" }
+  ]
+}

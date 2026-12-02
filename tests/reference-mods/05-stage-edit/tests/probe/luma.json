@@ -1,0 +1,24 @@
+{
+  "format": "1.0",
+  "id": "ref-stage-probe",
+  "version": "1.0.0",
+  "name": "Stage probe",
+  "summary": "The built stage's facts: the gravity as the player and the game's objects get it.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ]
+}

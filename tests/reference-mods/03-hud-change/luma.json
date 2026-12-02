@@ -1,0 +1,87 @@
+{
+  "format": "1.0",
+  "id": "ref-hud-change",
+  "version": "1.0.0",
+  "name": "Trip Log",
+  "summary": "Shows a trip log at the left edge of the screen: jumps and coins, with its words in all 14 languages of the game.",
+  "text": {
+    "UsEnglish": {
+      "name": "Trip Log",
+      "summary": "Shows a trip log at the left edge of the screen: jumps and coins, with its words in all 14 languages of the game."
+    },
+    "EuEnglish": {
+      "name": "Trip Log",
+      "summary": "Shows a trip log at the left edge of the screen: jumps and coins, with its words in all 14 languages of the game."
+    },
+    "UsFrench": {
+      "name": "Journal de bord",
+      "summary": "Affiche un journal de bord au bord gauche de l'écran : sauts et pièces, avec ses mots dans les 14 langues du jeu."
+    },
+    "EuFrench": {
+      "name": "Journal de bord",
+      "summary": "Affiche un journal de bord au bord gauche de l'écran : sauts et pièces, avec ses mots dans les 14 langues du jeu."
+    },
+    "UsSpanish": {
+      "name": "Diario de viaje",
+      "summary": "Muestra un diario de viaje en el borde izquierdo de la pantalla: saltos y monedas, con sus textos en los 14 idiomas del juego."
+    },
+    "EuSpanish": {
+      "name": "Diario de viaje",
+      "summary": "Muestra un diario de viaje en el borde izquierdo de la pantalla: saltos y monedas, con sus textos en los 14 idiomas del juego."
+    },
+    "EuGerman": {
+      "name": "Reisetagebuch",
+      "summary": "Zeigt am linken Bildrand ein Reisetagebuch: Sprünge und Münzen, mit Texten in allen 14 Sprachen des Spiels."
+    },
+    "EuItalian": {
+      "name": "Diario di viaggio",
+      "summary": "Mostra un diario di viaggio sul bordo sinistro dello schermo: salti e monete, con testi nelle 14 lingue del gioco."
+    },
+    "EuDutch": {
+      "name": "Reislogboek",
+      "summary": "Toont een reislogboek aan de linkerrand van het scherm: sprongen en munten, met teksten in alle 14 talen van het spel."
+    },
+    "UsPortuguese": {
+      "name": "Diário de viagem",
+      "summary": "Mostra um diário de viagem na borda esquerda da tela: pulos e moedas, com textos nos 14 idiomas do jogo."
+    },
+    "JpJapanese": {
+      "name": "旅の記録",
+      "summary": "画面の左端に旅の記録（ジャンプ数とコイン数）を表示します。文言はゲームの14言語すべてに対応しています。"
+    },
+    "KrKorean": {
+      "name": "여행 기록",
+      "summary": "화면 왼쪽 가장자리에 점프 횟수와 코인을 보여 주는 여행 기록을 표시합니다. 문구는 게임의 14개 언어를 모두 지원합니다."
+    },
+    "CnSimpChinese": {
+      "name": "旅行记录",
+      "summary": "在屏幕左侧显示旅行记录：跳跃次数和金币，文字支持游戏的全部14种语言。"
+    },
+    "TwTradChinese": {
+      "name": "旅行紀錄",
+      "summary": "在螢幕左側顯示旅行紀錄：跳躍次數與金幣，文字支援遊戲的全部14種語言。"
+    }
+  },
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ],
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}

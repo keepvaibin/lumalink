@@ -1,0 +1,39 @@
+{
+  "harness": 1,
+  "name": "pull-planet",
+  "about": "The stage built in code (M-048): the stage has no gravity in its own files, only the Field.Point that kit.stage.build makes at the planet's middle. Mario is put at the planet's +x side; he falls to the surface along -x and stands on it (his gravity points at the middle, his distance from it is the planet's radius, about 1000 units), and the gravity at a point 6000 units out is one unit long and points at the middle; three coins stand where the builder put them",
+  "proves": [
+    "kit.stage",
+    "kit.gravity"
+  ],
+  "mods": [
+    "../..",
+    "../probe"
+  ],
+  "stage": {
+    "name": "RefPullGalaxy",
+    "scenario": 1
+  },
+  "player": {
+    "position": [1150, 0, 0]
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 5, "count": "class:Coin", "near": [0.0, 1090.0, 0.0], "within": 300, "fact": "built_coins" },
+    { "at": 90, "picture": "side" },
+    { "at": 100, "call": "MR::isOnGroundPlayer", "signature": "bool()", "args": [], "fact": "on_ground" },
+    { "at": 100, "call": "MR::getPlayerPos", "signature": "Vec3f *()", "args": [], "fact": "pos" },
+    { "at": 102, "end": true }
+  ],
+  "expect": [
+    { "fact": "stage.ready", "has": { "name": "RefPullGalaxy" } },
+    { "fact": "built_coins", "is": 3 },
+    { "fact": "on_ground", "is": true },
+    { "fact": "pos", "near": [1000.0, 0.0, 0.0], "within": 120 },
+    { "fact": "mod.ref-stage-probe.pull_dot", "at_least": 0.98, "when": "last" },
+    { "fact": "mod.ref-stage-probe.dist", "less": 1100, "when": "last" },
+    { "fact": "mod.ref-stage-probe.far_x", "near": -1.0, "within": 0.01, "when": "last" },
+    { "fact": "mod.ref-stage-probe.far_len", "near": 1.0, "within": 0.01, "when": "last" },
+    { "no_log": "script error" }
+  ]
+}

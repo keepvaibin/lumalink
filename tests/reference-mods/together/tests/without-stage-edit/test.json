@@ -1,0 +1,123 @@
+{
+  "harness": 1,
+  "name": "together-without-stage-edit",
+  "about": "The six reference mods with stage-edit installed and switched off: it does nothing, and the other five each do what each does alone",
+  "proves": [
+    "mods.together"
+  ],
+  "mods": [
+    {
+      "path": "../../../01-first-person"
+    },
+    {
+      "path": "../../../02-new-object"
+    },
+    {
+      "path": "../../../03-hud-change"
+    },
+    {
+      "path": "../../../04-ghost-replay"
+    },
+    {
+      "path": "../../../05-stage-edit",
+      "enabled": false
+    },
+    {
+      "path": "../../../06-character-swap"
+    }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    {
+      "at": 2,
+      "count": "object:LumaObj",
+      "near": [
+        -3250.0,
+        -12900.0,
+        -15700.0
+      ],
+      "within": 300,
+      "fact": "pinwheels"
+    },
+    {
+      "at": 2,
+      "count": "class:Coin",
+      "near": [
+        -3541.9,
+        -13042.2,
+        -15597.6
+      ],
+      "within": 600,
+      "fact": "walk_coins"
+    },
+    {
+      "at": 2,
+      "count": "object:タイマーピースブロック",
+      "near": [
+        -3827.0,
+        -14353.0,
+        -15625.0
+      ],
+      "within": 300,
+      "fact": "timer_blocks"
+    },
+    {
+      "at": 10,
+      "call": "getMarioConstant",
+      "signature": "f32(s32, const char *, s32)",
+      "args": [
+        0,
+        "mJumpHeight",
+        0
+      ],
+      "fact": "jump_height"
+    },
+    {
+      "at": 60,
+      "picture": "together"
+    },
+    {
+      "at": 62,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ref-first-person.taken",
+      "is": true
+    },
+    {
+      "fact": "pinwheels",
+      "is": 1
+    },
+    {
+      "fact": "mod.ref-hud-change.title",
+      "exists": true
+    },
+    {
+      "fact": "mod.ref-ghost-replay.attempt",
+      "is": 1,
+      "when": "first"
+    },
+    {
+      "fact": "walk_coins",
+      "is": 0
+    },
+    {
+      "fact": "timer_blocks",
+      "is": 1
+    },
+    {
+      "fact": "jump_height",
+      "near": 33.0,
+      "within": 0.001
+    },
+    {
+      "no_log": "script error"
+    }
+  ]
+}

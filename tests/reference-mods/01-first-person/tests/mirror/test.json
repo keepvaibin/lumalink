@@ -1,0 +1,36 @@
+{
+  "harness": 1,
+  "name": "fp-mirror",
+  "about": "Good Egg, star 1, first person: the stick pushed to the right reads +1 for the player; with the mirror key (MINUS) on it reads -1 (the picture and the stick's x flipped) and the first-person control still holds with his body hidden; the key again gives +1",
+  "proves": [
+    "kit.camera"
+  ],
+  "mods": [
+    "../..",
+    "../probe"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 20, "stick": [1, 0], "frames": 40 },
+    { "at": 70, "hold": ["MINUS"], "frames": 2 },
+    { "at": 90, "stick": [1, 0], "frames": 40 },
+    { "at": 105, "picture": "mirrored" },
+    { "at": 140, "hold": ["MINUS"], "frames": 2 },
+    { "at": 160, "stick": [1, 0], "frames": 30 },
+    { "at": 200, "end": true }
+  ],
+  "expect": [
+    { "fact": "mod.ref-first-person-probe.stick_x", "near": 1, "within": 0.1, "frames": [30, 60] },
+    { "fact": "mod.ref-first-person.mirror", "is": true, "when": "any", "frames": [70, 80] },
+    { "fact": "mod.ref-first-person-probe.stick_x", "near": -1, "within": 0.1, "frames": [100, 135] },
+    { "fact": "mod.ref-first-person.mirror", "is": false, "when": "any", "frames": [140, 150] },
+    { "fact": "mod.ref-first-person-probe.stick_x", "near": 1, "within": 0.1, "frames": [165, 195] },
+    { "fact": "mod.ref-first-person-probe.hidden_1", "is": true, "when": "all", "frames": [30, 200] },
+    { "fact": "mod.ref-first-person-probe.leaks", "absent": true },
+    { "no_log": "script error" }
+  ]
+}

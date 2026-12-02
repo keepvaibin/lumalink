@@ -1,0 +1,27 @@
+{
+  "harness": 1,
+  "name": "ghost-replay-short",
+  "about": "Good Egg, star 1, with the seconds option at 2: one attempt records 120 steps and its track starts with LKT1, reads back to the same bytes and has 4 random draws, all from 0 up to (not including) 1",
+  "proves": [
+    "kit.replay"
+  ],
+  "mods": [
+    { "path": "../..", "options": { "seconds": 2 } }
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "after": { "fact": "mod.ref-ghost-replay.recorded", "is": 1 }, "timeout": 900, "end": true }
+  ],
+  "expect": [
+    { "fact": "mod.ref-ghost-replay.head_ok", "is": true },
+    { "fact": "mod.ref-ghost-replay.frames", "near": 120, "within": 2 },
+    { "fact": "mod.ref-ghost-replay.roundtrip", "is": true },
+    { "fact": "mod.ref-ghost-replay.draws", "is": 4 },
+    { "fact": "mod.ref-ghost-replay.draws_in_range", "is": true },
+    { "no_log": "script error" }
+  ]
+}

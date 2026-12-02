@@ -1,0 +1,97 @@
+// The first-person tests' probe: the camera the game shows and the player, as facts. Written while a player is there
+// (the key is the fact's name after the mod's id):
+//   players         how many player actors there have been (a death or a new stage makes another)
+//   hidden_1, hidden_2   his body not drawn, every 15 frames, for the first and for a later actor
+//   eye_1, eye_2    the distance from the camera to his feet, every 15 frames (first person: about his head's height)
+//   look_offset     degrees the view is turned right of his front, every 5 frames
+//   leaks           the number of frames in which his body was drawn with the camera in his head (it never is)
+//   near            the near plane
+//   walk_along      his last step along the view (1 is straight ahead)
+//   stick_x         the stick's x as the game reads it for the player, every 5 frames while it is held
+//   outside, back_inside   the camera left his head (a scene) and came back to it
+var frames: u32 = 0
+var players: u32 = 0
+var last_player: ref<MarioActor>? = none
+var last_feet: vec3? = none
+var leaks: u32 = 0
+var outside = false
+
+// The camera is in his head: within 150 units of his eye height above his feet.
+fn in_head(feet: vec3, up: vec3, eye: vec3) -> bool {
+    return length(eye - (feet + up * 100.0)) < 150.0
+}
+
+// Every frame his drawing is prepared: his body drawn while the camera is in his head is a leak.
+hook after MarioActor::calcViewAndEntry() {
+    guard let p = MarioAccess::getPlayerActor(), let feet = MR::getPlayerPos() else { return }
+    if not same(self, p) {
+        return
+    }
+    let up = normal(p.mGravity * -1.0)
+    if in_head(feet, up, MR::getCamPos()) and (self.mModHidden & 1) == 0 {
+        leaks += 1
+        log fact "leaks" leaks
+    }
+}
+
+on frame {
+    guard holds("player"), let p = MarioAccess::getPlayerActor(), let feet = MR::getPlayerPos() else { return }
+    var changed = true
+    if let r = last_player {
+        if let q = r.get() {
+            if same(q, p) {
+                changed = false
+            }
+        }
+    }
+    if changed {
+        last_player = ref(p)
+        players += 1
+        last_feet = none
+        log fact "players" players
+    }
+    frames += 1
+    let up = normal(p.mGravity * -1.0)
+    let eye = MR::getCamPos()
+    let view = MR::getCamZdir()
+    let hidden = (p.mModHidden & 1) != 0
+    var front = vec3(0.0, 0.0, 1.0)
+    MR::getPlayerFrontVec(var front)
+    if frames % 5 == 0 {
+        let flat = view - up * dot(view, up)
+        let level_front = front - up * dot(front, up)
+        let right = cross(level_front, up)
+        log fact "look_offset" atan2(dot(flat, right), dot(flat, level_front)) * 57.29578
+        let x = MR::getPlayerStickX()
+        if x > 0.3 or x < -0.3 {
+            log fact "stick_x" x
+        }
+    }
+    if frames % 15 == 0 {
+        if players <= 1 {
+            log fact "hidden_1" hidden
+            log fact "eye_1" length(eye - feet)
+        } else {
+            log fact "hidden_2" hidden
+            log fact "eye_2" length(eye - feet)
+        }
+        log fact "near" MR::getNearZ()
+        if let before = last_feet {
+            let step = feet - before
+            let level = step - up * dot(step, up)
+            if length(level) > 20.0 {
+                let flat = view - up * dot(view, up)
+                log fact "walk_along" dot(normal(level), normal(flat))
+            }
+        }
+        last_feet = feet
+    }
+    // A scene: the camera leaves his head; first person again: it is back, with his body hidden.
+    if not outside and not in_head(feet, up, eye) and frames > 30 and not hidden {
+        outside = true
+        log fact "outside" true
+    } else if outside and in_head(feet, up, eye) and hidden {
+        outside = false
+        log fact "back_inside" true
+    }
+}

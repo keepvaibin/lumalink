@@ -1,0 +1,38 @@
+{
+  "lines": {
+    "RefPullGalaxy": {
+      "default": "Pull Planet Galaxy",
+      "UsEnglish": "Pull Planet Galaxy",
+      "EuEnglish": "Pull Planet Galaxy",
+      "UsFrench": "Galaxie de la planète d'attraction",
+      "EuFrench": "Galaxie de la planète d'attraction",
+      "UsSpanish": "Galaxia del planeta de atracción",
+      "EuSpanish": "Galaxia del planeta de atracción",
+      "EuGerman": "Anziehungsplaneten-Galaxie",
+      "EuItalian": "Galassia del pianeta d'attrazione",
+      "EuDutch": "Aantrekkingsplaneet-sterrenstelsel",
+      "UsPortuguese": "Galáxia do planeta de atração",
+      "JpJapanese": "引力の惑星ギャラクシー",
+      "KrKorean": "끌어당기는 행성 갤럭시",
+      "CnSimpChinese": "引力星球银河",
+      "TwTradChinese": "引力星球銀河"
+    },
+    "RefPullGalaxy_Star1": {
+      "default": "Stand on the pulling planet",
+      "UsEnglish": "Stand on the pulling planet",
+      "EuEnglish": "Stand on the pulling planet",
+      "UsFrench": "Tenez-vous sur la planète qui attire",
+      "EuFrench": "Tenez-vous sur la planète qui attire",
+      "UsSpanish": "Párate en el planeta que atrae",
+      "EuSpanish": "Párate en el planeta que atrae",
+      "EuGerman": "Steh auf dem ziehenden Planeten",
+      "EuItalian": "Resta sul pianeta che attira",
+      "EuDutch": "Sta op de aantrekkende planeet",
+      "UsPortuguese": "Fique no planeta que puxa",
+      "JpJapanese": "引っぱる惑星の上に立て",
+      "KrKorean": "끌어당기는 행성 위에 서라",
+      "CnSimpChinese": "站在引力星球上",
+      "TwTradChinese": "站在引力星球上"
+    }
+  }
+}

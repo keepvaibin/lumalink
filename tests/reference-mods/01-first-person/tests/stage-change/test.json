@@ -1,0 +1,33 @@
+{
+  "harness": 1,
+  "name": "fp-stage-change",
+  "about": "Good Egg, star 1, first person; the harness enters the Gateway Galaxy (a new stage with a new player actor, as an arrival does): the control still holds, the new actor's body is hidden, the camera is at his head, the look turns the view, and his body is never drawn with the camera in his head",
+  "proves": [
+    "kit.camera"
+  ],
+  "mods": [
+    "../..",
+    "../probe"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 180,
+  "steps": [
+    { "at": 40, "stage": { "name": "HeavensDoorGalaxy", "scenario": 1 } },
+    { "after": { "fact": "mod.ref-first-person-probe.players", "is": 2 }, "timeout": 900, "look": [2, 0], "frames": 20 },
+    { "after": { "fact": "mod.ref-first-person-probe.hidden_2", "count": 3 }, "timeout": 900, "picture": "arrived" },
+    { "after": { "fact": "mod.ref-first-person-probe.hidden_2", "count": 5 }, "timeout": 900, "end": true }
+  ],
+  "expect": [
+    { "fact": "stage.ready", "has": { "name": "HeavensDoorGalaxy" }, "when": "last" },
+    { "fact": "mod.ref-first-person-probe.players", "is": 2 },
+    { "fact": "mod.ref-first-person-probe.hidden_2", "is": true, "when": "all" },
+    { "fact": "mod.ref-first-person-probe.eye_2", "less": 250, "when": "all" },
+    { "fact": "mod.ref-first-person-probe.near", "near": 5, "within": 0.01, "when": "last" },
+    { "fact": "mod.ref-first-person-probe.look_offset", "at_least": 15 },
+    { "fact": "mod.ref-first-person-probe.leaks", "absent": true },
+    { "no_log": "script error" }
+  ]
+}

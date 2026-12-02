@@ -1,0 +1,40 @@
+{
+  "harness": 1,
+  "name": "swap-play",
+  "about": "Good Egg, star 1, as Swap Robo: his jump constant is half as high again (33) and the jump plays his somersault; the swap key (TWO) gives Mario back (22, the game's own jump clip) and then Robo again (33); the pictures show Robo, his jump and Mario",
+  "proves": [
+    "kit.player.character"
+  ],
+  "mods": [
+    "../..",
+    "../probe"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 10, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_robo" },
+    { "at": 20, "picture": "robo" },
+    { "at": 30, "hold": ["A"], "frames": 12 },
+    { "at": 40, "picture": "jump" },
+    { "at": 90, "hold": ["TWO"], "frames": 2 },
+    { "at": 100, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_mario" },
+    { "at": 105, "picture": "mario" },
+    { "at": 110, "hold": ["A"], "frames": 12 },
+    { "at": 160, "hold": ["TWO"], "frames": 2 },
+    { "at": 170, "call": "getMarioConstant", "signature": "f32(s32, const char *, s32)", "args": [0, "mJumpHeight", 0], "fact": "jump_robo_again" },
+    { "at": 175, "end": true }
+  ],
+  "expect": [
+    { "fact": "jump_robo", "near": 33.0, "within": 0.001 },
+    { "fact": "jump_mario", "near": 22.0, "within": 0.001 },
+    { "fact": "jump_robo_again", "near": 33.0, "within": 0.001 },
+    { "fact": "mod.ref-character-swap.wearing", "is": true, "when": "first" },
+    { "fact": "mod.ref-character-swap.wearing", "is": false, "frames": [90, 100], "when": "any" },
+    { "fact": "mod.ref-swap-probe.clip", "is": "空中一回転", "frames": [30, 60], "when": "any" },
+    { "fact": "mod.ref-swap-probe.clip", "is": "ジャンプ", "frames": [110, 150], "when": "any" },
+    { "no_log": "script error" }
+  ]
+}

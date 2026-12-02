@@ -1,0 +1,53 @@
+{
+  "harness": 1,
+  "name": "hud-euenglish",
+  "about": "Good Egg, star 1, game language EuEnglish on disc RMGP01: the trip log's three lines and the popup are the mod's own EuEnglish rows, not the English ones and not the keys",
+  "proves": [
+    "kit.hud"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "language": "EuEnglish",
+  "disc": "RMGP01",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    {
+      "at": 40,
+      "picture": "widget"
+    },
+    {
+      "at": 60,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ref-hud-change.title",
+      "is": "Trip log",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.jumps_text",
+      "is": "Jumps: 0",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.coins_text",
+      "is": "Coins: 0",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.popup",
+      "is": "Jumps and coins are counted from now on.",
+      "when": "first"
+    },
+    {
+      "no_log": "script error"
+    }
+  ]
+}

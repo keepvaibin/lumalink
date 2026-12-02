@@ -1,0 +1,87 @@
+{
+  "format": "1.0",
+  "id": "ref-stage-edit",
+  "version": "1.0.0",
+  "name": "Pull Planet",
+  "summary": "Changes the first galaxy's first planet with table patches and adds a small galaxy built in code, where a gravity field pulls the player to its planet.",
+  "text": {
+    "UsEnglish": {
+      "name": "Pull Planet",
+      "summary": "Changes the first galaxy's first planet with table patches and adds a small galaxy built in code, where a gravity field pulls the player to its planet."
+    },
+    "EuEnglish": {
+      "name": "Pull Planet",
+      "summary": "Changes the first galaxy's first planet with table patches and adds a small galaxy built in code, where a gravity field pulls the player to its planet."
+    },
+    "UsFrench": {
+      "name": "Planète d'attraction",
+      "summary": "Modifie la première planète de la première galaxie par des patchs de tables et ajoute une petite galaxie construite en code, où un champ de gravité attire le joueur vers sa planète."
+    },
+    "EuFrench": {
+      "name": "Planète d'attraction",
+      "summary": "Modifie la première planète de la première galaxie par des patchs de tables et ajoute une petite galaxie construite en code, où un champ de gravité attire le joueur vers sa planète."
+    },
+    "UsSpanish": {
+      "name": "Planeta de atracción",
+      "summary": "Cambia el primer planeta de la primera galaxia con parches de tablas y añade una pequeña galaxia creada con código, donde un campo de gravedad atrae al jugador hacia su planeta."
+    },
+    "EuSpanish": {
+      "name": "Planeta de atracción",
+      "summary": "Cambia el primer planeta de la primera galaxia con parches de tablas y añade una pequeña galaxia creada con código, donde un campo de gravedad atrae al jugador hacia su planeta."
+    },
+    "EuGerman": {
+      "name": "Anziehungsplanet",
+      "summary": "Ändert den ersten Planeten der ersten Galaxie mit Tabellen-Patches und fügt eine kleine, im Code gebaute Galaxie hinzu, in der ein Gravitationsfeld den Spieler zu ihrem Planeten zieht."
+    },
+    "EuItalian": {
+      "name": "Pianeta d'attrazione",
+      "summary": "Modifica il primo pianeta della prima galassia con patch alle tabelle e aggiunge una piccola galassia costruita nel codice, dove un campo gravitazionale attira il giocatore verso il suo pianeta."
+    },
+    "EuDutch": {
+      "name": "Aantrekkingsplaneet",
+      "summary": "Past de eerste planeet van het eerste sterrenstelsel aan met tabelpatches en voegt een klein, in code gebouwd sterrenstelsel toe, waar een zwaartekrachtveld de speler naar zijn planeet trekt."
+    },
+    "UsPortuguese": {
+      "name": "Planeta de atração",
+      "summary": "Altera o primeiro planeta da primeira galáxia com patches de tabelas e adiciona uma pequena galáxia criada em código, onde um campo de gravidade puxa o jogador para o seu planeta."
+    },
+    "JpJapanese": {
+      "name": "引力の惑星",
+      "summary": "最初のギャラクシーの最初の惑星をテーブルパッチで変更し、コードで組み立てた小さなギャラクシーを追加します。そこでは重力場がプレイヤーを惑星へ引き寄せます。"
+    },
+    "KrKorean": {
+      "name": "끌어당기는 행성",
+      "summary": "첫 번째 갤럭시의 첫 행성을 테이블 패치로 바꾸고, 코드로 만든 작은 갤럭시를 추가합니다. 그곳에서는 중력장이 플레이어를 행성 쪽으로 끌어당깁니다."
+    },
+    "CnSimpChinese": {
+      "name": "引力星球",
+      "summary": "用表格补丁修改第一个银河的第一颗星球，并添加一个用代码构建的小银河，其中的重力场会把玩家拉向星球。"
+    },
+    "TwTradChinese": {
+      "name": "引力星球",
+      "summary": "用表格修補修改第一個銀河的第一顆星球，並新增一個用程式碼建造的小銀河，其中的重力場會把玩家拉向星球。"
+    }
+  },
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ],
+  "layers": [
+    {
+      "name": "base"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+// The built stage's probe: the gravity as the player and the game's objects get it. Facts, every 15 frames while a
+// player is there:
+//   pull_dot   his gravity (down) against the way to the planet's middle: 1 is straight at it
+//   dist       his distance from the planet's middle
+//   far_x      the x of the gravity kit.gravity gives at a point 6000 units out on +x, far from the planet and from
+//              the stage's own files (the field's pull is -1 there)
+//   far_len    its length (1 where something pulls, 0 where nothing does)
+use kit.gravity
+
+var frames: u32 = 0
+
+on frame {
+    guard holds("player"), let p = MarioAccess::getPlayerActor(), let feet = MR::getPlayerPos() else { return }
+    frames += 1
+    if frames % 15 != 0 {
+        return
+    }
+    let g = p.mGravity
+    if length(g) > 0.0001 and length(feet) > 1.0 {
+        log fact "pull_dot" dot(normal(g), normal(feet * -1.0))
+    }
+    log fact "dist" length(feet)
+    let far = gravity.at(vec3(6000.0, 0.0, 0.0))
+    log fact "far_x" far.x
+    log fact "far_len" length(far)
+}

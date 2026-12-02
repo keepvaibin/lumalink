@@ -1,0 +1,18 @@
+{
+  "format": "1.0",
+  "id": "ref-first-person-probe",
+  "version": "1.0.0",
+  "name": "First person probe",
+  "summary": "The first-person tests' facts: the camera shown, the player's body and the stick.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  }
+}

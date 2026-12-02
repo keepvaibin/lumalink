@@ -1,0 +1,34 @@
+{
+  "harness": 1,
+  "name": "fp-arrival",
+  "about": "Good Egg, star 1, first person from the player's first frame: the body is not drawn and the camera stands at his head; the look turns the view 90 degrees right (45 frames of 2 degrees); the stick then runs him along the view; his body is never drawn with the camera in his head",
+  "proves": [
+    "kit.camera"
+  ],
+  "mods": [
+    "../..",
+    "../probe"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    { "at": 30, "look": [2, 0], "frames": 45 },
+    { "at": 90, "picture": "turned" },
+    { "at": 95, "stick": [0, 1], "frames": 60 },
+    { "at": 170, "end": true }
+  ],
+  "expect": [
+    { "fact": "mod.ref-first-person.taken", "is": true, "when": "first" },
+    { "fact": "mod.ref-first-person-probe.hidden_1", "is": true, "when": "all", "frames": [30, 170] },
+    { "fact": "mod.ref-first-person-probe.eye_1", "less": 250, "when": "all", "frames": [30, 170] },
+    { "fact": "mod.ref-first-person-probe.eye_1", "more": 40, "when": "all", "frames": [30, 170] },
+    { "fact": "mod.ref-first-person-probe.near", "near": 5, "within": 0.01, "when": "last" },
+    { "fact": "mod.ref-first-person-probe.look_offset", "near": 90, "within": 12, "frames": [80, 94] },
+    { "fact": "mod.ref-first-person-probe.walk_along", "at_least": 0.85, "frames": [120, 165] },
+    { "fact": "mod.ref-first-person-probe.leaks", "absent": true },
+    { "no_log": "script error" }
+  ]
+}

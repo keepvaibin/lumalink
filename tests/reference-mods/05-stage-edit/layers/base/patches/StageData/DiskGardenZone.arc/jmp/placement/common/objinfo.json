@@ -1,0 +1,25 @@
+{
+  "patch": 1,
+  "key": [
+    "l_id"
+  ],
+  "select": [
+    {
+      "match": {
+        "name": {
+          "equals": "Takobo"
+        }
+      },
+      "values": {
+        "scale_x": 2.0,
+        "scale_y": 2.0,
+        "scale_z": 2.0
+      }
+    }
+  ],
+  "remove": [
+    {
+      "l_id": 81
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "format": "1.0",
+  "id": "ref-ghost-replay",
+  "version": "1.0.0",
+  "name": "Ghost Replay",
+  "summary": "Records your run with the same random numbers each time and replays it as a ghost. The saved track reads the same on every platform.",
+  "text": {
+    "UsEnglish": {
+      "name": "Ghost Replay",
+      "summary": "Records your run with the same random numbers each time and replays it as a ghost. The saved track reads the same on every platform.",
+      "options": {
+        "seconds": {
+          "name": "Seconds recorded"
+        }
+      }
+    },
+    "EuEnglish": {
+      "name": "Ghost Replay",
+      "summary": "Records your run with the same random numbers each time and replays it as a ghost. The saved track reads the same on every platform.",
+      "options": {
+        "seconds": {
+          "name": "Seconds recorded"
+        }
+      }
+    },
+    "UsFrench": {
+      "name": "Rediffusion fantôme",
+      "summary": "Enregistre votre parcours avec les mêmes nombres aléatoires à chaque fois et le rejoue en fantôme. La piste enregistrée est identique sur toutes les plateformes.",
+      "options": {
+        "seconds": {
+          "name": "Secondes enregistrées"
+        }
+      }
+    },
+    "EuFrench": {
+      "name": "Rediffusion fantôme",
+      "summary": "Enregistre votre parcours avec les mêmes nombres aléatoires à chaque fois et le rejoue en fantôme. La piste enregistrée est identique sur toutes les plateformes.",
+      "options": {
+        "seconds": {
+          "name": "Secondes enregistrées"
+        }
+      }
+    },
+    "UsSpanish": {
+      "name": "Repetición fantasma",
+      "summary": "Graba tu recorrido con los mismos números aleatorios cada vez y lo repite como un fantasma. La pista guardada es idéntica en todas las plataformas.",
+      "options": {
+        "seconds": {
+          "name": "Segundos grabados"
+        }
+      }
+    },
+    "EuSpanish": {
+      "name": "Repetición fantasma",
+      "summary": "Graba tu recorrido con los mismos números aleatorios cada vez y lo repite como un fantasma. La pista guardada es idéntica en todas las plataformas.",
+      "options": {
+        "seconds": {
+          "name": "Segundos grabados"
+        }
+      }
+    },
+    "EuGerman": {
+      "name": "Geisterwiederholung",
+      "summary": "Zeichnet deinen Lauf mit denselben Zufallszahlen auf und spielt ihn als Geist ab. Die gespeicherte Spur ist auf jeder Plattform gleich.",
+      "options": {
+        "seconds": {
+          "name": "Aufgezeichnete Sekunden"
+        }
+      }
+    },
+    "EuItalian": {
+      "name": "Replay fantasma",
+      "summary": "Registra la tua corsa con gli stessi numeri casuali ogni volta e la riproduce come fantasma. La traccia salvata è identica su ogni piattaforma.",
+      "options": {
+        "seconds": {
+          "name": "Secondi registrati"
+        }
+      }
+    },
+    "EuDutch": {
+      "name": "Spookherhaling",
+      "summary": "Neemt je run op met telkens dezelfde willekeurige getallen en speelt hem af als spook. Het opgeslagen spoor is op elk platform gelijk.",
+      "options": {
+        "seconds": {
+          "name": "Opgenomen seconden"
+        }
+      }
+    },
+    "UsPortuguese": {
+      "name": "Replay fantasma",
+      "summary": "Grava sua corrida com os mesmos números aleatórios sempre e a reproduz como um fantasma. A trilha salva é igual em todas as plataformas.",
+      "options": {
+        "seconds": {
+          "name": "Segundos gravados"
+        }
+      }
+    },
+    "JpJapanese": {
+      "name": "ゴーストリプレイ",
+      "summary": "毎回同じ乱数でプレイを記録し、ゴーストとして再生します。保存された記録はどのプラットフォームでも同じです。",
+      "options": {
+        "seconds": {
+          "name": "記録する秒数"
+        }
+      }
+    },
+    "KrKorean": {
+      "name": "고스트 리플레이",
+      "summary": "매번 같은 난수로 플레이를 기록하고 고스트로 재생합니다. 저장된 트랙은 모든 플랫폼에서 동일합니다.",
+      "options": {
+        "seconds": {
+          "name": "기록 시간(초)"
+        }
+      }
+    },
+    "CnSimpChinese": {
+      "name": "幽灵回放",
+      "summary": "每次用相同的随机数记录你的跑法，并以幽灵形式回放。保存的轨迹在所有平台上都一致。",
+      "options": {
+        "seconds": {
+          "name": "记录秒数"
+        }
+      }
+    },
+    "TwTradChinese": {
+      "name": "幽靈回放",
+      "summary": "每次用相同的亂數記錄你的跑法，並以幽靈形式回放。儲存的軌跡在所有平台上都一致。",
+      "options": {
+        "seconds": {
+          "name": "記錄秒數"
+        }
+      }
+    }
+  },
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01"
+    ]
+  },
+  "options": [
+    {
+      "key": "seconds",
+      "kind": "number",
+      "min": 2,
+      "max": 30,
+      "step": 1,
+      "default": 4,
+      "name": "Seconds recorded"
+    }
+  ],
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ]
+}

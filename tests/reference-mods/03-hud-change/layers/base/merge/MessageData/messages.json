@@ -1,0 +1,72 @@
+{
+  "lines": {
+    "RefHud_Title": {
+      "default": "Trip log",
+      "UsEnglish": "Trip log",
+      "EuEnglish": "Trip log",
+      "UsFrench": "Journal de bord",
+      "EuFrench": "Journal de bord",
+      "UsSpanish": "Diario de viaje",
+      "EuSpanish": "Diario de viaje",
+      "EuGerman": "Reisetagebuch",
+      "EuItalian": "Diario di viaggio",
+      "EuDutch": "Reislogboek",
+      "UsPortuguese": "Diário de viagem",
+      "JpJapanese": "旅の記録",
+      "KrKorean": "여행 기록",
+      "CnSimpChinese": "旅行记录",
+      "TwTradChinese": "旅行紀錄"
+    },
+    "RefHud_Jumps": {
+      "default": "Jumps: {count}",
+      "UsEnglish": "Jumps: {count}",
+      "EuEnglish": "Jumps: {count}",
+      "UsFrench": "Sauts : {count}",
+      "EuFrench": "Sauts : {count}",
+      "UsSpanish": "Saltos: {count}",
+      "EuSpanish": "Saltos: {count}",
+      "EuGerman": "Sprünge: {count}",
+      "EuItalian": "Salti: {count}",
+      "EuDutch": "Sprongen: {count}",
+      "UsPortuguese": "Pulos: {count}",
+      "JpJapanese": "ジャンプ：{count}",
+      "KrKorean": "점프: {count}",
+      "CnSimpChinese": "跳跃：{count}",
+      "TwTradChinese": "跳躍：{count}"
+    },
+    "RefHud_Coins": {
+      "default": "Coins: {count}",
+      "UsEnglish": "Coins: {count}",
+      "EuEnglish": "Coins: {count}",
+      "UsFrench": "Pièces : {count}",
+      "EuFrench": "Pièces : {count}",
+      "UsSpanish": "Monedas: {count}",
+      "EuSpanish": "Monedas: {count}",
+      "EuGerman": "Münzen: {count}",
+      "EuItalian": "Monete: {count}",
+      "EuDutch": "Munten: {count}",
+      "UsPortuguese": "Moedas: {count}",
+      "JpJapanese": "コイン：{count}",
+      "KrKorean": "코인: {count}",
+      "CnSimpChinese": "金币：{count}",
+      "TwTradChinese": "金幣：{count}"
+    },
+    "RefHud_PopLine": {
+      "default": "Jumps and coins are counted from now on.",
+      "UsEnglish": "Jumps and coins are counted from now on.",
+      "EuEnglish": "Jumps and coins are counted from now on.",
+      "UsFrench": "Les sauts et les pièces sont comptés dès maintenant.",
+      "EuFrench": "Les sauts et les pièces sont comptés dès maintenant.",
+      "UsSpanish": "Los saltos y las monedas se cuentan desde ahora.",
+      "EuSpanish": "Los saltos y las monedas se cuentan desde ahora.",
+      "EuGerman": "Sprünge und Münzen werden ab jetzt gezählt.",
+      "EuItalian": "Da ora si contano salti e monete.",
+      "EuDutch": "Sprongen en munten worden vanaf nu geteld.",
+      "UsPortuguese": "Pulos e moedas são contados a partir de agora.",
+      "JpJapanese": "ここからジャンプとコインを数えます。",
+      "KrKorean": "지금부터 점프와 코인을 셉니다.",
+      "CnSimpChinese": "从现在起统计跳跃次数和金币。",
+      "TwTradChinese": "從現在起統計跳躍次數與金幣。"
+    }
+  }
+}

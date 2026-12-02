@@ -1,0 +1,12 @@
+Side by side check of the six reference mods (python -X utf8 -I compare.py, and lumalink check of each with all six in --mods).
+Compared:
+- layer and kit files: two mods write the same path only in patches/StageData/EggStarGalaxy.arc/jmp/placement/common/objinfo.json
+  (02-new-object adds l_id 9811, 05-stage-edit adds l_id 9851-9854: patches go by key, no row is touched twice) and in
+  merge/MessageData/messages.json (03-hud-change: RefHud_* keys; 05-stage-edit: RefPullGalaxy, RefPullGalaxy_Star1: merged by key, no key twice).
+- placement rows: no l_id added, set or removed by two mods; the DiskGardenZone patch and the built stage belong to 05 alone.
+- text keys, kind and model names (Pinwheel, GhostMario, Robot, RefPlanet), galaxy name, character id (swap): none used by two mods.
+- default keys: one (switch), minus (mirror), c (glance) for 01; two (swap) for 06; no two alike.
+- facts: every mod writes under its own id (mod.<id>.<key>); hud corners: 03 Left, 04 TopRight (timer), none twice in a row of one corner.
+- hooks: only 04 hooks game functions (GameScene::startStagePlayFirst, startStagePlayRetry, exeSceneAction), after/before, no wrap or replace.
+Not compared (needs a run): the camera of 01 against the character look of 06; the first person control against the cutscene of 01's own glance in a
+stage the other mods change.

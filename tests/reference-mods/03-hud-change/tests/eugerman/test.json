@@ -1,0 +1,53 @@
+{
+  "harness": 1,
+  "name": "hud-eugerman",
+  "about": "Good Egg, star 1, game language EuGerman on disc RMGP01: the trip log's three lines and the popup are the mod's own EuGerman rows, not the English ones and not the keys",
+  "proves": [
+    "kit.hud"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "language": "EuGerman",
+  "disc": "RMGP01",
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "limit_seconds": 120,
+  "steps": [
+    {
+      "at": 40,
+      "picture": "widget"
+    },
+    {
+      "at": 60,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.ref-hud-change.title",
+      "is": "Reisetagebuch",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.jumps_text",
+      "is": "Sprünge: 0",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.coins_text",
+      "is": "Münzen: 0",
+      "when": "first"
+    },
+    {
+      "fact": "mod.ref-hud-change.popup",
+      "is": "Sprünge und Münzen werden ab jetzt gezählt.",
+      "when": "first"
+    },
+    {
+      "no_log": "script error"
+    }
+  ]
+}

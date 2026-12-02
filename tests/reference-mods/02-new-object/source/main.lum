@@ -1,0 +1,63 @@
+// The Pinwheel: a new kind of object with its own model and clips (assets/Pinwheel.glb, written by
+// tests/reference-mods/tools/make_object.py), its own behaviour and its place in a stage (a patch of the Good Egg Galaxy's placement table
+// names it "ref-new-object/Pinwheel": the mod's id, then the kind's name).
+// It turns slowly (Spin). When Mario comes within `wake_range` it whirls (Whirl) and turns to face him. It is defeated
+// by a spin, a stomp or a hip drop: the kit starts its Down clip, then it drops three coins and is gone.
+use kit.actor
+use kit.item
+
+let wake_range: f32 = 700.0
+
+var placed = 0
+var hits = 0
+var touches = 0
+
+fn started(a: LiveActor) {
+    placed += 1
+    log fact "placed" placed
+}
+
+// Each frame: whirl and face Mario while he is near, else turn slowly. tryStartAction does nothing for the clip that
+// already plays.
+fn watch(a: LiveActor) {
+    guard holds("player") else { return }
+    if actor.near_player(a, wake_range) {
+        if let at = MR::getPlayerPos() {
+            actor.turn_toward(a, at, 4.0)
+        }
+        if not MR::isBckPlaying(a, "Whirl") {
+            MR::tryStartAction(a, "Whirl")
+            log fact "mode" "Whirl"
+        }
+    } else if not MR::isBckPlaying(a, "Spin") {
+        MR::tryStartAction(a, "Spin")
+        log fact "mode" "Spin"
+    }
+}
+
+fn touched(a: LiveActor) {
+    touches += 1
+    log fact "touches" touches
+}
+
+// An attack that defeats it: counted; false lets the kit go on to its Down clip and its drops.
+fn attacked(a: LiveActor, how: actor.Attack) -> bool {
+    hits += 1
+    log fact "hits" hits
+    return false
+}
+
+on start {
+    actor.define(actor.Kind {
+        name: "Pinwheel"                       // placed in a stage as "ref-new-object/Pinwheel"
+        look: model "Pinwheel"
+        idle_action: "Spin"
+        sensors: [actor.Sensor.Body(100.0)]
+        defeated_by: [actor.Attack.Spin, actor.Attack.Trample, actor.Attack.HipDrop]
+        drops: item.Gives.Coins(3)
+        on_init: started
+        on_frame: watch
+        on_touch_player: touched
+        on_attacked: attacked
+    })
+}
