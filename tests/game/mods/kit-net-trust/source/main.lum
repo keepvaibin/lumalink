@@ -1,0 +1,335 @@
+// kit.net.kit's trust rules (M-052), all on this machine's loopback; raw sockets of this mod forge what a peer or a web
+// page could send.
+// peer_word        a forger joins the host as a player (HELLO, ACK), then says by DATA that id 200 joined and that it
+//                  left itself: the host's on_peer hears neither
+// clock_capped     the forger asks 20 clock questions in one frame: the host answers at most 4 a frame
+// welcome_trust    a player link said HELLO to socket A: a WELCOME from socket B, one from A giving id 0, one from A
+//                  not from the host are refused; A's own is taken; then B's DATA is not heard, A's is
+// hello_flood      10 sockets say HELLO and are never heard again: each gets a WELCOME, none is told to on_peer or
+//                  listed by peers(), all are gone after 120 frames, and a real player joins meanwhile
+// page_rules       a GET naming another host is 403; a GET by address gets the page and its cookie; a browser's
+//                  WebSocket (Origin) from another origin, or without the cookie, is 403; with both it is 101; a
+//                  program's WebSocket (no Origin) still reaches on_page_message
+use kit.net.kit as nk
+use svc.net.local
+
+let T_HELLO: u8 = 1
+let T_WELCOME: u8 = 2
+let T_DATA: u8 = 3
+let T_ACK: u8 = 4
+let T_CLOCK_Q: u8 = 7
+let T_CLOCK_A: u8 = 8
+let FLOOD: int = 10
+
+var frames: u32 = 0
+var host = nk.Link { slot: 0 }
+var host_port: u16 = 0
+var host_joined: list<u8> = []
+var host_left: list<u8> = []
+
+// The forger (peer_word, clock_capped).
+var forger: local.Request? = none
+var forger_id: u8 = 255
+var forger_wanted: u32 = 1
+var clock_answers: u32 = 0
+
+// welcome_trust: the player link, its would-be host A and another socket B.
+var player = nk.Link { slot: 0 }
+var sock_a: local.Request? = none
+var sock_b: local.Request? = none
+var a_port: u16 = 0
+var player_heard: list<u8> = []
+var player_peer_events: u32 = 0
+
+// hello_flood
+var flood: list<local.Request?> = []
+var flood_ids: list<u8> = []
+var second = nk.Link { slot: 0 }
+
+// page_rules
+var page = nk.Page { slot: 0 }
+var page_port: u16 = 0
+var page_got: bytes = b""
+var answers: list<bytes> = []
+var cookie: bytes = b""
+var ws_got: bytes = b""
+
+fn header(kind: u8, from: u8, to: u8, seq: u32, ack: u32) -> bytes {
+    var b: bytes = b""
+    b.push(0x4C)
+    b.push(kind)
+    b.push(from)
+    b.push(to)
+    for i in 0..8 {
+        b.push(0)
+    }
+    b.write_u32(4, seq, big: false)
+    b.write_u32(8, ack, big: false)
+    return b
+}
+
+fn join(a: bytes, more: bytes) -> bytes {
+    var b = a
+    for i in 0..more.len() {
+        b.push(more[i])
+    }
+    return b
+}
+
+fn data(from: u8, to: u8, seq: u32, kind: u8, origin: u8, body: bytes) -> bytes {
+    var p: bytes = b""
+    p.push(kind)
+    p.push(origin)
+    p.push(255)
+    return join(join(header(T_DATA, from, to, seq, 0), p), body)
+}
+
+fn find(b: bytes, what: bytes, from: int) -> int? {
+    if what.len() == 0 or b.len() < what.len() {
+        return none
+    }
+    for i in from..(b.len() - what.len() + 1) {
+        if b.slice(i, i + what.len()) == what {
+            return i
+        }
+    }
+    return none
+}
+
+fn starts(b: bytes, with: text) -> bool {
+    let w = with.bytes()
+    return b.len() >= w.len() and b.slice(0, w.len()) == w
+}
+
+fn send_udp(s: local.Request?, port: u16, packet: bytes) {
+    if let r = s {
+        local.send_to(r, "127.0.0.1", port, packet)
+    }
+}
+
+// The forger plays a player by hand: ACKs each DATA in order.
+fn on_forger(packet: bytes) {
+    if packet.len() < 12 {
+        return
+    }
+    let kind = packet[1]
+    if kind == T_WELCOME and forger_id == 255 {
+        forger_id = packet[3]
+        send_udp(forger, host_port, header(T_ACK, forger_id, 0, 0, 0))
+    } else if kind == T_DATA {
+        let seq = packet.read_u32(4, big: false)
+        if seq == forger_wanted {
+            forger_wanted += 1
+        }
+        send_udp(forger, host_port, header(T_ACK, forger_id, 0, 0, forger_wanted - 1))
+    } else if kind == T_CLOCK_A {
+        clock_answers += 1
+    }
+}
+
+// A raw HTTP request on the page's port; the whole answer goes to answers[slot].
+fn request(slot: int, head: bytes) {
+    local.tcp_connect("127.0.0.1", page_port, fn(e: local.Event) {
+        match e {
+            local.Event.Connected(s, nothing) => local.send(s, head)
+            local.Event.Data(s, got) => answers[slot] = join(answers[slot], got)
+            else => return
+        }
+    })
+}
+
+// A browser's WebSocket upgrade from `origin`, with the page's cookie or not.
+fn upgrade(slot: int, origin: text, with_cookie: bool) {
+    var head = "GET / HTTP/1.1\r\nHost: 127.0.0.1:{page_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\n".bytes()
+    if with_cookie {
+        head = join(join(join(head, "Cookie: other=1; ".bytes()), cookie), "\r\n".bytes())
+    }
+    request(slot, join(head, "\r\n".bytes()))
+}
+
+fn welcome_to_player(from_sock: local.Request?, from: u8, to: u8) {
+    send_udp(from_sock, nk.port(player), header(T_WELCOME, from, to, 0, 0))
+}
+
+on start {
+    host = nk.reliable(0, false)
+    host_port = nk.port(host)
+    nk.on_peer(host, fn(l: nk.Link, id: u8, joined: bool) {
+        if joined {
+            host_joined.push(id)
+        } else {
+            host_left.push(id)
+        }
+    })
+    forger = local.udp_open(0, 0, fn(e: local.Event) {
+        match e {
+            local.Event.Datagram(s, got, from) => on_forger(got)
+            else => return
+        }
+    })
+    sock_a = local.udp_open(0, 0, fn(e: local.Event) {
+        return
+    })
+    sock_b = local.udp_open(0, 0, fn(e: local.Event) {
+        return
+    })
+    if let a = sock_a {
+        a_port = local.port(a)
+    }
+    player = nk.reliable(0, false)
+    nk.on_received(player, fn(l: nk.Link, from: u8, got: bytes) {
+        player_heard.push(from)
+    })
+    nk.on_peer(player, fn(l: nk.Link, id: u8, joined: bool) {
+        player_peer_events += 1
+    })
+    for k in 0..FLOOD {
+        flood.push(local.udp_open(0, 0, fn(e: local.Event) {
+            match e {
+                local.Event.Datagram(s, got, from) => {
+                    if got.len() >= 12 and got[1] == T_WELCOME and not flood_ids.contains(got[3]) {
+                        flood_ids.push(got[3])
+                    }
+                }
+                else => return
+            }
+        }))
+    }
+    for k in 0..5 {
+        answers.push(b"")
+    }
+    page = nk.serve_page(0, [nk.PageFile { path: "index.html", body: "<html>pad</html>".bytes() }])
+    page_port = nk.page_port(page)
+    nk.on_page_message(page, fn(p: nk.Page, got: bytes) {
+        page_got = got
+        nk.page_send(p, "yo".bytes())
+    })
+    log fact "made" nk.alive(host) and nk.alive(player) and forger != none and sock_a != none and sock_b != none and nk.page_alive(page)
+}
+
+on frame {
+    frames += 1
+    // peer_word
+    if frames == 10 {
+        send_udp(forger, host_port, header(T_HELLO, 255, 0, 0, 0))
+    }
+    if frames == 40 {
+        send_udp(forger, host_port, data(forger_id, 0, 1, 1, 200, b""))        // "200 joined"
+        send_udp(forger, host_port, data(forger_id, 0, 2, 2, forger_id, b""))  // "I left"
+    }
+    if frames == 55 {
+        log fact "forger_counted" forger_id != 255 and host_joined.contains(forger_id)
+        log fact "peer_word_refused" not host_joined.contains(200) and not host_left.contains(forger_id)
+    }
+    // clock_capped
+    if frames == 60 {
+        for k in 0..20 {
+            var q = header(T_CLOCK_Q, forger_id, 0, 0, 0)
+            for i in 0..12 {
+                q.push(0)
+            }
+            q.write_u32(12, k as u32 + 1, big: false)
+            send_udp(forger, host_port, q)
+        }
+    }
+    if frames == 63 {
+        log fact "clock_answers" clock_answers
+        log fact "clock_capped" clock_answers >= 1 and clock_answers <= 8
+    }
+    // welcome_trust
+    if frames == 80 {
+        log fact "player_connect" nk.connect(player, "127.0.0.1", a_port)
+    }
+    if frames == 85 {
+        welcome_to_player(sock_b, 0, 7)            // from another socket
+    }
+    if frames == 88 {
+        welcome_to_player(sock_a, 0, 0)            // id 0
+    }
+    if frames == 91 {
+        welcome_to_player(sock_a, 5, 9)            // not from the host's id
+    }
+    if frames == 94 {
+        log fact "welcome_refused" nk.id(player) == 255
+        welcome_to_player(sock_a, 0, 9)
+    }
+    if frames == 97 {
+        log fact "welcome_taken" nk.id(player) == 9
+        send_udp(sock_b, nk.port(player), data(0, 9, 1, 0, 3, "b".bytes()))   // B: a message
+        send_udp(sock_b, nk.port(player), data(0, 9, 2, 1, 4, b""))           // B: "4 joined"
+    }
+    if frames == 100 {
+        send_udp(sock_a, nk.port(player), data(0, 9, 1, 0, 3, "a".bytes()))   // the host: a message
+    }
+    if frames == 104 {
+        log fact "other_not_heard" player_peer_events == 0
+        log fact "host_heard" player_heard.len() == 1 and player_heard[0] == 3
+    }
+    // hello_flood
+    if frames == 150 {
+        for k in 0..FLOOD {
+            send_udp(flood[k], host_port, header(T_HELLO, 255, 0, 0, 0))
+        }
+    }
+    if frames == 155 {
+        second = nk.reliable(0, false)
+        nk.connect(second, "127.0.0.1", host_port)
+    }
+    if frames == 200 {
+        var told = false
+        var listed = false
+        for id in flood_ids {
+            told = told or host_joined.contains(id) or host_left.contains(id)
+            listed = listed or nk.peers(host).contains(id)
+        }
+        log fact "flood_welcomed" flood_ids.len() as u32
+        log fact "flood_not_told" flood_ids.len() >= 8 and not told and not listed
+        log fact "second_joined" nk.id(second) != 255 and host_joined.contains(nk.id(second))
+    }
+    if frames == 300 {
+        var listed = false
+        var told = false
+        for id in flood_ids {
+            listed = listed or nk.peers(host).contains(id)
+            told = told or host_left.contains(id)
+        }
+        log fact "flood_gone" not listed and not told and nk.peers(host).contains(nk.id(second))
+    }
+    // page_rules
+    if frames == 320 {
+        request(0, "GET / HTTP/1.1\r\nHost: evil.example:{page_port}\r\n\r\n".bytes())
+        request(1, "GET / HTTP/1.1\r\nHost: 127.0.0.1:{page_port}\r\n\r\n".bytes())
+        local.ws_connect("ws://127.0.0.1:{page_port}/", none, fn(e: local.Event) {
+            match e {
+                local.Event.Connected(s, protocol) => local.ws_send(s, "hi".bytes(), 0)
+                local.Event.Message(s, got, flags) => ws_got = got
+                else => return
+            }
+        })
+    }
+    if frames == 340 {
+        let a = answers[1]
+        let name = "Set-Cookie: ".bytes()
+        if let at = find(a, name, 0) {
+            if let end = find(a, ";".bytes(), at) {
+                cookie = a.slice(at + name.len(), end)
+            }
+        }
+        log fact "get_other_host_refused" starts(answers[0], "HTTP/1.1 403")
+        log fact "get_by_address" starts(a, "HTTP/1.1 200 OK") and cookie.len() > 10
+        upgrade(2, "http://evil.example", true)
+        upgrade(3, "http://127.0.0.1:{page_port}", false)
+        upgrade(4, "http://127.0.0.1:{page_port}", true)
+    }
+    if frames == 370 {
+        log fact "ws_other_origin_refused" starts(answers[2], "HTTP/1.1 403")
+        log fact "ws_no_cookie_refused" starts(answers[3], "HTTP/1.1 403")
+        log fact "ws_own_page_taken" starts(answers[4], "HTTP/1.1 101")
+        log fact "ws_program_taken" page_got == "hi".bytes() and ws_got == "yo".bytes()
+        nk.close(host)
+        nk.close(player)
+        nk.close(second)
+        nk.close_page(page)
+        log fact "closed" not nk.alive(host) and not nk.page_alive(page)
+    }
+}

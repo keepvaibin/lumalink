@@ -18,6 +18,21 @@
 // The host is id 0, players 1 to 254, 255 is "everyone". Reliability is per pair (host and each player): a DATA is
 // sent again every 12 frames until the cumulative ack passes it, received out of order is held until the gap fills,
 // and a pair silent for 300 frames (5 s at 60) is a peer that left. A PING goes out every 30 frames of quiet.
+//
+// Whom each side believes. Only the host says who joined or left: a host takes no JOINED or LEFT from a player, and a
+// player hears only its host. A waiting player takes its WELCOME only from the address and port it said HELLO to
+// (from "localhost", any of this machine's loopback addresses; from a name, the first that answers on the port), and
+// from then on hears only the address that WELCOME came from; an id of 0 or 255 is no WELCOME. A host counts a new
+// player once it hears from it after the WELCOME (an ACK, a PING): until then the player is not told to the others or
+// to `on_peer`, at most 8 such wait at once (a ninth HELLO ends the oldest), and one not heard from in 120 frames is
+// dropped without a word. A host answers at most 4 clock questions a frame per player; a player takes a clock answer
+// only from its host and only for a question it asked and still waits on (64 at most).
+// The page server answers only a request that names this machine by an address (IPv4, [IPv6]) or localhost in its
+// Host (a page reached through another name, DNS rebinding, gets 403). A browser's WebSocket (it sends Origin) is
+// taken only from the page's own origin ("http://" and the Host) with the page's token: a cookie the server sets on
+// every file it gives (kit_page_<port>, made when the page is served), so a page the server gave connects as it is.
+// A program that sends no Origin connects as it could fetch the page. The token is made from the time (the kit has no
+// random source), so it keeps out other origins' pages, not someone who can read this machine's clock.
 
 use optional svc.net.local
 use svc.time
@@ -69,6 +84,10 @@ let PING_FRAMES: u64 = 30
 let SILENT_FRAMES: u64 = 300
 let IN_FLIGHT_MOST: u32 = 256        // a pair's DATA not yet acked; past it `send` refuses (false)
 let BODY_MOST: u32 = 1200            // bytes of one message: one datagram under any path's MTU
+let WAITING_MOST: u32 = 8            // a host's players given an id and not heard from since
+let WAITING_FRAMES: u64 = 120        // how long a host keeps such a player
+let CLOCK_DUE_MOST: u32 = 4          // a host's clock answers to one player in one frame
+let CLOCK_ASKED_MOST: int = 64       // a player's clock questions waiting for their answers
 
 // net.local's events come as `local.Event`, one case per kind with the kind's values: Datagram(socket, data, from),
 // Accepted(socket), Data(socket, data), ...
@@ -97,6 +116,8 @@ struct Pair {
     heard: u64           // the frame we last heard from it
     said: u64            // the frame we last sent to it
     live: bool
+    made: u64            // the frame it was made
+    confirmed: bool      // a host's: heard from after its WELCOME; a player's: its WELCOME came
 }
 var pairs: list<Pair> = []
 
@@ -110,6 +131,9 @@ var helds: list<Held> = []
 var clock_offsets: map<u32, f64> = {}
 var clock_trips: map<u32, f64> = {}
 var clock_token: u32 = 0
+// A player's questions still waited on: their tokens and links, oldest first. An answer to no such token is not taken.
+var clock_asked: list<u32> = []
+var clock_asked_link: list<u32> = []
 // The host's answers to send from its next frame: the pair and its player's id (a slot may be another's by then), the
 // question's token and sent time (12 bytes), when it came.
 var clock_due_pair: list<u32> = []
@@ -198,7 +222,7 @@ fn pair_at(link: u32, host: text, port: u16) -> u32? {
 // A dead pair's place is taken again (drop_pair and end_link leave none of its messages behind).
 fn new_pair(link: u32, id: u8, host: text, port: u16) -> u32 {
     let p = Pair { link: link, id: id, host: host, port: port, next_seq: 1, acked: 0, wanted: 1, heard: frame,
-                   said: 0, live: true }
+                   said: 0, live: true, made: frame, confirmed: false }
     for i in 0..pairs.len() as u32 {
         if not pairs[i].live {
             pairs[i] = p
@@ -251,7 +275,8 @@ fn ack_to(pair: u32, ack: u32) {
     outs = kept
 }
 
-// A pair is gone: its queues dropped, the others told (a host's) and the mod's callback called.
+// A pair is gone: its queues dropped, the others told (a host's) and the mod's callback called. A host's player never
+// heard from after its WELCOME goes without a word: nobody was told it came.
 fn drop_pair(pair: u32, say: bool) {
     if not pairs[pair].live {
         return
@@ -259,6 +284,7 @@ fn drop_pair(pair: u32, say: bool) {
     pairs[pair].live = false
     let link = pairs[pair].link
     let id = pairs[pair].id
+    let counted = pairs[pair].confirmed
     var kept: list<Out> = []
     for o in outs {
         if o.pair != pair {
@@ -277,13 +303,174 @@ fn drop_pair(pair: u32, say: bool) {
         put(pair, header(T_BYE, own_id[link], id, 0, 0))
     }
     if hosting[link] {
+        if not counted {
+            return
+        }
         for i in 0..pairs.len() as u32 {
             if pairs[i].live and pairs[i].link == link {
                 send_data(i, K_LEFT, id, ALL, b"")
             }
         }
+    } else {
+        forget_asked_of(link)          // the host's answers can no longer come
     }
     tell_peer(link, id, false)
+}
+
+// A host's new player heard from after its WELCOME: the other players told of it (those still waiting too, so none
+// misses it), then the mod.
+fn confirm(link: u32, pair: u32) {
+    pairs[pair].confirmed = true
+    let id = pairs[pair].id
+    for i in 0..pairs.len() as u32 {
+        if pairs[i].live and pairs[i].link == link and i != pair {
+            send_data(i, K_JOINED, id, ALL, b"")
+        }
+    }
+    tell_peer(link, id, true)
+}
+
+// The host's players waiting to be heard from after their WELCOME; the oldest of them.
+fn waiting(link: u32) -> u32 {
+    var n: u32 = 0
+    for p in pairs {
+        if p.live and p.link == link and not p.confirmed {
+            n += 1
+        }
+    }
+    return n
+}
+
+fn oldest_waiting(link: u32) -> u32? {
+    var best: u32? = none
+    for i in 0..pairs.len() as u32 {
+        if pairs[i].live and pairs[i].link == link and not pairs[i].confirmed {
+            if let b = best {
+                if pairs[i].made < pairs[b].made {
+                    best = i
+                }
+            } else {
+                best = i
+            }
+        }
+    }
+    return best
+}
+
+// ---- the clock's questions ----
+
+fn asked_at(link: u32, token: u32) -> int? {
+    for i in 0..clock_asked.len() {
+        if clock_asked[i] == token and clock_asked_link[i] == link {
+            return i
+        }
+    }
+    return none
+}
+
+fn forget_asked_at(i: int) {
+    let token = clock_asked[i]
+    clock_asked.remove(i)
+    clock_asked_link.remove(i)
+    clock_trips.remove(token)
+    clock_offsets.remove(token)
+}
+
+// A question asked: kept until its task takes or gives up its answer; past 64, the oldest is forgotten.
+fn remember_asked(link: u32, token: u32) {
+    while clock_asked.len() >= CLOCK_ASKED_MOST {
+        forget_asked_at(0)
+    }
+    clock_asked.push(token)
+    clock_asked_link.push(link)
+}
+
+fn forget_asked(tokens: list<u32>) {
+    var i = clock_asked.len()
+    while i > 0 {
+        i -= 1
+        if tokens.contains(clock_asked[i]) {
+            forget_asked_at(i)
+        }
+    }
+}
+
+fn forget_asked_of(link: u32) {
+    var i = clock_asked.len()
+    while i > 0 {
+        i -= 1
+        if clock_asked_link[i] == link {
+            forget_asked_at(i)
+        }
+    }
+}
+
+// The clock answers a host owes one pair this frame.
+fn due_for(pair: u32) -> u32 {
+    var n: u32 = 0
+    for p in clock_due_pair {
+        if p == pair {
+            n += 1
+        }
+    }
+    return n
+}
+
+// Whether a datagram from `from` is the host a player said HELLO to as `named`: the same address; any loopback
+// address for "localhost"; any address for a name (the system resolved it; the address is kept from then on).
+fn is_named_host(named: text, from: text) -> bool {
+    let f = plain_address(from.bytes())
+    let n = plain_address(named.bytes())
+    if n == f {
+        return true
+    }
+    if n == b"localhost" {
+        return (f.len() > 4 and f.slice(0, 4) == b"127.") or f == b"::1"
+    }
+    return not is_address(n)
+}
+
+// An address without IPv6's prefix for an IPv4 one ("::ffff:").
+fn plain_address(a: bytes) -> bytes {
+    if a.len() > 7 and a.slice(0, 7) == b"::ffff:" {
+        return a.slice(7, a.len())
+    }
+    return a
+}
+
+// An IPv4 address (four numbers), or an IPv6 one (hex digits and colons).
+fn is_address(t: bytes) -> bool {
+    if t.len() == 0 {
+        return false
+    }
+    var dots = 0
+    var colons = 0
+    for k in 0..t.len() {
+        let c = t[k]
+        if c == 46 {
+            dots += 1
+        } else if c == 58 {
+            colons += 1
+        } else if not is_hex(c) {
+            return false
+        }
+    }
+    if colons > 0 {
+        return true
+    }
+    if dots != 3 {
+        return false
+    }
+    for k in 0..t.len() {
+        if t[k] != 46 and (t[k] < 48 or t[k] > 57) {
+            return false
+        }
+    }
+    return true
+}
+
+fn is_hex(c: u8) -> bool {
+    return (c >= 48 and c <= 57) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
 }
 
 fn tell_peer(link: u32, id: u8, joined: bool) {
@@ -307,12 +494,11 @@ fn deliver(link: u32, pair: u32, payload: bytes) {
     let origin = payload[1]
     let target = payload[2]
     let body = payload.slice(3, payload.len())
-    if kind == K_JOINED {
-        tell_peer(link, origin, true)
-        return
-    }
-    if kind == K_LEFT {
-        tell_peer(link, origin, false)
+    if kind == K_JOINED or kind == K_LEFT {
+        // Only the host says who joined or left (a player's pair is its host); a host takes neither from a player.
+        if not hosting[link] {
+            tell_peer(link, origin, kind == K_JOINED)
+        }
         return
     }
     if hosting[link] {
@@ -386,39 +572,51 @@ fn on_datagram(link: u32, packet: bytes, host: text, port: u16) {
         guard let id = free_id(link) else {
             return                     // full: no answer, the player's connect times out
         }
+        // A new player is counted once heard from after its WELCOME (confirm); 8 wait at most, a ninth ends the oldest.
+        if waiting(link) >= WAITING_MOST {
+            if let old = oldest_waiting(link) {
+                drop_pair(old, false)
+            }
+        }
         let pair = new_pair(link, id, host, port)
         put(pair, header(T_WELCOME, HOST, id, 0, 0))
         for i in 0..pairs.len() as u32 {
-            if pairs[i].live and pairs[i].link == link and i != pair {
-                send_data(i, K_JOINED, id, ALL, b"")           // the others hear of the new one
-                send_data(pair, K_JOINED, pairs[i].id, id, b"") // and it of each of them
+            if pairs[i].live and pairs[i].link == link and i != pair and pairs[i].confirmed {
+                send_data(pair, K_JOINED, pairs[i].id, id, b"") // it hears of each player counted
             }
         }
         send_data(pair, K_JOINED, HOST, id, b"")
-        tell_peer(link, id, true)
         return
     }
     if kind == T_WELCOME {
-        if hosting[link] or own_id[link] != ALL {
+        // Only while waiting, only from the host it said HELLO to, and only an id a player can have.
+        if hosting[link] or own_id[link] != ALL or from != HOST or to == HOST or to == ALL {
+            return
+        }
+        guard let pair = pair_of(link, HOST) else {
+            return
+        }
+        if port != pairs[pair].port or not is_named_host(pairs[pair].host, host) {
             return
         }
         own_id[link] = to
-        if let pair = pair_of(link, HOST) {
-            pairs[pair].heard = frame
-        }
+        pairs[pair].host = host        // the address its datagrams come from: the only one heard from now on
+        pairs[pair].heard = frame
+        pairs[pair].confirmed = true
         return
     }
-    // A player hears only its host (whose address may read differently from the one connect named: "localhost").
-    var known: u32? = none
-    if hosting[link] {
-        known = pair_at(link, host, port)
-    } else {
-        known = pair_of(link, HOST)
-    }
-    guard let pair = known else {
+    // A player hears only its host, at the address its WELCOME came from (connect's may read differently: "localhost").
+    guard let pair = pair_at(link, host, port) else {
         return
     }
     pairs[pair].heard = frame
+    if hosting[link] and not pairs[pair].confirmed {
+        if kind == T_BYE {
+            drop_pair(pair, false)     // gone before it was counted: nobody was told it came
+            return
+        }
+        confirm(link, pair)
+    }
     ack_to(pair, ack)
     if kind == T_DATA {
         take_data(link, pair, seq, payload)
@@ -426,13 +624,20 @@ fn on_datagram(link: u32, packet: bytes, host: text, port: u16) {
     } else if kind == T_BYE {
         drop_pair(pair, false)
     } else if kind == T_CLOCK_Q and hosting[link] and payload.len() >= 12 {
-        // Answered from the next frame (send_clock_answers), as the question was sent from the asker's.
+        // Answered from the next frame (send_clock_answers), as the question was sent from the asker's; 4 a frame for
+        // each player.
+        if due_for(pair) >= CLOCK_DUE_MOST {
+            return
+        }
         clock_due_pair.push(pair)
-        clock_due_id.push(from)
+        clock_due_id.push(pairs[pair].id)
         clock_due_q.push(payload.slice(0, 12))
         clock_due_came.push(arrived())
-    } else if kind == T_CLOCK_A and payload.len() >= 28 {
+    } else if kind == T_CLOCK_A and not hosting[link] and payload.len() >= 28 {
         let token = payload.read_u32(0, big: false)
+        if asked_at(link, token) == none {
+            return                     // no question of this link waits for it
+        }
         let asked = payload.read_f64(4, big: false)
         let came = payload.read_f64(12, big: false)
         let went = payload.read_f64(20, big: false)
@@ -446,7 +651,7 @@ fn on_datagram(link: u32, packet: bytes, host: text, port: u16) {
 fn free_id(link: u32) -> u8? {
     var count: u32 = 0
     for p in pairs {
-        if p.live and p.link == link {
+        if p.live and p.link == link and p.confirmed {
             count += 1
         }
     }
@@ -585,14 +790,15 @@ pub fn send_all(l: Link, data: bytes) -> bool {
     return ok
 }
 
-// The ids this side knows are there: a host's players, or a player's host (0) once it has an id.
+// The ids this side knows are there: a host's players (those heard from since their WELCOME), or a player's host (0)
+// once it has an id.
 pub fn peers(l: Link) -> list<u8> {
     var ids: list<u8> = []
     guard let link = link_index(l) else {
         return ids
     }
     for p in pairs {
-        if p.live and p.link == link {
+        if p.live and p.link == link and (p.confirmed or not hosting[link]) {
             ids.push(p.id)
         }
     }
@@ -645,6 +851,7 @@ fn end_link(link: u32) {
         }
     }
     helds = held
+    forget_asked_of(link)
     if let s = sockets[link] {
         close_socket(s)
     }
@@ -666,11 +873,13 @@ pub task clock(l: Link) -> f64 {
     var tokens: list<u32> = []
     for n in 0..4 {
         guard let pair = pair_of(link, HOST) else {
+            forget_asked(tokens)
             stop
         }
         clock_token += 1
         let token = clock_token
         tokens.push(token)
+        remember_asked(link, token)
         var q = header(T_CLOCK_Q, own_id[link], HOST, 0, pairs[pair].wanted - 1)
         for i in 0..12 {
             q.push(0)
@@ -697,6 +906,7 @@ pub task clock(l: Link) -> f64 {
             }
         }
     }
+    forget_asked(tokens)
     if not answered {
         stop
     }
@@ -711,6 +921,9 @@ var listeners: list<local.Request?> = []
 var page_owner: list<u64> = []
 var page_files: list<list<PageFile>> = []
 var page_fn: list<fn(Page, bytes)?> = []
+// Each page's token and the cookie that carries it ("kit_page_<port>=<token>", the port in its name: a browser keeps
+// one cookie for every port of an address).
+var page_cookie: list<bytes> = []
 var conns: list<local.Request> = []
 var conn_page: list<u32> = []
 var conn_in: list<bytes> = []
@@ -820,8 +1033,103 @@ fn content_type(path: text) -> text {
 }
 
 fn answer(i: int, status: text, kind: text, body: bytes) {
-    let head = "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-    send_conn(conns[i], join(head.bytes(), body))
+    answer_with(i, status, kind, b"", body)
+}
+
+// An answer with `more` header lines (each ending "\r\n").
+fn answer_with(i: int, status: text, kind: text, more: bytes, body: bytes) {
+    let head = "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {body.len()}\r\nCache-Control: no-store\r\nConnection: close\r\n"
+    send_conn(conns[i], join(join(join(head.bytes(), more), b"\r\n"), body))
+}
+
+// A request's Host: this machine by an address (IPv4, [IPv6], with or without the port) or localhost. Another name
+// is a page reached through a name pointed at this machine (DNS rebinding), never a browser that was given url().
+// No Host: an HTTP/1.0 program, not a browser.
+fn host_ok(head: bytes) -> bool {
+    guard let h = header_value(head, "host:") else {
+        return true
+    }
+    if h.len() > 0 and h[0] == 91 {                                  // "[" an IPv6 address "]"
+        guard let close = find_bytes(h, b"]", 1) else {
+            return false
+        }
+        return close > 1 and is_address(h.slice(1, close))
+    }
+    var name = h
+    if let colon = find_bytes(h, b":", 0) {
+        name = h.slice(0, colon)
+    }
+    var lower: bytes = b""
+    for k in 0..name.len() {
+        lower.push(lower_byte(name[k]))
+    }
+    return lower == b"localhost" or (find_bytes(name, b".", 0) != none and is_address(name))
+}
+
+// A browser's WebSocket (it sends Origin) from the page's own origin, with the page's cookie. A program sends no
+// Origin, and could fetch the page and its cookie as it is: it is taken.
+fn upgrade_ok(head: bytes, page: u32) -> bool {
+    guard let origin = header_value(head, "origin:") else {
+        return true
+    }
+    guard let h = header_value(head, "host:") else {
+        return false
+    }
+    if origin != join(b"http://", h) {
+        return false
+    }
+    guard let cookies = header_value(head, "cookie:") else {
+        return false
+    }
+    let want = page_cookie[page]
+    var from = 0
+    while true {
+        guard let at = find_bytes(cookies, want, from) else {
+            return false
+        }
+        let end = at + want.len()
+        let starts = at == 0 or cookies[at - 1] == 32 or cookies[at - 1] == 59       // " " or ";"
+        let ends = end == cookies.len() or cookies[end] == 59 or cookies[end] == 32
+        if starts and ends {
+            return true
+        }
+        from = at + 1
+    }
+    return false
+}
+
+// A page's token: SHA-1 of the moment it is served (the clock in nanoseconds, the frame's times), the page and its
+// port, as 32 hex digits. The kit has no random source; see the header.
+fn make_cookie(page: u32, port: u16) -> bytes {
+    let n = time.now()
+    var seed: bytes = b""
+    for k in 0..32 {
+        seed.push(0)
+    }
+    seed.write_u64(0, time.monotonic_ns() as u64, big: false)
+    seed.write_u64(8, n.frame_ns as u64, big: false)
+    seed.write_u64(16, n.frame_start_ns as u64, big: false)
+    seed.write_u32(24, page, big: false)
+    seed.write_u32(28, port as u32, big: false)
+    let digest = sha1(join(seed, frame_seed()))
+    let digits = b"0123456789abcdef"
+    var token: bytes = b""
+    for k in 0..16 {
+        token.push(digits[(digest[k] >> 4) as int])
+        token.push(digits[(digest[k] & 15) as int])
+    }
+    return join("kit_page_{port}=".bytes(), token)
+}
+
+// The frame count and the clock read again, more of the moment for the token.
+fn frame_seed() -> bytes {
+    var b: bytes = b""
+    for k in 0..16 {
+        b.push(0)
+    }
+    b.write_u64(0, frame, big: false)
+    b.write_u64(8, time.monotonic_ns() as u64, big: false)
+    return b
 }
 
 // An HTTP request's head is in: a WebSocket upgrade, a file, or 404. Plain HTTP connections close after the answer.
@@ -840,7 +1148,17 @@ fn on_request(i: int, head: bytes) {
         drop_conn(i)
         return
     }
+    if not host_ok(head) {
+        answer(i, "403 Forbidden", "text/plain", b"open the page by the address the game shows")
+        drop_conn(i)
+        return
+    }
     if let key = header_value(head, "sec-websocket-key:") {
+        if not upgrade_ok(head, page) {
+            answer(i, "403 Forbidden", "text/plain", b"")
+            drop_conn(i)
+            return
+        }
         let accept = base64(sha1(join(key, b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
         let head_out = join(join(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ", accept), b"\r\n\r\n")
         send_conn(conns[i], head_out)
@@ -858,7 +1176,9 @@ fn on_request(i: int, head: bytes) {
     }
     for f in page_files[page] {
         if f.path.bytes() == name {
-            answer(i, "200 OK", content_type(f.path), f.body)
+            // The page's cookie with every file, so the page's own WebSocket carries it (upgrade_ok).
+            let cookie = join(join(b"Set-Cookie: ", page_cookie[page]), b"; Path=/; SameSite=Strict; HttpOnly\r\n")
+            answer_with(i, "200 OK", content_type(f.path), cookie, f.body)
             drop_conn(i)
             return
         }
@@ -1005,8 +1325,9 @@ fn page_index(p: Page) -> u32? {
 }
 
 // Serves `files` on `port` of the local network (0: one the system picks) to a browser: GET of a file's path, and a
-// WebSocket at any path whose messages go to `on_page_message`. An empty page (slot 0) when the port is in use or
-// 16 sockets are held, or the calling mod does not have the permission net.local.
+// WebSocket at any path whose messages go to `on_page_message`. A browser opens it by url()'s address, and its
+// WebSocket comes from the page itself (the header says why). An empty page (slot 0) when the port is in use or 16
+// sockets are held, or the calling mod does not have the permission net.local.
 pub fn serve_page(port: u16, files: list<PageFile>) -> Page {
     guard local != none else {
         log "kit.net.kit: serve_page needs the permission net.local"
@@ -1024,6 +1345,11 @@ pub fn serve_page(port: u16, files: list<PageFile>) -> Page {
     page_owner.push(caller())
     page_files.push(files)
     page_fn.push(none)
+    var number: u16 = 0
+    if let l = s {
+        number = local.port(l)
+    }
+    page_cookie.push(make_cookie(page, number))
     return Page { slot: page + 1 }
 }
 
@@ -1100,6 +1426,7 @@ fn end_page(page: u32) {
     listeners[page] = none
     page_fn[page] = none
     page_files[page] = []
+    page_cookie[page] = b""
 }
 
 // ---- SHA-1 (FIPS 180-4) and base64, for the WebSocket accept --------------------------------------------------------
@@ -1280,6 +1607,10 @@ on frame {
         let link = pairs[i].link
         if frame - pairs[i].heard >= SILENT_FRAMES {
             drop_pair(i, false)
+            continue
+        }
+        if hosting[link] and not pairs[i].confirmed and frame - pairs[i].made >= WAITING_FRAMES {
+            drop_pair(i, false)        // never heard from after its WELCOME: dropped without a word
             continue
         }
         if not hosting[link] and own_id[link] == ALL {

@@ -1,0 +1,103 @@
+{
+  "harness": 1,
+  "name": "kit-net-trust",
+  "about": "M-052, kit.net.kit's trust rules on loopback, forged by raw sockets of the mod. peer_word: a player's DATA saying id 200 joined or that it left is not told to the host's on_peer. clock_capped: 20 clock questions in one frame get at most 4 answers a frame. welcome_trust: a waiting player refuses a WELCOME from another socket, one giving id 0 and one not from id 0; takes its host's; then hears its host's DATA and not another socket's. hello_flood: 10 HELLOs never followed up get WELCOMEs but are never told or listed and are gone after 120 frames; a real player joins meanwhile. page_rules: a GET naming another host is 403; by address it gives the page and its cookie; a browser WebSocket from another origin or without the cookie is 403, from the page with it 101; a program's WebSocket (no Origin) still works.",
+  "proves": [
+    "script.build",
+    "script.library.call",
+    "kit.net.kit",
+    "services.net"
+  ],
+  "mods": [
+    "../../mods/lumakit",
+    "../../mods/kit-net-trust"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 420,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.kit-net-trust.made",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.forger_counted",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.peer_word_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.clock_capped",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.player_connect",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.welcome_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.welcome_taken",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.other_not_heard",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.host_heard",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.flood_not_told",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.second_joined",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.flood_gone",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.get_other_host_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.get_by_address",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.ws_other_origin_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.ws_no_cookie_refused",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.ws_own_page_taken",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.ws_program_taken",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-net-trust.closed",
+      "is": true
+    }
+  ]
+}
