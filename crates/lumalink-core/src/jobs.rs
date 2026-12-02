@@ -941,9 +941,25 @@ impl TestRun {
     }
 }
 
+/// The renderer `lumalink test` names when the player named none: the one the game runs on this system when that is not
+/// the runner's own default (Direct3D 12, Windows only): Vulkan on Linux, Metal on macOS (N-2003). None on Windows, so
+/// each test's own `renderers` list stands there.
+pub const HOST_RENDERER: Option<&str> = if cfg!(target_os = "linux") {
+    Some("vulkan")
+} else if cfg!(target_os = "macos") {
+    Some("metal")
+} else {
+    None
+};
+
+/// The renderer the runner is given: the one named, else this system's own ([`HOST_RENDERER`]).
+pub fn renderer_to_give(given: Option<&str>) -> Option<&str> {
+    given.or(HOST_RENDERER)
+}
+
 /// The renderers a test runs on, by the runner's rule (tools/lumacore/luma_test.py): the one `--renderer` names, else
 /// the test's own `renderers` list, else Direct3D 12. A list the runner would refuse is taken as written: the runner
-/// then leaves no result, and the test does not pass.
+/// then leaves no result, and the test does not pass. `given` is what the runner was given ([`renderer_to_give`]).
 pub fn asked_renderers(test: &Path, given: Option<&str>) -> Vec<String> {
     if let Some(r) = given {
         return vec![r.to_string()];
@@ -1181,7 +1197,8 @@ pub fn test(folder: &Path, setup: &TestSetup, build: &dyn Fn(&Path) -> Result<()
     if let Some(pak) = &setup.pak {
         cmd.arg("--pak").arg(pak);
     }
-    if let Some(r) = &setup.renderer {
+    let renderer = renderer_to_give(setup.renderer.as_deref());
+    if let Some(r) = renderer {
         cmd.arg("--renderer").arg(r);
     }
     if let Some(e) = &setup.extension {
@@ -1214,7 +1231,7 @@ pub fn test(folder: &Path, setup: &TestSetup, build: &dyn Fn(&Path) -> Result<()
                 Err(e) => unreadable.push(format!("{e:#}")),
             }
         }
-        let asked = asked_renderers(test, setup.renderer.as_deref());
+        let asked = asked_renderers(test, renderer);
         let run = TestRun { test: test.clone(), asked, results, unreadable, code, said: said.clone() };
         each(&run);
         runs.push(run);
@@ -1514,6 +1531,26 @@ lock.unlink()
     /// result file that does not read fails that test without losing the other tests' results. The stand-in runner
     /// writes, for test "both" (Direct3D 12 and Vulkan asked), a pass for Direct3D 12 only; for test "torn", a pass for
     /// Direct3D 12 and an unreadable Vulkan result; for test "fine", a pass.
+    #[test]
+    fn the_runner_is_given_this_systems_renderer_when_none_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("test.json"), "{}").unwrap();
+        assert_eq!(renderer_to_give(Some("d3d11")), Some("d3d11"), "a named renderer is the one given");
+        let given = renderer_to_give(None);
+        let expected: &[&str] = if cfg!(target_os = "linux") {
+            &["vulkan"]
+        } else if cfg!(target_os = "macos") {
+            &["metal"]
+        } else {
+            &["d3d12"]
+        };
+        assert_eq!(asked_renderers(dir.path(), given), expected);
+        if cfg!(windows) {
+            std::fs::write(dir.path().join("test.json"), r#"{"renderers": ["vulkan", "d3d11"]}"#).unwrap();
+            assert_eq!(asked_renderers(dir.path(), given), ["vulkan", "d3d11"], "on Windows a test's own list stands");
+        }
+    }
+
     #[test]
     fn a_test_passes_only_when_every_renderer_asked_left_a_pass() {
         let dir = tempfile::tempdir().unwrap();

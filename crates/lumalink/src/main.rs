@@ -244,7 +244,7 @@ enum Command {
         /// The run lock. Default: LUMA_TEST_LOCK, then run.lock in the work folder.
         #[arg(long, value_name = "FILE")]
         lock: Option<PathBuf>,
-        /// d3d12, d3d11, vulkan or metal. Default: each test's own list.
+        /// d3d12, d3d11, vulkan or metal. Default: on Windows each test's own list; vulkan on Linux, metal on macOS.
         #[arg(long, value_name = "RENDERER")]
         renderer: Option<String>,
         /// Your imported game (Nebula's game.pak), the one each run plays. Default: the game.pak of the install the bin
