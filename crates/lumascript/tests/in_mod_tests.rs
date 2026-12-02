@@ -340,7 +340,8 @@ fn an_expect_keeps_its_text_as_written() {
 #[test]
 fn the_run_time_checks_end_a_test_at_their_line_and_the_edges_pass() {
     // (test name, its lines, Some((code, args)) for the error its last line must end in, None for a pass)
-    let cases: &[(&str, &[&str], Option<(u32, &[&str])>)] = &[
+    type Case<'a> = (&'a str, &'a [&'a str], Option<(u32, &'a [&'a str])>);
+    let cases: &[Case] = &[
         ("add over", &["let a = id(2147483647)", "expect a + 1 == 0"], Some((904, &["i32", "a + 1"]))),
         ("add at the edge", &["expect id(2147483646) + 1 == 2147483647"], None),
         ("sub over", &["let a = id(-2147483647)", "expect a - 2 == 0"], Some((904, &["i32", "a - 2"]))),
@@ -394,4 +395,88 @@ fn the_run_time_checks_end_a_test_at_their_line_and_the_edges_pass() {
         assert_eq!(lines.get(i), Some(w), "line {i} of:\n{lines:#?}\nfor:\n{text}");
     }
     assert_eq!(lines.len(), want.len(), "{lines:#?}");
+}
+
+/// A `var self` function calls another `var self` function on `self` (the same value, changed in place, not a copy),
+/// and `x == y` holds the same either way round when one side is `T?` and the other `T`: text, a number, a struct.
+/// Compiled and run (Agent E, building LumaKit: `self.add(...)` was S0064, `text == text?` S0800).
+#[test]
+fn var_self_calls_var_self_and_an_optional_compares_either_way_round() {
+    let text = "struct Bag {
+    n: i32
+    fn add(var self, k: i32) {
+        self.n = self.n + k
+    }
+    fn twice(var self, k: i32) {
+        self.add(k)
+        self.add(k)
+    }
+}
+
+struct P {
+    x: i32
+}
+
+fn some_text(t: text) -> text? {
+    return t
+}
+
+fn no_text() -> text? {
+    return none
+}
+
+fn some_number(n: i32) -> i32? {
+    return n
+}
+
+fn some_p(x: i32) -> P? {
+    return P { x: x }
+}
+
+test \"var self in var self\" {
+    var b = Bag { n: 1 }
+    b.twice(2)
+    expect b.n == 5
+}
+
+test \"text either way\" {
+    let m = \"Greeting\"
+    let id = some_text(\"Greeting\")
+    let other = some_text(\"Other\")
+    let gone = no_text()
+    expect m == id
+    expect id == m
+    expect m != other
+    expect other != m
+    expect m != gone
+    expect gone != m
+    expect not (m == gone)
+}
+
+test \"numbers and structs either way\" {
+    let a = 3
+    let b = some_number(3)
+    let c = some_number(4)
+    expect a == b
+    expect b == a
+    expect a != c
+    expect c != a
+    let p = P { x: 1 }
+    expect p == some_p(1)
+    expect some_p(1) == p
+    expect p != some_p(2)
+}
+";
+    let Some((code, lines)) = run("either-way", text, PLAIN_HOST) else { return };
+    assert_eq!(code, 0, "{lines:#?}");
+    assert_eq!(
+        lines,
+        [
+            "fact test {\"name\": \"var self in var self\", \"result\": \"pass\", \"failed\": 0}",
+            "fact test {\"name\": \"text either way\", \"result\": \"pass\", \"failed\": 0}",
+            "fact test {\"name\": \"numbers and structs either way\", \"result\": \"pass\", \"failed\": 0}",
+            "fact tests {\"kind\": \"plain\", \"count\": 3, \"passed\": 3}",
+            "ran 0",
+        ]
+    );
 }

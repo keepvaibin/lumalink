@@ -3090,3 +3090,12 @@ int main(void) {
     return 0;
 }
 "#;
+
+/// A hook's `text?` parameter against a `text`, the plain side first or second, as LumaKit's text hook compares a
+/// line's message with the id asked for (it was S0800 with the `text` on the left).
+#[test]
+fn a_hooks_optional_text_compares_with_a_text_either_way_round() {
+    let text = "hook after MR::lookup(id, _) -> w {\n    let message = \"Greeting\"\n    if message == id {\n        result = \"a\"\n    }\n    if id == message {\n        result = \"b\"\n    }\n    if message != id {\n        result = \"c\"\n    }\n}\n";
+    let c = build(text).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(c.matches("lumart_text_keep16(").count(), 3, "{c}");
+}

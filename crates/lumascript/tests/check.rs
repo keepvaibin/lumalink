@@ -266,3 +266,12 @@ fn a_used_modules_enum_case_is_made_and_matched_by_its_module() {
     // Only the case of a type the module keeps to itself is refused, once, at its name.
     assert_eq!(codes, vec![(code::NAME_NOT_PUB, 6, 20)], "{got:?}");
 }
+
+/// A `var self` function is called on `self` only where `self` may be written: in a `var self` function (passes), not
+/// in a plain `self` one (S0064, `self` a parameter), nor on a `let` (S0064).
+#[test]
+fn a_var_self_function_is_called_on_self_only_where_self_may_be_written() {
+    let text = "struct Bag {\n    n: i32\n    fn add(var self, k: i32) {\n        self.n = self.n + k\n    }\n    fn twice(var self, k: i32) {\n        self.add(k)\n    }\n    fn look(self) -> i32 {\n        self.add(1)\n        return self.n\n    }\n}\n\non start {\n    let b = Bag { n: 0 }\n    b.add(1)\n}\n";
+    let said: Vec<_> = one(text).into_iter().map(|(_, c, l, col, args)| (c, l, col, args)).collect();
+    assert_eq!(said, [(64, 10, 9, a(&[("why", "P:Script.Place.Param")])), (64, 17, 5, a(&[("why", "P:Script.Place.Let")]))]);
+}
