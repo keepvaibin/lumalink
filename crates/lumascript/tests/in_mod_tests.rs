@@ -330,3 +330,68 @@ fn an_expect_keeps_its_text_as_written() {
         .collect();
     assert_eq!(written, ["pick( 1,2 ) == \"x{base}\"", "[1, 2] != []"]);
 }
+
+
+/// M-019: the compiler's run-time checks, compiled and run, not read as text. Each test reaches one check with values
+/// that come through a function (nothing folded when compiling): it must end in that script error, at its line, with
+/// what it shows; the value at the edge of each must pass. Integer overflow of + - * and negation (S0904), division
+/// and remainder by zero (S0905), MIN / -1, a shift count past the width or below zero, `abs` of MIN, a conversion
+/// that does not fit and a float that is NaN or out of range (S0908); unsigned and 64-bit too.
+#[test]
+fn the_run_time_checks_end_a_test_at_their_line_and_the_edges_pass() {
+    // (test name, its lines, Some((code, args)) for the error its last line must end in, None for a pass)
+    let cases: &[(&str, &[&str], Option<(u32, &[&str])>)] = &[
+        ("add over", &["let a = id(2147483647)", "expect a + 1 == 0"], Some((904, &["i32", "a + 1"]))),
+        ("add at the edge", &["expect id(2147483646) + 1 == 2147483647"], None),
+        ("sub over", &["let a = id(-2147483647)", "expect a - 2 == 0"], Some((904, &["i32", "a - 2"]))),
+        ("mul over", &["let a = id(65536)", "expect a * a == 0"], Some((904, &["i32", "a * a"]))),
+        ("mul at the edge", &["let a = id(46340)", "expect a * a == 2147395600"], None),
+        ("divide by zero", &["let z = id(0)", "expect 10 / z == 0"], Some((905, &["10 / z"]))),
+        ("remainder by zero", &["let z = id(0)", "expect 10 % z == 0"], Some((905, &["10 % z"]))),
+        ("min over minus one", &["let m = id(-2147483647) - 1", "let d = id(-1)", "expect m / d == 0"], Some((904, &["i32", "m / d"]))),
+        ("min plus one over minus one", &["let m = id(-2147483647)", "expect m / id(-1) == 2147483647"], None),
+        ("negate min", &["let m = id(-2147483647) - 1", "expect -m == 0"], Some((904, &["i32", "-m"]))),
+        ("shift past the width", &["let n = id(32)", "expect (1 << n) == 0"], Some((904, &["i32", "1 << n"]))),
+        ("shift below zero", &["let n = id(-1)", "expect (1 >> n) == 0"], Some((904, &["i32", "1 >> n"]))),
+        ("shift at the edge", &["let n = id(31)", "expect (1 << n) == -2147483647 - 1"], None),
+        ("abs of min", &["let m = id(-2147483647) - 1", "expect abs(m) == 0"], Some((904, &["i32", "abs(...)"]))),
+        ("narrowing", &["expect id(300) as u8 == 44"], Some((908, &["300", "u8"]))),
+        ("narrowing at the edge", &["expect id(255) as u8 == 255"], None),
+        ("negative to unsigned", &["expect id(-1) as u32 == 1"], Some((908, &["-1", "u32"]))),
+        ("unsigned under", &["let u = id(0) as u32", "expect u - 1 == 0"], Some((904, &["u32", "u - 1"]))),
+        ("u8 over", &["let b = id(250) as u8", "let c = id(10) as u8", "expect b + c == 4"], Some((904, &["u8", "b + c"]))),
+        ("i64 over", &["let w = id(2147483647) as i64", "let v = w * w", "expect v * w == 0"], Some((904, &["i64", "v * w"]))),
+        ("float too big", &["expect fl(3000000000.0) as i32 == 0"], Some((908, &["3000000000", "i32"]))),
+        ("float NaN", &["let z = fl(0.0)", "expect (z / z) as i32 == 0"], Some((908, &["nan", "i32"]))),
+        ("float cut toward zero", &["expect fl(-2.75) as i32 == -2"], None),
+    ];
+    let mut text = String::from("fn id(x: i32) -> i32 {\n    return x\n}\n\nfn fl(x: f32) -> f32 {\n    return x\n}\n");
+    let mut line = text.lines().count() as u32;
+    let mut want = Vec::new();
+    for (name, body, error) in cases {
+        text.push_str(&format!("\ntest \"{name}\" {{\n"));
+        line += 2;
+        for l in *body {
+            text.push_str(&format!("    {l}\n"));
+            line += 1;
+        }
+        text.push_str("}\n");
+        line += 1;
+        if let Some((code, args)) = error {
+            let args: Vec<String> = args.iter().map(|a| format!("\"{a}\"")).collect();
+            want.push(format!("fact error {{\"test\": \"{name}\", \"file\": \"main.lum\", \"line\": {}, \"code\": {code}, \"args\": [{}]}}", line - 1, args.join(", ")));
+            want.push(format!("fact test {{\"name\": \"{name}\", \"result\": \"error\", \"failed\": 0}}"));
+        } else {
+            want.push(format!("fact test {{\"name\": \"{name}\", \"result\": \"pass\", \"failed\": 0}}"));
+        }
+    }
+    let passes = cases.iter().filter(|c| c.2.is_none()).count();
+    want.push(format!("fact tests {{\"kind\": \"plain\", \"count\": {}, \"passed\": {passes}}}", cases.len()));
+    want.push("ran 0".into());
+    let Some((code, lines)) = run("checks", &text, PLAIN_HOST) else { return };
+    assert_eq!(code, 0, "{lines:#?}");
+    for (i, w) in want.iter().enumerate() {
+        assert_eq!(lines.get(i), Some(w), "line {i} of:\n{lines:#?}\nfor:\n{text}");
+    }
+    assert_eq!(lines.len(), want.len(), "{lines:#?}");
+}
