@@ -281,7 +281,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, installed: Option<&Installed>, mo
             let Some(pak) = inputs.game.clone() else { return Ok((vec![Line::words(say!("LumaLink.NoInstalled"), RED)], None)) };
             let stem = path.file_stem().map_or_else(|| "character".into(), |s| s.to_string_lossy().into_owned());
             let parent = path.parent().unwrap_or(Path::new("."));
-            let folder = (1..100).map(|n| parent.join(if n == 1 { format!("{stem} mod") } else { format!("{stem} mod {n}") })).find(|f| !f.exists()).unwrap_or_default();
+            let folder = character_folder(parent, &stem);
             let author = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| say!("LumaLink.Window.Me"));
             let who = if replaces == "luigi" { say!("LumaLink.Window.Luigi") } else { say!("LumaLink.Window.Mario") };
             let summary = say!("LumaLink.Window.CharacterSummary", name = stem, who = who);
@@ -370,6 +370,13 @@ fn id_from(prefix: &str, name: &str) -> String {
 }
 
 /// A character mod's id: `character.` and the model's name.
+/// The folder a character mod made from the model `stem` goes in, beside the model: `<stem> mod`, or `<stem> mod 2`...
+/// when that is taken; when every one is, the first, which `new` refuses as there already (it was the empty path, so
+/// the mod was made in the program's current folder).
+fn character_folder(parent: &Path, stem: &str) -> PathBuf {
+    screen::free_folder(parent, &format!("{stem} mod"))
+}
+
 fn mod_id(name: &str) -> String {
     id_from("character.", name)
 }
@@ -741,6 +748,21 @@ mod tests {
     //! read back from that tree, each answer checked against the library's own for the same job.
     use super::*;
     use eframe::egui::accesskit::{Action, ActionRequest, Node, NodeId, Role};
+
+    /// A character mod's folder is beside its model whatever is there already: with `hero mod` to `hero mod 99` taken
+    /// it was the empty path, and the mod was made in the program's current folder.
+    #[test]
+    fn a_character_mod_is_made_beside_its_model_when_its_names_are_taken() {
+        let place = tempfile::tempdir().unwrap();
+        assert_eq!(character_folder(place.path(), "hero"), place.path().join("hero mod"));
+        std::fs::create_dir(place.path().join("hero mod")).unwrap();
+        for n in 2..100 {
+            std::fs::create_dir(place.path().join(format!("hero mod {n}"))).unwrap();
+        }
+        let folder = character_folder(place.path(), "hero");
+        assert_eq!(folder, place.path().join("hero mod 100"));
+        assert!(!folder.exists());
+    }
 
     struct Screen {
         ctx: egui::Context,

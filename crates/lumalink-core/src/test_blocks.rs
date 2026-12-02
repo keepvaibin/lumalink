@@ -13,6 +13,7 @@ use crate::say;
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// The argument that makes `lumalink` the plain tests' process: `lumalink --luma-tests-child <library> <luma.json>
 /// --language <language>` (its error words in the language of the `lumalink test` that started it).
@@ -24,6 +25,10 @@ pub const GAME_TEST: &str = "lumascript.game-tests";
 
 /// The exit code of the plain tests' process when a test reached the game.
 const TOUCHED: i32 = 3;
+
+/// How long the plain tests may take together: past it their process is stopped and the test it was in said to be
+/// still running (a loop that never ends would hold `lumalink test` for ever).
+pub const PLAIN_LIMIT: Duration = Duration::from_secs(120);
 
 /// The mod's `test` blocks by name, in module and written order: the plain ones and the `test game` ones.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -140,6 +145,8 @@ pub enum Ended {
     Touched(String),
     /// The plain tests' process ended without a word, with this code: the test it was in.
     Crashed(i32),
+    /// Still running when the plain tests' time was up (this many seconds): the test it was in.
+    TimedOut(u64),
 }
 
 /// A failed `expect`.
@@ -248,31 +255,72 @@ impl Outcome {
 }
 
 /// The plain tests of the test build `library` run by `exe` (this LumaLink) in a process of their own, the mod's
-/// options from `manifest` (its luma.json) at their defaults.
-pub fn run_plain(exe: &Path, library: &Path, manifest: &Path, names: &[String]) -> Result<Outcome> {
-    let out = std::process::Command::new(exe)
-        .arg(CHILD_ARG)
-        .arg(library)
-        .arg(manifest)
-        .arg("--language")
-        .arg(crate::text::language())
-        .stdin(std::process::Stdio::null())
-        .output()
-        .with_context(|| say!("LumaLink.Test.Block.NoProcess", path = exe.display()))?;
-    let mut outcome = read_plain(&String::from_utf8_lossy(&out.stdout), names);
-    outcome.said = String::from_utf8_lossy(&out.stderr).into_owned();
-    match out.status.code() {
-        Some(0) => {}
-        Some(TOUCHED) => {
-            let what = String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| l.strip_prefix("touched ").map(str::to_string)).unwrap_or_default();
-            outcome.ended_in(Ended::Touched(what));
-        }
-        code => outcome.ended_in(Ended::Crashed(code.unwrap_or(-1))),
-    }
-    Ok(outcome)
+/// options from `manifest` (its luma.json) at their defaults, for at most `limit` ([`PLAIN_LIMIT`]).
+pub fn run_plain(exe: &Path, library: &Path, manifest: &Path, names: &[String], limit: Duration) -> Result<Outcome> {
+    let mut command = std::process::Command::new(exe);
+    command.arg(CHILD_ARG).arg(library).arg(manifest).arg("--language").arg(crate::text::language());
+    let (stdout, stderr, code) = run_limited(command, limit).with_context(|| say!("LumaLink.Test.Block.NoProcess", path = exe.display()))?;
+    Ok(plain_outcome(&String::from_utf8_lossy(&stdout), &String::from_utf8_lossy(&stderr), code, names, limit))
 }
 
-/// The plain tests' process's lines: facts, `touched NAME`, and the mod's own log lines.
+/// What a limited run gave: its stdout, its stderr, and its exit (None: stopped at the limit; Some(None): ended by a
+/// signal, with no code).
+type Limited = (Vec<u8>, Vec<u8>, Option<Option<i32>>);
+
+/// Runs `command` (no input) for at most `limit`: its output, its error output and its exit code; `Ok(None)` for the
+/// code when it was still running at the limit and was stopped. Both outputs are read while it runs, so a process
+/// that writes much never waits on a full pipe.
+fn run_limited(mut command: std::process::Command, limit: Duration) -> std::io::Result<Limited> {
+    use std::process::Stdio;
+    fn drain<R: std::io::Read + Send + 'static>(from: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut from) = from {
+                let _ = from.read_to_end(&mut out);
+            }
+            out
+        })
+    }
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    let start = std::time::Instant::now();
+    let code = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status.code());
+        }
+        if start.elapsed() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok((out.join().unwrap_or_default(), err.join().unwrap_or_default(), code))
+}
+
+/// What the plain tests' process said and how it ended (`None`: stopped at `limit`).
+fn plain_outcome(stdout: &str, stderr: &str, code: Option<Option<i32>>, names: &[String], limit: Duration) -> Outcome {
+    let mut outcome = read_plain(stdout, names);
+    outcome.said = stderr.to_string();
+    match code {
+        None => outcome.ended_in(Ended::TimedOut(limit.as_secs())),
+        Some(Some(0)) => {}
+        // The host's own last line names what was reached (child_main's host_touched, which ends the process); a
+        // line of the mod's log that starts with the same word stays in the log.
+        Some(Some(TOUCHED)) => {
+            let what = outcome.log.last().and_then(|l| l.strip_prefix("touched ")).map(str::to_string);
+            if what.is_some() {
+                outcome.log.pop();
+            }
+            outcome.ended_in(Ended::Touched(what.unwrap_or_default()));
+        }
+        Some(code) => outcome.ended_in(Ended::Crashed(code.unwrap_or(-1))),
+    }
+    outcome
+}
+
+/// The plain tests' process's lines: facts, and the mod's own log lines (the last a `touched NAME` when a test
+/// reached the game: [`plain_outcome`] takes it).
 fn read_plain(stdout: &str, names: &[String]) -> Outcome {
     let mut outcome = Outcome::new(names);
     for line in stdout.lines() {
@@ -282,7 +330,7 @@ fn read_plain(stdout: &str, names: &[String]) -> Outcome {
                 Ok(v) => outcome.fact(key, &v),
                 Err(_) => outcome.log.push(line.to_string()),
             }
-        } else if !line.starts_with("touched ") {
+        } else {
             outcome.log.push(line.to_string());
         }
     }
@@ -330,6 +378,7 @@ pub fn lines(outcome: &Outcome, game: bool) -> Vec<String> {
             Ended::NotRun => say!("LumaLink.Test.Block.NotRun", name = name),
             Ended::Touched(what) => say!("LumaLink.Test.Block.Touched", name = name, what = what),
             Ended::Crashed(code) => say!("LumaLink.Test.Block.Crashed", name = name, code = code),
+            Ended::TimedOut(seconds) => say!("LumaLink.Test.Block.TimedOut", name = name, seconds = seconds),
         });
         for e in &t.expects {
             out.push(match &e.sides {
@@ -621,5 +670,56 @@ mod tests {
         assert_eq!(out.tests[1].result, Ended::Error);
         assert_eq!(out.tests[1].errors, vec![ScriptError { file: "main.lum".into(), line: 7, what: "division by zero in a / b".into() }]);
         assert_eq!(out.tests[2].result, Ended::NotRun);
+    }
+
+    /// A line of the mod's log that starts with `touched` stays in the log; only the host's last line, with the
+    /// process's touched code, names what was reached (the log line was dropped).
+    #[test]
+    fn a_log_line_that_starts_with_touched_is_kept() {
+        let names: Vec<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
+        let stdout = "touched the flag\nfact test {\"name\": \"a\", \"result\": \"pass\", \"failed\": 0}\ntouched MR::isPlayerDead\n";
+        let out = plain_outcome(stdout, "", Some(Some(TOUCHED)), &names, PLAIN_LIMIT);
+        assert_eq!(out.log, ["touched the flag"]);
+        assert_eq!(out.tests[0].result, Ended::Pass);
+        assert_eq!(out.tests[1].result, Ended::Touched("MR::isPlayerDead".into()));
+        // Ended normally, a log line of that word is the log's.
+        let out = plain_outcome("touched the flag\n", "", Some(Some(0)), &names, PLAIN_LIMIT);
+        assert_eq!(out.log, ["touched the flag"]);
+    }
+
+    /// Plain tests still running at their limit: the process is stopped, the tests before keep their verdicts and the
+    /// one it was in is said to be still running, in the limit's seconds.
+    #[test]
+    fn plain_tests_past_their_limit_are_stopped_and_the_test_named() {
+        let names: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        let out = plain_outcome("fact test {\"name\": \"a\", \"result\": \"pass\", \"failed\": 0}\n", "", None, &names, Duration::from_secs(120));
+        assert_eq!(out.tests.iter().map(|t| t.result.clone()).collect::<Vec<_>>(), [Ended::Pass, Ended::TimedOut(120), Ended::NotRun]);
+        let said = lines(&out, false);
+        assert!(said.iter().any(|l| l.contains("\"b\"") && l.contains("120")), "{said:?}");
+        // A process that would run a minute is stopped at the limit; what it wrote before is kept.
+        let mut command = if cfg!(windows) {
+            let mut c = std::process::Command::new("powershell.exe");
+            c.args(["-NoProfile", "-Command", "Write-Output 'before'; Start-Sleep -Seconds 60"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "echo before; exec sleep 60"]);
+            c
+        };
+        command.env("NO_COLOR", "1");
+        let start = std::time::Instant::now();
+        let (stdout, _, code) = run_limited(command, Duration::from_secs(5)).unwrap();
+        let took = start.elapsed();
+        assert_eq!(code, None);
+        assert!(took < Duration::from_secs(20), "{took:?}");
+        assert_eq!(String::from_utf8_lossy(&stdout).trim(), "before");
+        // One that ends in time gives its code.
+        let mut quick = std::process::Command::new(if cfg!(windows) { "cmd.exe" } else { "sh" });
+        if cfg!(windows) {
+            quick.args(["/c", "exit 4"]);
+        } else {
+            quick.args(["-c", "exit 4"]);
+        }
+        assert_eq!(run_limited(quick, Duration::from_secs(30)).unwrap().2, Some(Some(4)));
     }
 }

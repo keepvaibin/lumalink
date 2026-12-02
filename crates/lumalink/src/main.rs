@@ -862,7 +862,7 @@ fn test(folder: &Path, bin: Option<PathBuf>, runner: Option<PathBuf>, python: Op
     let mut blocks_passed = true;
     if let (Some(under), false) = (&under, blocks.plain.is_empty()) {
         let exe = std::env::current_exe().with_context(|| say!("LumaLink.Test.Block.NoProcess", path = "lumalink"))?;
-        let outcome = test_blocks::run_plain(&exe, &under.library, &under.folder.join("luma.json"), &blocks.plain)?;
+        let outcome = test_blocks::run_plain(&exe, &under.library, &under.folder.join("luma.json"), &blocks.plain, test_blocks::PLAIN_LIMIT)?;
         eprint!("{}", outcome.said);
         for line in &outcome.log {
             println!("{line}");
