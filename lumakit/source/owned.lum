@@ -43,10 +43,7 @@ pub struct OwnedStack {
                 return id
             }
         }
-        let id = next_id()
-        self.ids.push(id)
-        self.owners.push(owner)
-        return id
+        return self.add(owner)
     }
 
     // The claim `id` ended; false when it was not standing.
