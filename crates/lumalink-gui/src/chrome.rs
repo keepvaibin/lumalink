@@ -133,9 +133,9 @@ pub fn glow(painter: &Painter, points: &[Pos2], centre: Pos2, t: f32) {
     }
     for (k, alpha) in [(4.5, 0.10), (3.0, 0.20), (1.5, 0.38)] {
         let grown: Vec<Pos2> = points.iter().map(|p| *p + (*p - centre).normalized() * k).collect();
-        outline(painter, &grown, Stroke::new(2.0, faded(BLUE, alpha * t)));
+        outline(painter, &grown, Stroke::new(2.0_f32, faded(BLUE, alpha * t)));
     }
-    outline(painter, points, Stroke::new(3.0, faded(BLUE, t)));
+    outline(painter, points, Stroke::new(3.0_f32, faded(BLUE, t)));
 }
 
 /// `text` laid out in `width` aligned by `halign`, in at most `rows` rows. Text that does not fit is cut at a character
@@ -281,7 +281,7 @@ pub fn bar(painter: &Painter, area: Rect, top: f32, dip: f32, sockets: &[(Pos2, 
     // Its shadow on what is above it.
     for (k, alpha) in [(6.0, 4u8), (4.0, 7), (2.0, 11)] {
         let raised: Vec<Pos2> = line.iter().map(|p| *p - vec2(0.0, k)).collect();
-        painter.add(Shape::line(raised, Stroke::new(3.0, Color32::from_black_alpha(alpha))));
+        painter.add(Shape::line(raised, Stroke::new(3.0_f32, Color32::from_black_alpha(alpha))));
     }
     let mut mesh = Mesh::default();
     for p in &line {
@@ -313,13 +313,13 @@ pub fn bar(painter: &Painter, area: Rect, top: f32, dip: f32, sockets: &[(Pos2, 
             runs.push((s, area.right()));
         }
         for (a, b) in runs {
-            painter.line_segment([pos2(a, y), pos2(b, y)], Stroke::new(1.0, Color32::from_black_alpha(6)));
+            painter.line_segment([pos2(a, y), pos2(b, y)], Stroke::new(1.0_f32, Color32::from_black_alpha(6)));
         }
         y += 4.0;
     }
     let below: Vec<Pos2> = line.iter().map(|p| *p + vec2(0.0, 2.0)).collect();
-    painter.add(Shape::line(below, Stroke::new(1.5, Color32::from_white_alpha(220))));
-    painter.add(Shape::line(line, Stroke::new(2.5, BAR_LINE)));
+    painter.add(Shape::line(below, Stroke::new(1.5_f32, Color32::from_white_alpha(220))));
+    painter.add(Shape::line(line, Stroke::new(2.5_f32, BAR_LINE)));
 }
 
 /// A round button set into the bar, named `label`, with `icon` drawn in it. Its tip is `label`.
@@ -333,8 +333,8 @@ pub fn round_button(ui: &mut Ui, id: Id, centre: Pos2, r: f32, label: &str, icon
     let face = circle(centre, r);
     let (top, bottom) = if pressed { (FACE_BOTTOM, FACE_TOP) } else { (FACE_TOP, FACE_BOTTOM) };
     fill(painter, &face, top, bottom);
-    outline(painter, &face, Stroke::new(1.5, EDGE));
-    painter.circle_stroke(centre, r - 5.5, Stroke::new(3.0, mix(RING, BLUE, t)));
+    outline(painter, &face, Stroke::new(1.5_f32, EDGE));
+    painter.circle_stroke(centre, r - 5.5, Stroke::new(3.0_f32, mix(RING, BLUE, t)));
     glow(painter, &circle(centre, r + 1.5), centre, t);
     paint_icon(painter, icon, centre, r * 0.95, mix(sky::BLUE_INK, BLUE, t), Color32::WHITE);
     response.on_hover_text(label)
@@ -351,7 +351,7 @@ pub fn big_button(ui: &mut Ui, rect: Rect, id: Id, label: &str, enabled: bool) -
     let face = rounded(rect, r);
     let (top, bottom) = if pressed { (FACE_BOTTOM, FACE_TOP) } else { (FACE_TOP, FACE_BOTTOM) };
     fill(painter, &face, top, bottom);
-    outline(painter, &face, Stroke::new(1.5, EDGE));
+    outline(painter, &face, Stroke::new(1.5_f32, EDGE));
     glow(painter, &face, rect.center(), t);
     let color = if enabled { mix(INK, sky::BLUE_INK, t) } else { faded(INK, 0.35) };
     let galley = label_fit(painter, label, rect.height() * 0.32, color, rect.width() - 28.0);
@@ -582,7 +582,7 @@ pub fn paint_icon(painter: &Painter, icon: Icon, centre: Pos2, size: f32, color:
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 245))
-        .stroke(Stroke::new(1.0, Color32::from_rgb(214, 219, 224)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(214, 219, 224)))
         .corner_radius(20.0)
         .inner_margin(22.0)
         .shadow(egui::Shadow { offset: [0, 4], blur: 18, spread: 0, color: Color32::from_black_alpha(22) })
@@ -592,9 +592,9 @@ pub fn card() -> egui::Frame {
 pub fn empty_slot(painter: &Painter, rect: Rect, r: f32) {
     let shape = rounded(rect, r);
     fill(painter, &shape, faded(SLOT, 0.85), faded(Color32::from_rgb(226, 229, 233), 0.85));
-    outline(painter, &shape, Stroke::new(1.5, SLOT_EDGE));
+    outline(painter, &shape, Stroke::new(1.5_f32, SLOT_EDGE));
     let inner = rounded(rect.shrink(2.0), (r - 2.0).max(1.0));
-    outline(painter, &inner, Stroke::new(1.0, Color32::from_white_alpha(170)));
+    outline(painter, &inner, Stroke::new(1.0_f32, Color32::from_white_alpha(170)));
 }
 
 /// A flat bar along the top of a full screen: the bottom bar's colours and edge, turned over.
@@ -608,10 +608,10 @@ pub fn header(painter: &Painter, rect: Rect) {
     mesh.add_triangle(1, 2, 3);
     painter.add(Shape::mesh(mesh));
     for (k, alpha) in [(6.0, 4u8), (4.0, 7), (2.0, 11)] {
-        painter.line_segment([rect.left_bottom() + vec2(0.0, k), rect.right_bottom() + vec2(0.0, k)], Stroke::new(3.0, Color32::from_black_alpha(alpha)));
+        painter.line_segment([rect.left_bottom() + vec2(0.0, k), rect.right_bottom() + vec2(0.0, k)], Stroke::new(3.0_f32, Color32::from_black_alpha(alpha)));
     }
-    painter.line_segment([rect.left_bottom() - vec2(0.0, 2.0), rect.right_bottom() - vec2(0.0, 2.0)], Stroke::new(1.5, Color32::from_white_alpha(220)));
-    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(2.5, BAR_LINE));
+    painter.line_segment([rect.left_bottom() - vec2(0.0, 2.0), rect.right_bottom() - vec2(0.0, 2.0)], Stroke::new(1.5_f32, Color32::from_white_alpha(220)));
+    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(2.5_f32, BAR_LINE));
 }
 
 /// A check mark `size` wide around `centre`.
@@ -663,7 +663,7 @@ pub fn row(ui: &mut Ui, size: Vec2, id: Id, words: &str, detail: Option<&str>, e
     let (top, bottom) = if pressed { (FACE_BOTTOM, FACE_TOP) } else { (FACE_TOP, Color32::from_rgb(242, 244, 247)) };
     fill(painter, &face, top, bottom);
     let chosen = matches!(end, End::Chosen);
-    outline(painter, &face, Stroke::new(2.0, if chosen { BLUE } else { sky::BLUE_EDGE }));
+    outline(painter, &face, Stroke::new(2.0_f32, if chosen { BLUE } else { sky::BLUE_EDGE }));
     glow(painter, &face, rect.center(), t);
     // Words and end, a padding in from each side and a gap between them.
     let pad = (line * 0.45).round();
@@ -726,10 +726,10 @@ pub fn primary_button(ui: &mut Ui, rect: Rect, id: Id, label: &str, enabled: boo
     let (light, deep) = if enabled { (light, deep) } else { (faded(light, 0.4), faded(deep, 0.4)) };
     let (top, bottom) = if pressed { (deep, light) } else { (mix(light, Color32::WHITE, 0.12 * t), mix(deep, light, 0.2 * t)) };
     fill(painter, &face, top, bottom);
-    outline(painter, &face, Stroke::new(1.5, mix(deep, Color32::BLACK, 0.12)));
+    outline(painter, &face, Stroke::new(1.5_f32, mix(deep, Color32::BLACK, 0.12)));
     // A gloss on the upper half, as on the tiles.
     let inner = rounded(rect.shrink(2.0), (r - 2.0).max(1.0));
-    outline(painter, &inner, Stroke::new(1.0, Color32::from_white_alpha(if enabled { 90 } else { 40 })));
+    outline(painter, &inner, Stroke::new(1.0_f32, Color32::from_white_alpha(if enabled { 90 } else { 40 })));
     let galley = label_fit(painter, label, rect.height() * 0.32, Color32::WHITE, rect.width() - 28.0);
     let top = rect.center().y - galley.size().y / 2.0;
     painter.galley(pos2(rect.center().x, top), galley, Color32::WHITE);
@@ -741,7 +741,7 @@ pub fn progress(painter: &Painter, rect: Rect, fraction: f32) {
     let r = rect.height() / 2.0;
     let slot = rounded(rect, r);
     fill(painter, &slot, Color32::from_rgb(222, 226, 231), SLOT);
-    outline(painter, &slot, Stroke::new(1.0, SLOT_EDGE));
+    outline(painter, &slot, Stroke::new(1.0_f32, SLOT_EDGE));
     let width = rect.width() * fraction.clamp(0.0, 1.0);
     if width >= 1.0 {
         // The fill keeps its round ends however short it is: at least as wide as it is tall, clipped to the slot.
@@ -749,7 +749,7 @@ pub fn progress(painter: &Painter, rect: Rect, fraction: f32) {
         let clipped = painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(rect.left() + width, rect.bottom())));
         let shape = rounded(filled, r);
         fill(&clipped, &shape, Color32::from_rgb(92, 206, 246), Color32::from_rgb(28, 160, 222));
-        outline(&clipped, &rounded(filled.shrink(1.5), (r - 1.5).max(1.0)), Stroke::new(1.0, Color32::from_white_alpha(80)));
+        outline(&clipped, &rounded(filled.shrink(1.5), (r - 1.5).max(1.0)), Stroke::new(1.0_f32, Color32::from_white_alpha(80)));
     }
 }
 
@@ -782,7 +782,7 @@ pub fn switch(painter: &Painter, rect: Rect, on: f32, lit: f32) {
     painter.circle_filled(knob + vec2(0.0, 1.0), r - 2.0, Color32::from_black_alpha(30));
     painter.circle_filled(knob, r - 2.5, Color32::WHITE);
     if lit > 0.0 {
-        painter.rect_stroke(rect.expand(2.0), r + 2.0, Stroke::new(2.0, faded(BLUE, 0.5 * lit)), StrokeKind::Outside);
+        painter.rect_stroke(rect.expand(2.0), r + 2.0, Stroke::new(2.0_f32, faded(BLUE, 0.5 * lit)), StrokeKind::Outside);
     }
 }
 

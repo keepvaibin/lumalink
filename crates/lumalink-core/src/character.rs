@@ -537,11 +537,11 @@ fn read_glb(bytes: &[u8]) -> Result<Glb> {
 
 fn write_glb(json: &Value, bin: &[u8]) -> Vec<u8> {
     let mut text = serde_json::to_vec(json).expect("JSON");
-    while text.len() % 4 != 0 {
+    while !text.len().is_multiple_of(4) {
         text.push(b' ');
     }
     let mut bin = bin.to_vec();
-    while bin.len() % 4 != 0 {
+    while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
     let total = 12 + 8 + text.len() + 8 + bin.len();
@@ -732,7 +732,7 @@ pub fn rebind(source: &[u8], game: &GameSkeleton, choices: &[(String, String)]) 
             if v.len() != joint_nodes.len() * 16 {
                 bail!(say!("LumaLink.Character.BadAccessor", index = acc));
             }
-            v.chunks_exact(16).map(|c| inverse(&c.try_into().expect("16"))).collect()
+            v.as_chunks::<16>().0.iter().map(inverse).collect()
         }
         None => joint_nodes.iter().map(|&n| node_world[n]).collect(),
     };
@@ -984,7 +984,7 @@ pub fn rebind(source: &[u8], game: &GameSkeleton, choices: &[(String, String)]) 
             write_joints(&mut glb, jo as usize, &new_joints)?;
             // The bounds glTF asks of a POSITION accessor.
             let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-            for v in new_pos.chunks_exact(3) {
+            for v in new_pos.as_chunks::<3>().0 {
                 for i in 0..3 {
                     lo[i] = lo[i].min(v[i]);
                     hi[i] = hi[i].max(v[i]);
@@ -1069,7 +1069,7 @@ pub fn rebind(source: &[u8], game: &GameSkeleton, choices: &[(String, String)]) 
     let scene_index = glb.json["scene"].as_u64().unwrap_or(0) as usize;
     let old_roots: Vec<usize> = glb.json["scenes"][scene_index]["nodes"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(|n| n as usize).filter(|n| !joint_nodes.contains(n)).collect();
     let mut scene_nodes: Vec<usize> = roots.iter().map(|r| first + r).collect();
-    scene_nodes.extend(old_roots.into_iter().filter(|n| !joint_nodes.iter().any(|j| *j == *n)));
+    scene_nodes.extend(old_roots.into_iter().filter(|n| !joint_nodes.contains(n)));
     // The skin: the new joints, their inverse bind matrices appended to the BIN.
     while glb.bin.len() % 4 != 0 {
         glb.bin.push(0);
@@ -1245,7 +1245,7 @@ mod tests {
         let places = [[0.0, 1.5, 0.0], [0.0, 1.6, 0.0], [0.0, 1.75, 0.0]];
         let m = map_joints(&game, &names, &[None, Some(0), Some(0)], &places, &Vec::new());
         assert_eq!(m.source[1], Some((2, How::Synonym)));
-        assert!(m.source.iter().all(|s| s.as_ref().map_or(true, |(s, _)| *s != 1)), "{:?}", m.source);
+        assert!(m.source.iter().all(|s| s.as_ref().is_none_or(|(s, _)| *s != 1)), "{:?}", m.source);
         // The maker's choices win: Cap0 given the cap, CapPosition given none; a name either side lacks is refused.
         let own = |pairs: &[(&str, &str)]| pairs.iter().map(|(g, s)| (g.to_string(), s.to_string())).collect::<Vec<_>>();
         let given = given_joints(&own(&[("Cap0", "Cap"), ("CapPosition", "")]), &game, &names).unwrap();

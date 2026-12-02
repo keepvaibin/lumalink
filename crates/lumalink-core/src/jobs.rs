@@ -283,10 +283,11 @@ pub fn report_json(report: &Report) -> serde_json::Value {
     })
 }
 
-/// What came of `new`: the folder made, or the validator's refusal of the id or name given (nothing written).
+/// What came of `new`: the folder made, or the validator's refusal of the id or name given (nothing written). A
+/// report is boxed in every outcome here: it is some 530 bytes, the other variants a few words.
 pub enum NewMod {
     Made(PathBuf),
-    Refused(Report),
+    Refused(Box<Report>),
 }
 
 /// A new mod folder: its luma.json, checked before anything is written, and an empty base layer.
@@ -312,7 +313,7 @@ pub fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[St
     std::fs::write(staging.path().join("luma.json"), &text)?;
     let report = validate(staging.path(), &Inputs::none())?;
     if !report.passed() {
-        return Ok(NewMod::Refused(report));
+        return Ok(NewMod::Refused(Box::new(report)));
     }
     std::fs::create_dir_all(folder.join("layers/base/files")).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
     let json = folder.join("luma.json");
@@ -333,7 +334,7 @@ pub enum PackOutcome {
     /// Some rule could not be checked: pack refuses (docs/modding/format/validator.md, section 2).
     Unchecked,
     /// The written file did not pass as the folder did; it was removed. Its report.
-    WrittenFails(Report),
+    WrittenFails(Box<Report>),
 }
 
 /// A folder written as a .luma once the validator passes it with every rule checked, the written file checked again.
@@ -363,7 +364,7 @@ pub fn pack(folder: &Path, output: Option<PathBuf>, inputs: &Inputs) -> Result<(
     // The written file is checked again, whole: what is published is what passed.
     let again = validate_as(temporary.path(), folder, inputs)?;
     if !again.passed() || again.not_checked.iter().any(luma_validate::NotChecked::needs_input) {
-        return Ok((report, PackOutcome::WrittenFails(again)));
+        return Ok((report, PackOutcome::WrittenFails(Box::new(again))));
     }
     temporary.finish(&output).with_context(|| say!("LumaLink.CannotWrite", path = output.display()))?;
     Ok((report, PackOutcome::Packed { file: output, summary }))
@@ -377,9 +378,9 @@ pub enum Install {
     /// The game's mod tool refused it, with its words.
     NotImported { luma: PathBuf, why: String },
     /// A folder that does not pack: its report and what came of packing.
-    NotPacked(Report, PackOutcome),
+    NotPacked(Box<Report>, PackOutcome),
     /// A .luma the validator refuses.
-    Refused(Report),
+    Refused(Box<Report>),
 }
 
 /// The mod at `path` (a folder, packed first as `pack` packs it, or a .luma) imported into the installed
@@ -393,13 +394,13 @@ pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsS
         let output = packed.path().join("mod.luma");
         let (report, outcome) = pack(path, Some(output.clone()), inputs)?;
         if !matches!(outcome, PackOutcome::Packed { .. }) {
-            return Ok(Install::NotPacked(report, outcome));
+            return Ok(Install::NotPacked(Box::new(report), outcome));
         }
         output
     } else if path.is_file() {
         let report = validate(path, inputs)?;
         if !report.passed() {
-            return Ok(Install::Refused(report));
+            return Ok(Install::Refused(Box::new(report)));
         }
         path.to_path_buf()
     } else {
@@ -703,7 +704,7 @@ pub fn add_character(model: &Path, folder: &Path, replaces: &str, as_asset: Opti
 /// What came of `convert`.
 pub enum Convert {
     /// The folder written, then checked with the inputs given.
-    Done { converted: crate::convert::Converted, report: Report },
+    Done { converted: crate::convert::Converted, report: Box<Report> },
     /// Files the game cannot use, each with why: nothing written until the maker accepts leaving them out.
     Losses(crate::convert::Losses),
 }
@@ -714,13 +715,10 @@ pub fn convert(from: &Path, folder: &Path, given: &crate::convert::Given, check:
     let store = check.game.as_deref().map(crate::game_store::GameStore::open).transpose()?;
     let converted = match crate::convert::convert(from, folder, store.as_ref(), given) {
         Ok(done) => done,
-        Err(error) => match error.downcast::<crate::convert::Losses>() {
-            Ok(losses) => return Ok(Convert::Losses(losses)),
-            Err(error) => return Err(error),
-        },
+        Err(error) => return Ok(Convert::Losses(error.downcast::<crate::convert::Losses>()?)),
     };
     let report = validate(folder, check)?;
-    Ok(Convert::Done { converted, report })
+    Ok(Convert::Done { converted, report: Box::new(report) })
 }
 
 /// The container rules' errors (L100 to L199): a .luma with any is not opened.
@@ -732,13 +730,13 @@ fn container_errors(report: &Report) -> Vec<Finding> {
 /// checked (L100 to L107); `damaged` names those that are not whole.
 pub enum LumaList {
     Entries { entries: Vec<luma_file::Listed>, damaged: Vec<Finding> },
-    Unreadable(Report),
+    Unreadable(Box<Report>),
 }
 
 pub fn list_luma(luma: &Path) -> Result<LumaList> {
     let report = validate(luma, &Inputs::none())?;
     let Ok(entries) = luma_file::list(luma) else {
-        return Ok(LumaList::Unreadable(report));
+        return Ok(LumaList::Unreadable(Box::new(report)));
     };
     Ok(LumaList::Entries { entries, damaged: container_errors(&report) })
 }
@@ -1698,7 +1696,7 @@ out.mkdir(parents=True)
         assert!(matches!(verify(&file, &folder).unwrap(), Ok(bytes) if bytes as u64 == std::fs::metadata(&file).unwrap().len()));
         // A change to the folder is named as a difference.
         std::fs::write(folder.join("luma.json"), b"{}").unwrap();
-        let differences = verify(&file, &folder).unwrap().err().expect("differences");
+        let differences = verify(&file, &folder).unwrap().expect_err("differences");
         assert!(differences.iter().any(|d| matches!(d, Difference::Differs(name) if name == "luma.json")));
     }
 
@@ -1752,7 +1750,7 @@ out.mkdir(parents=True)
         let left: Vec<_> = std::fs::read_dir(&shelf).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert!(take_nothing_new(&shelf, false));
         assert!(matches!(same.unwrap(), Ok(bytes) if bytes as u64 == std::fs::metadata(&luma).unwrap().len()));
-        let differences = other.unwrap().err().expect("differences");
+        let differences = other.unwrap().expect_err("differences");
         assert!(matches!(differences.as_slice(), [Difference::OnlyInFolder(name)] if name == "extra.txt"));
         assert_eq!(left, vec![std::ffi::OsString::from("round.luma")]);
     }

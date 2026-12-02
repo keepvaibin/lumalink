@@ -27,7 +27,7 @@ fn services() -> Option<(std::path::PathBuf, Services)> {
     }
     let (services, errors) = Services::of_sdk(&headers);
     assert!(errors.is_empty(), "{errors:?}");
-    Some((sdk.into(), services))
+    Some((sdk, services))
 }
 
 /// The program's files, the checker saying nothing, each C file compiled against the SDK.

@@ -283,6 +283,10 @@ pub struct PlaceTy {
     pub constant: Option<String>,
 }
 
+/// The game's object factory, in cCreateTable's order: each placement name and the class its creator makes (None
+/// where the facts do not say).
+pub type FactoryRows = Vec<(String, Option<String>)>;
+
 /// The game for one game version: its function rows and types (design section 2). Plain data; LumaLink reads it from
 /// the kernel build's luma folder with the validator's reader ([`Game::from_names`]), the tests from fixtures.
 #[derive(Clone, Debug, Default)]
@@ -307,7 +311,7 @@ pub struct Game {
     /// smg_game.luma-placement.json): each name and the class its creator makes, None where the facts do not say.
     /// None when LumaLink was given no placement facts, and then `made by` and `replaces` are the kernel's to refuse
     /// at define_class.
-    pub factory: Option<Vec<(String, Option<String>)>>,
+    pub factory: Option<FactoryRows>,
     /// Whether the SDK's luma.h gives LumaModInfo its `runtime_layout` field: the mod's record then carries
     /// lumi::RUNTIME_LAYOUT, so the loader refuses by name two mods built with different runtime layouts. A build
     /// against an SDK without it writes the record as before.

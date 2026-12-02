@@ -23,8 +23,13 @@ fn game() -> Game {
     Game::new(functions, Some(Types::from_json(GAME.as_bytes()).unwrap()))
 }
 
+/// Each error's code and line.
+type Errors = Vec<(u16, u32)>;
+/// Each file the mod's build wrote: its name and its text.
+type Files = Vec<(String, String)>;
+
 /// The checker's error codes and lines, and, with none, the mod's files.
-fn build(text: &str) -> (Vec<(u16, u32)>, Vec<(String, String)>) {
+fn build(text: &str) -> (Errors, Files) {
     let (module, d) = lumascript::parse_module(text);
     assert!(d.is_empty(), "{d:?}");
     let sources = [Source { path: "main".into(), module }, check::std_source()];

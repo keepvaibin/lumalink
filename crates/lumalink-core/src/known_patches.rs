@@ -203,7 +203,7 @@ pub fn object_table_write(address: u32, value: &[u8]) -> Option<Vec<ObjectChange
     const ROW: u32 = 12;
     let address = address | 0x8000_0000;
     let end = OBJECT_TABLE + OBJECT_ROWS.len() as u32 * ROW;
-    if address < OBJECT_TABLE || address >= end || value.is_empty() || value.len() % 4 != 0 || address % 4 != 0 {
+    if address < OBJECT_TABLE || address >= end || value.is_empty() || !value.len().is_multiple_of(4) || !address.is_multiple_of(4) {
         return None;
     }
     let mut changes = Vec::new();
@@ -718,12 +718,14 @@ pub fn comet_table(address: u32, value: &[u8]) -> Option<(u32, Vec<CometRow>)> {
 
 /// The game's table of what opens what, patched whole: twenty bytes a row.
 pub fn event_flag_table(bytes: &[u8]) -> Option<Vec<EventFlagRow>> {
-    if bytes.is_empty() || bytes.len() % 20 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(20) {
         return None;
     }
     let optional = |pointer: u32| if pointer == 0 { Some(None) } else { name_at(pointer).map(Some) };
     bytes
-        .chunks_exact(20)
+        .as_chunks::<20>()
+        .0
+        .iter()
         .map(|row| {
             Some(EventFlagRow {
                 name: name_at(word(row, 0)?)?,

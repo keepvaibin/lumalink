@@ -291,7 +291,7 @@ impl Analysis {
                 None => true,
             };
             if visible && seen.insert(l.name.clone()) {
-                out.push(item(&l.name, Kind::Variable, self.ty_text(&l.ty, game), String::new(), 0));
+                out.push(item(&l.name, Kind::Variable, self.ty_text(&l.ty), String::new(), 0));
             }
         }
         if let Some(scope) = self.checked.scopes.get(m) {
@@ -562,8 +562,8 @@ impl Analysis {
             _ => {}
         }
         for method in check::methods_of(t) {
-            let params = method.params.iter().map(|(n, ty)| format!("{n}: {}", self.ty_text(ty, game))).collect::<Vec<_>>().join(", ");
-            let ret = self.ty_text(&method.ret, game);
+            let params = method.params.iter().map(|(n, ty)| format!("{n}: {}", self.ty_text(ty))).collect::<Vec<_>>().join(", ");
+            let ret = self.ty_text(&method.ret);
             let detail = if method.closure { "(fn)".to_string() } else if ret.is_empty() || ret == "()" { format!("({params})") } else { format!("({params}) -> {ret}") };
             out.push(func(method.name.to_string(), detail, String::new()));
         }

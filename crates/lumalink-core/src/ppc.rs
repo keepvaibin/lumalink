@@ -393,13 +393,12 @@ fn known(w: u32, at: u32) -> Option<String> {
 /// its bytes.
 pub fn listing(bytes: &[u8], at: u32) -> Vec<String> {
     let mut out = Vec::new();
-    let mut chunks = bytes.chunks_exact(4);
-    for (k, word) in chunks.by_ref().enumerate() {
+    let (words, rest) = bytes.as_chunks::<4>();
+    for (k, word) in words.iter().enumerate() {
         let here = at.wrapping_add(4 * k as u32);
-        let w = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        let w = u32::from_be_bytes(*word);
         out.push(format!("0x{here:08X}  {}", instruction(w, here)));
     }
-    let rest = chunks.remainder();
     if !rest.is_empty() {
         let here = at.wrapping_add((bytes.len() - rest.len()) as u32);
         let hex: Vec<String> = rest.iter().map(|b| format!("0x{b:02X}")).collect();

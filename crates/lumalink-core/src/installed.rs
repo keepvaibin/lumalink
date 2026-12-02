@@ -210,6 +210,6 @@ mod tests {
     #[test]
     fn the_registered_root_reads_without_starting_a_program() {
         let found = registered_root();
-        assert!(found.as_ref().map_or(true, |p| !p.as_os_str().is_empty()), "{found:?}");
+        assert!(found.as_ref().is_none_or(|p| !p.as_os_str().is_empty()), "{found:?}");
     }
 }

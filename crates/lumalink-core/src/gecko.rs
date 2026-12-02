@@ -80,7 +80,7 @@ fn read_pairs(pairs: &[(u32, u32)], left: &mut usize) -> CodeList {
 /// A `.gct`: a header, then pairs of words.
 pub fn from_gct(bytes: &[u8]) -> CodeList {
     let start = if bytes.len() >= 8 && bytes[..8] == [0x00, 0xD0, 0xC0, 0xDE, 0x00, 0xD0, 0xC0, 0xDE] { 8 } else { 0 };
-    let pairs: Vec<(u32, u32)> = bytes[start..].chunks_exact(8).map(|p| (word(&p[..4]), word(&p[4..]))).collect();
+    let pairs: Vec<(u32, u32)> = bytes[start..].as_chunks::<8>().0.iter().map(|p| (word(&p[..4]), word(&p[4..]))).collect();
     read_pairs(&pairs, &mut LIST_BYTES.clone())
 }
 

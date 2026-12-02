@@ -270,12 +270,12 @@ impl Analysis {
     /// What an editor shows over the name at `at` in module `m`.
     pub fn hover(&self, m: usize, at: Pos, game: &GameView) -> Option<Hover> {
         let target = self.at(m, at)?;
-        let ty = self.occurrence(m, at).and_then(|o| o.expr).and_then(|id| self.checked.exprs.get(&(m, id))).map(|t| self.ty_text(t, game)).filter(|t| !t.is_empty());
+        let ty = self.occurrence(m, at).and_then(|o| o.expr).and_then(|id| self.checked.exprs.get(&(m, id))).map(|t| self.ty_text(t)).filter(|t| !t.is_empty());
         let mut h = Hover::default();
         match &target {
             Target::R(Resolved::Local(id)) => {
                 let l = self.checked.locals.get(*id as usize)?;
-                h.code = format!("{} {}: {}", if l.var { "var" } else { "let" }, l.name, self.ty_text(&l.ty, game));
+                h.code = format!("{} {}: {}", if l.var { "var" } else { "let" }, l.name, self.ty_text(&l.ty));
                 return Some(h);
             }
             Target::R(Resolved::Item(item)) => {
@@ -438,7 +438,7 @@ impl Analysis {
                 let name = item_name(it).map(|n| n.name.clone()).unwrap_or_default();
                 let ty = match &b.ty {
                     Some(t) => format!(": {}", check::type_text(t)),
-                    None => self.checked.types.get(&(item, String::new())).map(|t| format!(": {}", self.ty_text(t, &GameView::default()))).unwrap_or_default(),
+                    None => self.checked.types.get(&(item, String::new())).map(|t| format!(": {}", self.ty_text(t))).unwrap_or_default(),
                 };
                 format!("{public}{} {name}{ty}  // {module}", if b.var { "var" } else { "let" })
             }
@@ -474,8 +474,8 @@ impl Analysis {
     }
 
     /// A checker type as a script writes it.
-    pub fn ty_text(&self, t: &Ty, game: &GameView) -> String {
-        let inner = |t: &Ty| self.ty_text(t, game);
+    pub fn ty_text(&self, t: &Ty) -> String {
+        let inner = |t: &Ty| self.ty_text(t);
         match t {
             Ty::Bool => "bool".into(),
             Ty::Int(s) | Ty::Float(s) => format!("{s:?}").to_lowercase(),
@@ -716,7 +716,7 @@ fn type_places(t: &ast::Type, m: usize, scope: Option<&check::Scope>, checked: &
             args.iter().for_each(|x| type_places(x, m, scope, checked, game, push));
             let is_game = |name: &str| game.types.as_ref().is_some_and(|t| t.records.contains_key(name) || t.enums.contains_key(name) || t.aliases.contains_key(name));
             let joined = parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join("::");
-            if *quoted || seps.iter().any(|s| *s == ast::Sep::Colons) {
+            if *quoted || seps.contains(&ast::Sep::Colons) {
                 if let Some(first) = parts.first() {
                     if is_game(&joined) {
                         push(first.at, Target::GameType(joined));

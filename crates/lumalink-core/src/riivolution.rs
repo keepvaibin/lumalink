@@ -128,7 +128,7 @@ fn boolean(text: Option<&str>, default: bool) -> bool {
 pub fn hex_bytes(text: &str) -> Vec<u8> {
     let text = text.trim();
     let text = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
-    if text.len() % 2 != 0 || !text.is_ascii() {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
         return Vec::new();
     }
     (0..text.len() / 2)
@@ -153,11 +153,11 @@ fn params_of(node: roxmltree::Node) -> BTreeMap<String, String> {
 /// Text in the encodings patch files turn up in: UTF-8 with or without a mark, UTF-16 with one, else Latin-1.
 pub fn decode(bytes: &[u8]) -> String {
     if let [0xFF, 0xFE, rest @ ..] = bytes {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
         return String::from_utf16_lossy(&units);
     }
     if let [0xFE, 0xFF, rest @ ..] = bytes {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect();
         return String::from_utf16_lossy(&units);
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);

@@ -654,7 +654,7 @@ impl App {
             let rect = Rect::from_min_size(pos2(m.content.left(), y), pill);
             let shape = chrome::rounded(rect, 10.0);
             chrome::fill(ui.painter(), &shape, chrome::SLOT, chrome::SLOT);
-            chrome::outline(ui.painter(), &shape, egui::Stroke::new(1.0, chrome::SLOT_EDGE));
+            chrome::outline(ui.painter(), &shape, egui::Stroke::new(1.0_f32, chrome::SLOT_EDGE));
             ui.painter().galley(rect.center() - code_galley.size() / 2.0, code_galley, BLUE_INK);
             y = rect.bottom();
         }

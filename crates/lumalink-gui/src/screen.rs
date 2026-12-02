@@ -106,7 +106,7 @@ fn art(painter: &egui::Painter, rect: Rect, r: f32, kind: Kind, icon_at: Pos2, s
     let gloss = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.top() + rect.height() * 0.6));
     let gloss_shape: Vec<Pos2> = chrome::rounded(gloss, r).into_iter().map(|p| pos2(p.x, p.y.min(gloss.bottom()))).collect();
     chrome::fill(painter, &gloss_shape, Color32::from_white_alpha(46), Color32::TRANSPARENT);
-    chrome::outline(painter, &chrome::rounded(rect.shrink(1.0), (r - 1.0).max(1.0)), Stroke::new(1.0, Color32::from_white_alpha(60)));
+    chrome::outline(painter, &chrome::rounded(rect.shrink(1.0), (r - 1.0).max(1.0)), Stroke::new(1.0_f32, Color32::from_white_alpha(60)));
     if size >= 12.0 {
         chrome::paint_icon(painter, icon, icon_at, size, Color32::WHITE, bottom);
     }
@@ -459,7 +459,7 @@ impl App {
         chrome::shadow(painter, rect, r, 1.0 + t);
         let face = chrome::rounded(rect, r);
         chrome::fill(painter, &face, chrome::FACE_TOP, chrome::FACE_BOTTOM);
-        chrome::outline(painter, &face, Stroke::new(1.5, chrome::EDGE));
+        chrome::outline(painter, &face, Stroke::new(1.5_f32, chrome::EDGE));
         // The art inset by the same share on every side; the picture and the name share its height.
         let inset = rect.height() * 0.045;
         let inner = rect.shrink(inset);
@@ -496,7 +496,7 @@ impl App {
             painter.circle_filled(at + vec2(0.0, 1.0), corner, chrome::faded(Color32::from_black_alpha(40), t));
             painter.circle_filled(at, corner - 1.0, chrome::faded(chrome::mix(Color32::WHITE, Color32::from_rgb(255, 236, 236), near), t));
             let s = corner * 0.33;
-            let stroke = Stroke::new(2.2, chrome::faded(chrome::mix(INK, RED, near), t));
+            let stroke = Stroke::new(2.2_f32, chrome::faded(chrome::mix(INK, RED, near), t));
             painter.line_segment([at + vec2(-s, -s), at + vec2(s, s)], stroke);
             painter.line_segment([at + vec2(s, -s), at + vec2(-s, s)], stroke);
             if x.clicked() {
@@ -545,7 +545,7 @@ impl App {
         // Lit: the face takes a light blue and its edge the bar's blue; no ring, which the window's edge would cut.
         let tint = Color32::from_rgb(226, 244, 253);
         chrome::fill(&clipped, &shape, chrome::mix(chrome::FACE_TOP, tint, t), chrome::mix(chrome::FACE_BOTTOM, tint, t));
-        chrome::outline(&clipped, &shape, Stroke::new(1.5, chrome::mix(chrome::EDGE, chrome::BAR_LINE, t)));
+        chrome::outline(&clipped, &shape, Stroke::new(1.5_f32, chrome::mix(chrome::EDGE, chrome::BAR_LINE, t)));
         // The triangle's centre of mass at the tab's middle.
         let (w, h) = (size.x * 0.4, size.x * 0.36);
         let c = rect.center();

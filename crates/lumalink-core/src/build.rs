@@ -386,7 +386,7 @@ pub enum FactoryError {
 /// The game's object factory (docs/modding/language/game-description.md, section 9: `factory`, [{name, class, creator}]
 /// in cCreateTable's order) from the placement facts beside the rows (smg_game.luma-placement.json), for the checker's
 /// `made by` and `replaces`; None when the folder has no such file (the kernel then refuses a wrong row at define_class).
-pub fn factory_rows(names: &Path) -> Result<Option<Vec<(String, Option<String>)>>, FactoryError> {
+pub fn factory_rows(names: &Path) -> Result<Option<lumascript::game::FactoryRows>, FactoryError> {
     let path = names.join("smg_game.luma-placement.json");
     let Ok(bytes) = std::fs::read(&path) else { return Ok(None) };
     let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| FactoryError::NotJson { path: path.clone(), line: e.line(), column: e.column() })?;
@@ -750,13 +750,19 @@ impl CheckInputs {
     }
 }
 
+/// Diagnostics, each with the file it is in (`source/<module>.lum`).
+pub type FileDiags = Vec<(String, Diagnostic)>;
+
+/// What [`generate`] gives: the mod's id, what was emitted, and the notes the check left.
+pub type Generated = (String, emit::Emitted, FileDiags);
+
 /// Checks and writes the mod's C into `work/lum/` (the front end and the back end, on the compiler's stack).
-pub fn generate(folder: &Path, game: &Game, work: &Path) -> Result<(String, emit::Emitted, Vec<(String, Diagnostic)>), BuildError> {
+pub fn generate(folder: &Path, game: &Game, work: &Path) -> Result<Generated, BuildError> {
     generate_as(folder, game, work, false)
 }
 
 /// As [`generate`]; with `tests` a test build (`lumalink test`): the mod's `test` blocks written too (emit_tests).
-pub fn generate_as(folder: &Path, game: &Game, work: &Path, tests: bool) -> Result<(String, emit::Emitted, Vec<(String, Diagnostic)>), BuildError> {
+pub fn generate_as(folder: &Path, game: &Game, work: &Path, tests: bool) -> Result<Generated, BuildError> {
     let inputs = CheckInputs::read(folder, Places::of(game))?;
     let (id, version) = (inputs.id.clone(), inputs.version.clone());
     let files = scripts(folder)?;
@@ -784,7 +790,7 @@ pub fn generate_as(folder: &Path, game: &Game, work: &Path, tests: bool) -> Resu
             return Err(errors);
         }
         let checked = check::check(&sources, &libraries, inputs.facts(game));
-        let (notes, said): (Vec<(String, Diagnostic)>, Vec<(String, Diagnostic)>) =
+        let (notes, said): (FileDiags, FileDiags) =
             checked.diags.iter().map(|(m, d)| (format!("source/{m}.lum"), d.clone())).partition(|(_, d)| lumascript::diag::is_note(d.code));
         if !said.is_empty() {
             return Err(said);
@@ -1312,7 +1318,7 @@ mod tests {
         let places = Places { shipped: Some(&shipped), ..Places::default() };
         let lumi = interface_of(&gold, &id, places).expect("found in the shipped .luma");
         assert_eq!(std::fs::read_to_string(&lumi).unwrap(), "interface");
-        let c = content_names(&gold, &[id.clone()], places);
+        let c = content_names(&gold, std::slice::from_ref(&id), places);
         assert!(c.names["sound"].contains(&format!("{id}:Pop")));
         assert_eq!(interface_of(&gold, &id, Places::default()), None);
         assert_eq!(interface_of(&gold, "absent", places), None);
@@ -1398,10 +1404,10 @@ mod tests {
         let named = Places { mods: Some(&mods), ..Places::default() };
         assert_eq!(needed_folder(&gold, &id, named), None, "not beside the mod, not installed");
         // In the mod folder as a folder of another name, then as a .luma.
-        write(&format!("mods/Renamed/luma.json"), &format!(r#"{{"id": "{id}"}}"#));
+        write("mods/Renamed/luma.json", &format!(r#"{{"id": "{id}"}}"#));
         assert_eq!(needed_folder(&gold, &id, named), Some(mods.join("Renamed")));
         std::fs::remove_dir_all(mods.join("Renamed")).unwrap();
-        write(&format!("lib/luma.json"), &format!(r#"{{"id": "{id}"}}"#));
+        write("lib/luma.json", &format!(r#"{{"id": "{id}"}}"#));
         write(&format!("lib/code/{id}.lumi"), "from the .luma");
         let files = crate::luma_file::folder_files(&dir.path().join("lib")).unwrap();
         crate::luma_file::write(&files, &mods.join("lib.luma")).unwrap();

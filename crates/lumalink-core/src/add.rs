@@ -120,7 +120,7 @@ impl Part {
 /// What came of an `add`.
 pub enum Added {
     /// Kept: what was done, one line each, and the mod's check after.
-    Done { lines: Vec<String>, report: Report },
+    Done { lines: Vec<String>, report: Box<Report> },
     /// Taken back: the errors the change brought, and nothing of it is left.
     Refused { errors: Vec<Finding> },
 }
@@ -193,7 +193,7 @@ pub fn add(folder: &Path, part: &Part, check: &Inputs) -> Result<Added> {
         undo(&made_files, &made_folders);
         return Ok(Added::Refused { errors });
     }
-    Ok(Added::Done { lines: change.lines, report: after })
+    Ok(Added::Done { lines: change.lines, report: Box::new(after) })
 }
 
 /// Makes `folder` and the folders above it that are missing, noting each made (outermost first).

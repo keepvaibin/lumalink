@@ -201,8 +201,8 @@ pub fn to_first_release(address: u32, version: char) -> u32 {
 pub fn pointers_to_first_release(value: &[u8], version: char) -> Vec<u8> {
     let mut out = value.to_vec();
     if matches!(version, 'P' | 'J' | 'K') {
-        for word in out.chunks_exact_mut(4) {
-            let number = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        for word in out.as_chunks_mut::<4>().0 {
+            let number = u32::from_be_bytes(*word);
             if (0x8000_0000..0x8180_0000).contains(&number) {
                 word.copy_from_slice(&to_first_release(number, version).to_be_bytes());
             }

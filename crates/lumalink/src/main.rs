@@ -262,93 +262,7 @@ enum Command {
         check: bool,
     },
     /// Add a character, model or other part to a mod by command.
-    Add {
-        /// What to add: character, need, conflict, after, before, takes-over, author, text, permission, option,
-        /// layer, file, asset, texture, icon, picture, save, script.
-        #[arg(value_name = "ITEM")]
-        what: String,
-        /// What ITEM takes: a model (.glb), a mod's id, a name, a language, a file.
-        #[arg(value_name = "VALUE")]
-        value: String,
-        folder: PathBuf,
-        /// character: the game character or model it stands in for: mario, luigi, or a model's name.
-        #[arg(long, value_name = "NAME")]
-        replaces: Option<String>,
-        /// character: written as the mod's own model layers/base/assets/PATH.glb, drawn on that character's skeleton by
-        /// the mod's code; the game's model and its parts stay.
-        #[arg(long = "as", value_name = "PATH")]
-        as_asset: Option<String>,
-        /// character: GAME=SOURCE, the game's joint GAME follows the model's joint SOURCE whatever the automatic
-        /// match finds; GAME= follows none (repeat for several).
-        #[arg(long = "joint", value_name = "GAME=SOURCE")]
-        joints: Vec<String>,
-        /// need: the versions of the mod that do (a semver range). Default: any.
-        #[arg(long, value_name = "RANGE")]
-        version: Option<String>,
-        /// conflict, permission, save: why, one line shown to the player.
-        #[arg(long, value_name = "TEXT")]
-        why: Option<String>,
-        /// permission net.internet: a host it reaches (repeat for several).
-        #[arg(long = "host", value_name = "HOST")]
-        hosts: Vec<String>,
-        /// permission fs.exchange: a root it reads or writes (repeat for several).
-        #[arg(long = "root", value_name = "ROOT")]
-        roots: Vec<String>,
-        /// option: choice, number, toggle, text or key.
-        #[arg(long, value_name = "KIND")]
-        kind: Option<String>,
-        /// option: its value until the player sets one.
-        #[arg(long, value_name = "VALUE")]
-        default: Option<String>,
-        /// option: its name on the Mods screen; text: the mod's name in that language.
-        #[arg(long, value_name = "TEXT")]
-        name: Option<String>,
-        /// text: the mod's summary in that language.
-        #[arg(long, value_name = "TEXT")]
-        summary: Option<String>,
-        /// option number: the least value.
-        #[arg(long, value_name = "NUMBER", allow_negative_numbers = true)]
-        min: Option<f64>,
-        /// option number: the most value.
-        #[arg(long, value_name = "NUMBER", allow_negative_numbers = true)]
-        max: Option<f64>,
-        /// option number: the step between values.
-        #[arg(long, value_name = "NUMBER")]
-        step: Option<f64>,
-        /// option choice: a value, or value=name shown (repeat for each, in order).
-        #[arg(long = "value", value_name = "VALUE")]
-        values: Vec<String>,
-        /// option text: the most characters.
-        #[arg(long, value_name = "COUNT")]
-        max_length: Option<u64>,
-        /// layer: it applies when the option has the value (repeat; a key twice: any of its values).
-        #[arg(long = "when-option", value_name = "SETTING")]
-        when_options: Vec<String>,
-        /// layer: it applies in these regions (repeat for several).
-        #[arg(long = "when-region", value_name = "REGION")]
-        when_regions: Vec<String>,
-        /// layer: it applies in these languages' folders (repeat for several).
-        #[arg(long = "when-language", value_name = "LANGUAGE")]
-        when_languages: Vec<String>,
-        /// layer: it applies on these platforms (repeat for several).
-        #[arg(long = "when-platform", value_name = "PLATFORM")]
-        when_platforms: Vec<String>,
-        /// layer: the mod's code chooses it before content loads.
-        #[arg(long)]
-        when_code: bool,
-        /// file: the game path it is placed at; asset: its path in the mod (default its name); texture: the game
-        /// texture's name (default the file's name).
-        #[arg(long, value_name = "PATH")]
-        at: Option<String>,
-        /// file, asset, texture: the layer it goes into.
-        #[arg(long, value_name = "LAYER", default_value = "base")]
-        layer: String,
-        /// save: the region the save file is for.
-        #[arg(long, value_name = "REGION")]
-        region: Option<String>,
-        #[command(flatten)]
-        inputs: Inputs,
-    },
+    Add(Box<AddArgs>),
     /// Convert a published mod (Riivolution pack, disc-layout folder, loose files, texture pack, Gecko list...) to a
     /// mod folder in the one form, each file cooked as the game cooks it first.
     Convert {
@@ -407,6 +321,96 @@ enum Command {
     },
     /// Print the help of LumaLink or of one command.
     Help { command: Option<String> },
+}
+
+// `add`'s arguments (Command::Add), boxed there: the other commands are a few words each.
+#[derive(clap::Args)]
+struct AddArgs {
+    /// What to add: character, need, conflict, after, before, takes-over, author, text, permission, option,
+    /// layer, file, asset, texture, icon, picture, save, script.
+    #[arg(value_name = "ITEM")]
+    what: String,
+    /// What ITEM takes: a model (.glb), a mod's id, a name, a language, a file.
+    #[arg(value_name = "VALUE")]
+    value: String,
+    folder: PathBuf,
+    /// character: the game character or model it stands in for: mario, luigi, or a model's name.
+    #[arg(long, value_name = "NAME")]
+    replaces: Option<String>,
+    /// character: written as the mod's own model layers/base/assets/PATH.glb, drawn on that character's skeleton by
+    /// the mod's code; the game's model and its parts stay.
+    #[arg(long = "as", value_name = "PATH")]
+    as_asset: Option<String>,
+    /// character: GAME=SOURCE, the game's joint GAME follows the model's joint SOURCE whatever the automatic
+    /// match finds; GAME= follows none (repeat for several).
+    #[arg(long = "joint", value_name = "GAME=SOURCE")]
+    joints: Vec<String>,
+    /// need: the versions of the mod that do (a semver range). Default: any.
+    #[arg(long, value_name = "RANGE")]
+    version: Option<String>,
+    /// conflict, permission, save: why, one line shown to the player.
+    #[arg(long, value_name = "TEXT")]
+    why: Option<String>,
+    /// permission net.internet: a host it reaches (repeat for several).
+    #[arg(long = "host", value_name = "HOST")]
+    hosts: Vec<String>,
+    /// permission fs.exchange: a root it reads or writes (repeat for several).
+    #[arg(long = "root", value_name = "ROOT")]
+    roots: Vec<String>,
+    /// option: choice, number, toggle, text or key.
+    #[arg(long, value_name = "KIND")]
+    kind: Option<String>,
+    /// option: its value until the player sets one.
+    #[arg(long, value_name = "VALUE")]
+    default: Option<String>,
+    /// option: its name on the Mods screen; text: the mod's name in that language.
+    #[arg(long, value_name = "TEXT")]
+    name: Option<String>,
+    /// text: the mod's summary in that language.
+    #[arg(long, value_name = "TEXT")]
+    summary: Option<String>,
+    /// option number: the least value.
+    #[arg(long, value_name = "NUMBER", allow_negative_numbers = true)]
+    min: Option<f64>,
+    /// option number: the most value.
+    #[arg(long, value_name = "NUMBER", allow_negative_numbers = true)]
+    max: Option<f64>,
+    /// option number: the step between values.
+    #[arg(long, value_name = "NUMBER")]
+    step: Option<f64>,
+    /// option choice: a value, or value=name shown (repeat for each, in order).
+    #[arg(long = "value", value_name = "VALUE")]
+    values: Vec<String>,
+    /// option text: the most characters.
+    #[arg(long, value_name = "COUNT")]
+    max_length: Option<u64>,
+    /// layer: it applies when the option has the value (repeat; a key twice: any of its values).
+    #[arg(long = "when-option", value_name = "SETTING")]
+    when_options: Vec<String>,
+    /// layer: it applies in these regions (repeat for several).
+    #[arg(long = "when-region", value_name = "REGION")]
+    when_regions: Vec<String>,
+    /// layer: it applies in these languages' folders (repeat for several).
+    #[arg(long = "when-language", value_name = "LANGUAGE")]
+    when_languages: Vec<String>,
+    /// layer: it applies on these platforms (repeat for several).
+    #[arg(long = "when-platform", value_name = "PLATFORM")]
+    when_platforms: Vec<String>,
+    /// layer: the mod's code chooses it before content loads.
+    #[arg(long)]
+    when_code: bool,
+    /// file: the game path it is placed at; asset: its path in the mod (default its name); texture: the game
+    /// texture's name (default the file's name).
+    #[arg(long, value_name = "PATH")]
+    at: Option<String>,
+    /// file, asset, texture: the layer it goes into.
+    #[arg(long, value_name = "LAYER", default_value = "base")]
+    layer: String,
+    /// save: the region the save file is for.
+    #[arg(long, value_name = "REGION")]
+    region: Option<String>,
+    #[command(flatten)]
+    inputs: Inputs,
 }
 
 fn main() -> ExitCode {
@@ -503,7 +507,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Run { path, inputs, args } => run_game(&path, &inputs, &args),
         Command::Test { folder, bin, runner, python, work, lock, renderer, game } => test(&folder, bin, runner, python, work, lock, renderer, game),
         Command::Format { paths, check } => format(&paths, check),
-        Command::Add { .. } => add(cli.command),
+        Command::Add(args) => add(*args),
         Command::Convert { from, folder, game, name, authors, accept_losses } => {
             // The installed game places the files and names the textures when no other is named.
             let game = game.or_else(|| installed().map(|f| f.pak));
@@ -663,15 +667,12 @@ fn dev_event(event: &lumalink_core::dev::Event, print_lines: &dyn Fn(&[jobs::Bui
 /// written beside the folder, then the mod's check.
 /// A part of a mod by command (`lumalink_core::add`), or a character. An option the item does not
 /// take, or one it needs and was not given, is refused by name before anything is read.
-fn add(command: Command) -> Result<ExitCode> {
+fn add(args: AddArgs) -> Result<ExitCode> {
     use lumalink_core::add::{self, Added, LayerPart, OptionPart, Part};
-    let Command::Add {
+    let AddArgs {
         what, value, folder, replaces, as_asset, joints, version, why, hosts, roots, kind, default, name, summary, min, max, step, values,
         max_length, when_options, when_regions, when_languages, when_platforms, when_code, at, layer, region, inputs,
-    } = command
-    else {
-        unreachable!("add is called with add")
-    };
+    } = args;
     if !add::Part::WORDS.contains(&what.as_str()) {
         bail!(say!("LumaLink.Add.What", value = what, list = add::Part::WORDS.join(", ")));
     }

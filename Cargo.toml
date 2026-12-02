@@ -9,7 +9,6 @@ edition = "2021"
 license = "GPL-3.0-only"
 rust-version = "1.89"
 repository = "https://github.com/keepvaibin/lumalink"
-homepage = "https://github.com/keepvaibin/lumalink"
 keywords = ["nebula", "mods", "riivolution", "texture-pack", "converter"]
 
 [workspace.dependencies]
