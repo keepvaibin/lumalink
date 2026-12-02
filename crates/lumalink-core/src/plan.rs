@@ -221,17 +221,22 @@ fn resolve(sd_root: &Path, patch_root: &Path, relative: &str) -> Option<PathBuf>
                 }
                 depth += 1;
                 let exact = result.join(part);
-                if exact.exists() {
-                    result = exact;
-                    continue;
+                let next = if fs::symlink_metadata(&exact).is_ok() {
+                    exact
+                } else {
+                    let found = fs::read_dir(&result).ok().and_then(|entries| {
+                        entries
+                            .filter_map(Result::ok)
+                            .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))
+                            .map(|e| e.path())
+                    });
+                    found.unwrap_or(exact)
+                };
+                // A link (a junction too) may lead anywhere, out of the mod: a path through one is no path in it.
+                if fs::symlink_metadata(&next).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return None;
                 }
-                let found = fs::read_dir(&result).ok().and_then(|entries| {
-                    entries
-                        .filter_map(Result::ok)
-                        .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(part))
-                        .map(|e| e.path())
-                });
-                result = found.unwrap_or(exact);
+                result = next;
             }
         }
     }
@@ -1399,5 +1404,76 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(resolve(dir.path(), dir.path(), "../outside").is_none());
         assert!(resolve(dir.path(), dir.path(), "C:/outside").is_none());
+    }
+
+    /// A link in a downloaded mod (zip tools restore them on Linux and macOS) to a folder outside it: a patch that
+    /// names the link, or a path through it, takes nothing from outside the mod into the converted `.luma` (M13).
+    #[test]
+    fn a_path_through_a_link_takes_nothing_from_outside_the_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "secret.txt", "private");
+        write(outside.path(), "deep/key.txt", "private");
+        write(dir.path(), "M/stage/a.arc", "x");
+        let link = dir.path().join("M").join("link");
+        #[cfg(windows)]
+        {
+            // A junction: made without the rights a symbolic link needs.
+            let made = std::process::Command::new("cmd.exe").arg("/c").arg("mklink").arg("/J").arg(&link).arg(outside.path()).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        assert!(link.join("secret.txt").is_file(), "the link reaches outside");
+        // And a link inside a folder that is walked.
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd.exe").arg("/c").arg("mklink").arg("/J").arg(dir.path().join("M").join("stage").join("inner")).arg(outside.path()).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("M/stage/inner")).unwrap();
+        write(
+            dir.path(),
+            "riivolution/m.xml",
+            r#"<wiidisc version="1"><id game="RMG"/><options><section name="M"><option name="On"><choice name="Yes"><patch id="p"/></choice></option></section></options><patch id="p">
+            <folder disc="/StageData" external="/M/stage" recursive="true" create="true"/>
+            <folder disc="/ObjectData" external="/M/link" recursive="true" create="true"/>
+            <folder disc="/LayoutData" external="/M/LINK/deep" create="true"/>
+            <file disc="/AudioRes/s.txt" external="/M/link/secret.txt" create="true"/>
+            <file disc="/AudioRes/t.txt" external="link/deep/key.txt" create="true"/>
+            </patch></wiidisc>"#,
+        );
+        let plan = build(&Layout::of(dir.path()), "RMGE01", None).unwrap();
+        let from_outside: Vec<&PlannedFile> = plan.files.values().filter(|f| fs::read_to_string(&f.host).is_ok_and(|t| t == "private")).collect();
+        assert!(from_outside.is_empty(), "{from_outside:?}");
+        assert_eq!(plan.files.values().map(|f| f.disc.as_str()).collect::<Vec<_>>(), ["/StageData/a.arc"], "{:?}", plan.notes);
+
+        // A mod that is a disc's files, its `files` folder a link, and one whose Riivolution file is a link: nothing
+        // of either is taken.
+        let other = tempfile::tempdir().unwrap();
+        write(outside.path(), "StageData/secret.arc", "private");
+        write(outside.path(), "x.xml", r#"<wiidisc version="1"><id game="RMG"/><options><section name="M"><option name="On"><choice name="Yes"><patch id="p"/></choice></option></section></options><patch id="p"><file disc="/StageData/b.arc" external="/M/b.arc" create="true"/></patch></wiidisc>"#);
+        write(other.path(), "M/b.arc", "x");
+        fs::create_dir_all(other.path().join("riivolution")).unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd.exe").arg("/c").arg("mklink").arg("/J").arg(other.path().join("files")).arg(outside.path()).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+            // A file link needs rights a junction does not: tried, and left out when refused.
+            let _ = std::os::windows::fs::symlink_file(outside.path().join("x.xml"), other.path().join("riivolution").join("x.xml"));
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path(), other.path().join("files")).unwrap();
+            std::os::unix::fs::symlink(outside.path().join("x.xml"), other.path().join("riivolution").join("x.xml")).unwrap();
+        }
+        let layout = Layout::of(other.path());
+        assert!(layout.files_root.is_none(), "{:?}", layout.files_root);
+        assert!(layout.patches.is_empty(), "{:?}", layout.patches.iter().map(|p| &p.xml).collect::<Vec<_>>());
+        if let Ok(plan) = build(&layout, "RMGE01", None) {
+            let from_outside: Vec<&PlannedFile> = plan.files.values().filter(|f| fs::read_to_string(&f.host).is_ok_and(|t| t == "private")).collect();
+            assert!(from_outside.is_empty(), "{from_outside:?}");
+        }
     }
 }

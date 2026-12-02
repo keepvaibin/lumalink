@@ -66,8 +66,11 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 /// The layout of lumart's own values (text blocks, lists, closures) that cross between two mods' libraries. Two
 /// libraries built with different layouts must never bind: every export's signature is taken over it, so the kernel
 /// refuses the bind at load (L505 Name.FunctionSig), and a mod's build refuses a needed mod whose interface file
-/// carries another (S0160). 1: every build before text rows; 2: a text block may be a row of the game's messages.
-pub const RUNTIME_LAYOUT: u32 = 3;
+/// carries another (S0160). 1: every build before text rows; 2: a text block may be a row of the game's messages;
+/// 3: a function value names its maker and its entry (call_mod); 4: a struct crosses with the end of its fields, an
+/// enum with the end of its case's, a struct or enum result with the caller's size, a deep result with its size
+/// checked (M-135, M-138).
+pub const RUNTIME_LAYOUT: u32 = 4;
 
 /// An export's signature (item 3): `lumi1:` and the first 8 bytes of SHA-256 over `lumart<RUNTIME_LAYOUT>:` and its
 /// canonical text `<path>(<param types>)-><result type>`, in lowercase hex.
@@ -242,7 +245,7 @@ mod tests {
             hex(sha256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
         );
-        assert_eq!(signature("abc"), "lumi1:4da018141ba4b4a9"); // sha256("lumart3:abc"): the layout is part of it
+        assert_eq!(signature("abc"), "lumi1:74923728026ecb7e"); // sha256("lumart4:abc"): the layout is part of it
     }
 
     #[test]

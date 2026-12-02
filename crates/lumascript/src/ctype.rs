@@ -224,10 +224,21 @@ enum Op {
     Func(Vec<CType>, bool, bool),
 }
 
+/// How deep a type text may nest (groups and parameter lists), and how many pointers, references, arrays and functions
+/// one type in it may be made of, each counted along the way from the outermost type in: far past any type of the
+/// game's (`f32 (*)[4]`, a member function pointer), and small enough that every walk of the tree it makes, on any
+/// thread, ends well inside its stack. A types file or function row past it is a text that does not read, never a
+/// crash; a function's parameters are each counted from the function, so a long parameter list is not refused.
+pub const MAX_TYPE_PARTS: u32 = 64;
+
 struct Reader<'t> {
     toks: Vec<(usize, Tok)>,
     i: usize,
     text: &'t str,
+    /// Declarators open now.
+    depth: u32,
+    /// Pointers, references, arrays and functions on the way to the place being read.
+    parts: u32,
 }
 
 impl Reader<'_> {
@@ -329,20 +340,43 @@ impl Reader<'_> {
     }
 
     /// An abstract declarator's operations, in the order they apply to the specifiers' type.
+    /// One more pointer, reference, array or function on the way: past [`MAX_TYPE_PARTS`] the text does not read.
+    fn part(&mut self) -> Result<(), CTypeError> {
+        if self.parts >= MAX_TYPE_PARTS {
+            return Err(self.fail());
+        }
+        self.parts += 1;
+        Ok(())
+    }
+
     fn declarator(&mut self) -> Result<Vec<Op>, CTypeError> {
+        if self.depth >= MAX_TYPE_PARTS {
+            return Err(self.fail());
+        }
+        self.depth += 1;
+        let ops = self.declarator_parts();
+        self.depth -= 1;
+        ops
+    }
+
+    fn declarator_parts(&mut self) -> Result<Vec<Op>, CTypeError> {
         let mut ops = Vec::new();
         loop {
             if self.is("*") {
+                self.part()?;
                 self.i += 1;
                 ops.push(Op::Ptr(self.konst_only()?));
             } else if self.is("&") {
+                self.part()?;
                 self.i += 1;
                 ops.push(Op::Ref);
             } else if self.is("&&") {
+                self.part()?;
                 self.i += 1;
                 ops.push(Op::RRef);
             } else if let Some(Tok::MemberStar(c)) = self.peek() {
                 let c = c.clone();
+                self.part()?;
                 self.i += 1;
                 ops.push(Op::MemberPtr(c, self.konst_only()?));
             } else {
@@ -359,6 +393,7 @@ impl Reader<'_> {
         let mut suffixes = Vec::new();
         loop {
             if self.is("[") {
+                self.part()?;
                 self.i += 1;
                 let len = match self.peek() {
                     Some(Tok::Num(n)) => {
@@ -371,6 +406,7 @@ impl Reader<'_> {
                 self.expect("]")?;
                 suffixes.push(Op::Array(len));
             } else if self.is("(") {
+                self.part()?;
                 let (params, variadic) = self.params()?;
                 let konst = self.konst_only()?;
                 suffixes.push(Op::Func(params, variadic, konst));
@@ -399,7 +435,10 @@ impl Reader<'_> {
                 variadic = true;
                 break;
             }
+            // Each parameter counted from the function, not after the one before it.
+            let from = self.parts;
             params.push(self.type_id()?);
+            self.parts = from;
             if self.is(",") {
                 self.i += 1;
             } else {
@@ -438,7 +477,7 @@ pub fn parse_field_type(text: &str) -> Result<(CType, Option<u32>), CTypeError> 
 
 /// Reads one type text (`const TVec3f &`, `f32 (*)[4]`).
 pub fn parse_type(text: &str) -> Result<CType, CTypeError> {
-    let mut r = Reader { toks: lex(text)?, i: 0, text };
+    let mut r = Reader { toks: lex(text)?, i: 0, text, depth: 0, parts: 0 };
     let t = r.type_id()?;
     if r.i != r.toks.len() {
         return Err(r.fail());
@@ -483,7 +522,7 @@ pub fn parse_signature(text: &str) -> Result<Signature, CTypeError> {
     let open = open.ok_or_else(|| bad(0))?;
     let result_text = body[..open].trim();
     let result = if result_text.is_empty() { None } else { Some(parse_type(result_text)?) };
-    let mut r = Reader { toks: lex(&body[open..]).map_err(|e| CTypeError { at: e.at + open, ..e })?, i: 0, text: &body[open..] };
+    let mut r = Reader { toks: lex(&body[open..]).map_err(|e| CTypeError { at: e.at + open, ..e })?, i: 0, text: &body[open..], depth: 0, parts: 0 };
     let (params, variadic) = r.params().map_err(|e| CTypeError { at: e.at + open, ..e })?;
     if r.i != r.toks.len() {
         return Err(bad(open));
@@ -729,5 +768,40 @@ mod tests {
         }
         eprintln!("{} texts", texts.len());
         assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), texts.len(), bad.join("\n"));
+    }
+
+    /// A type text from the types file or a function row nested past any real type, or holding thousands of pointers,
+    /// does not read; it never runs the stack out (M13: deep brackets ended the process, which no thread survives).
+    /// On a thread of the 1 MiB `lumalink lsp`'s main thread has. A type at the limit still reads and prints back.
+    #[test]
+    fn a_type_text_past_the_limit_does_not_read_and_never_overflows() {
+        let ran = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(|| {
+                let n = 100_000;
+                for text in [
+                    format!("int {}*{}", "(".repeat(n), ")".repeat(n)),
+                    format!("int {}", "*".repeat(n)),
+                    format!("int {}", "[1]".repeat(n)),
+                    format!("void{}", "(void(".repeat(n)),
+                    format!("int (*{})", "(int (*)".repeat(n)),
+                ] {
+                    assert!(parse_type(&text).is_err(), "{}", &text[..40]);
+                    assert!(parse_field_type(&text).is_err());
+                    assert!(parse_signature(&format!("void({text})")).is_err());
+                    assert!(parse_signature(&format!("{text}(int)")).is_err());
+                }
+                let deep = format!("int {}", "*".repeat(MAX_TYPE_PARTS as usize));
+                assert_eq!(parse_type(&deep).unwrap().to_string(), deep);
+                assert!(parse_type(&format!("int {}", "*".repeat(MAX_TYPE_PARTS as usize + 1))).is_err());
+                assert_eq!(parse_type("f32 (*)[4]").unwrap().to_string(), "f32 (*)[4]");
+                // A long parameter list of pointers: each parameter counted from the function.
+                let wide = format!("void ({})", vec!["const char **"; 200].join(", "));
+                assert_eq!(parse_type(&wide).unwrap().to_string(), wide);
+                assert_eq!(parse_signature(&format!("void({})", vec!["int *"; 200].join(", "))).unwrap().params.len(), 200);
+            })
+            .unwrap()
+            .join();
+        assert!(ran.is_ok());
     }
 }

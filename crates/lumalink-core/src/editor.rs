@@ -683,7 +683,7 @@ mod tests {
 
     /// N-4067: completion in a long module costs time in step with its size, and offers the locals in reach alone:
     /// each local's scope is found in one pass, not by holding it to every scope. Two sizes four times apart; the
-    /// larger may take at most eight times the time (it took twenty before: 0.5 and 10 seconds).
+    /// larger may take at most eight times the time (it took twenty before: 0.5 and 10 seconds), each size's best of three.
     #[test]
     fn completion_in_a_long_module_takes_time_in_step_with_its_size() {
         let module = |fns: usize| {
@@ -699,13 +699,17 @@ mod tests {
             .iter()
             .map(|&n| {
                 let (_d, a) = analysis(&module(n));
-                let start = std::time::Instant::now();
-                let items = a.complete(0, Pos { line: 6 * n as u32 + 6, col: 5 }, &game).items;
-                let seconds = start.elapsed().as_secs_f64();
-                let has = |name: &str| items.iter().any(|c| c.label == name);
-                assert!(has("outer") && has("f0") && has("last"), "{n}");
-                assert!(!has("inner") && !has("a0") && !has("b0"), "{n}: a local out of reach is offered");
-                seconds
+                // The best of three: one run on a machine busy with other work can take several times its time.
+                let mut best = f64::MAX;
+                for _ in 0..3 {
+                    let start = std::time::Instant::now();
+                    let items = a.complete(0, Pos { line: 6 * n as u32 + 6, col: 5 }, &game).items;
+                    best = best.min(start.elapsed().as_secs_f64());
+                    let has = |name: &str| items.iter().any(|c| c.label == name);
+                    assert!(has("outer") && has("f0") && has("last"), "{n}");
+                    assert!(!has("inner") && !has("a0") && !has("b0"), "{n}: a local out of reach is offered");
+                }
+                best
             })
             .collect();
         assert!(took[1] < took[0] * 8.0, "{took:?}");
@@ -810,5 +814,69 @@ mod tests {
         }
         // A value whose type the checker does not know: nothing is guessed.
         assert!(members("fn f() {\n    let n = nothing.\n}\n", Pos { line: 2, col: 21 }).is_empty());
+    }
+
+    /// Every question the editor answers, at every place of text being written (each program cut short at many
+    /// places, and nested as deep as the language allows), asked on a thread with the stack `lumalink lsp`'s main
+    /// thread has (1 MiB on Windows): never a panic, never the stack's end (M13).
+    #[test]
+    fn every_question_at_every_place_of_text_being_written_is_answered() {
+        const WHOLE: &str = "struct P {\n    x: i32\n    y: i32 = 2\n}\n\nenum E { A, B(n: i32) }\n\nfn f(p: P, e: E) -> i32 {\n    match e {\n        E.A => return p.x\n        E.B(n) => return n + p.y\n    }\n}\n\non start {\n    let l = [1, 2, 3]\n    for i in l {\n        log \"i {i} {f(P { x: i }, E.B(2))}\"\n    }\n}\n";
+        // An `if` is two levels (its block and its test), an operator or a bracket one.
+        let depth = lumascript::MAX_DEPTH as usize - 8;
+        let deep_blocks = format!("fn g(a: i32) -> i32 {{\n{}    return a\n{}    return 0\n}}\n", "if a > 0 {\n".repeat(depth / 2), "}\n".repeat(depth / 2));
+        let deep_expr = format!("fn h(a: i32) -> i32 {{\n    return {}a{}\n}}\n", "(".repeat(depth), ")".repeat(depth));
+        let deep_sum = format!("fn k(a: i32) -> i32 {{\n    return a{}\n}}\n", " + a".repeat(depth));
+        let mut texts: Vec<String> = vec![deep_blocks, deep_expr, deep_sum];
+        for deep in &texts {
+            let (_dir, a) = analysis(deep);
+            assert!(a.diags[0].is_empty(), "the deep texts are read whole, within the limit: {:?}", a.diags[0]);
+        }
+        let deep = texts.len();
+        let bounds: Vec<usize> = WHOLE.char_indices().map(|(i, _)| i).chain([WHOLE.len()]).collect();
+        texts.extend(bounds.iter().step_by(11).map(|&at| WHOLE[..at].to_string()));
+        let failures: Vec<String> = std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                let game = GameView::default();
+                let mut failures = Vec::new();
+                for (n, text) in texts.iter().enumerate() {
+                    let (_dir, a) = analysis(text);
+                    let lines: Vec<&str> = text.split('\n').collect();
+                    let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        let _ = a.outline(0);
+                        let _ = a.search("f", &game, 50);
+                        let _ = a.search("", &game, 50);
+                        // A deep text's lines are alike: every eighth, and the first and last few.
+                        let count = lines.len() as u32 + 1;
+                        let every: Vec<u32> = (0..=count).filter(|&l| n >= deep || l % 8 == 0 || l < 4 || l + 4 > count).collect();
+                        for line in every {
+                            let len = lines.get(line.saturating_sub(1) as usize).map_or(0, |l| l.chars().count() as u32);
+                            // Deep lines are long: their ends and a few places, not each column.
+                            let cols: Vec<u32> = if len > 64 { vec![0, 1, 2, len / 2, len, len + 1, len + 2] } else { (0..=len + 2).collect() };
+                            for col in cols {
+                                let at = Pos { line, col };
+                                let _ = a.complete(0, at, &game);
+                                let _ = a.signatures(0, at, &game);
+                                let _ = a.hover(0, at, &game);
+                                let _ = a.rename(0, at, "renamed", &game);
+                                if let Some(t) = a.at(0, at) {
+                                    let _ = a.definition(&t, &game);
+                                    let _ = a.references(&t, &game);
+                                }
+                            }
+                        }
+                    }));
+                    if let Err(p) = asked {
+                        let why = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                        failures.push(format!("{why} in:\n{}", text.chars().take(300).collect::<String>()));
+                    }
+                }
+                failures
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(failures.is_empty(), "{}", failures.join("\n---\n"));
     }
 }

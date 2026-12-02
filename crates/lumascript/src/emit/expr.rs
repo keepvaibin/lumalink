@@ -554,6 +554,18 @@ impl<'a> Gen<'a> {
         let file = c_string(&fx.file);
         let src = c_string(source);
         let line = at.line;
+        // `x == y?` is `y? == x`: the plain side is made the optional (it holds a value), as the right side is when the
+        // optional is on the left. Both sides are already read, in order.
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            if let Ty::Opt(inner) = rt {
+                if **inner == *lt {
+                    let ct = self.c_type(rt).ok_or_else(lost)?;
+                    let wide = self.coerce(fx, l, lt, rt, at)?;
+                    let wide = fx.temp(&ct, &wide);
+                    return self.binary_values(fx, op, &wide, rt, r, rt, t, source, at);
+                }
+            }
+        }
         let cmp = |o: &str| format!("((uint8_t)({l} {o} {r}))");
         match (op, lt, rt) {
             (BinOp::Eq | BinOp::Ne, Ty::Value(v), Ty::Value(_)) if !components(*v).is_empty() => {

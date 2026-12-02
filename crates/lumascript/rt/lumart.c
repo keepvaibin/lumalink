@@ -133,6 +133,78 @@ int32_t lumart_call_other(lumart_fn f, void* const* argv, void* out) {
     return (int32_t)status;
 }
 
+/* ---------------------------------------------------------------- another mod's function values in a library (M-136) */
+
+uint8_t lumart_is_library;
+
+typedef struct lumart_fn_proxy {
+    lumart_fn_block h;
+    lumart_fn target;        /* the maker's value, its count taken; 0 once the maker stopped */
+    const LumaMod* maker;    /* the mod whose code `target` runs */
+    struct lumart_fn_proxy* prev;
+    struct lumart_fn_proxy* next;
+} lumart_fn_proxy;
+
+static lumart_fn_proxy* fn_proxies;
+/* A proxy's `owner`: this mod, read by any mod that holds the proxy as the maker of what it calls (never
+   &luma_rt_self, so this mod's own calls of it go through its entry too). */
+static const LumaMod* fn_proxy_owner;
+
+static uint64_t fn_proxy_entry(uint64_t self, uint64_t argv, uint64_t out, uint64_t unused) {
+    (void)unused;
+    lumart_fn_proxy* p = (lumart_fn_proxy*)(uintptr_t)self;
+    if (p->target == 0) return 1;
+    return (uint64_t)(uint32_t)lumart_call_other(p->target, (void* const*)(uintptr_t)argv, (void*)(uintptr_t)out);
+}
+
+static void fn_proxy_drop(lumart_fn_block* b) {
+    lumart_fn_proxy* p = (lumart_fn_proxy*)b;
+    if (p->prev != 0) p->prev->next = p->next; else fn_proxies = p->next;
+    if (p->next != 0) p->next->prev = p->prev;
+    lm_rel_lumart_fn(&p->target);
+    lumart_free(p, sizeof(lumart_fn_proxy));
+}
+
+int32_t lumart_fn_in(lumart_fn* d, lumart_fn s, const char* file, uint32_t line) {
+    if (s == 0 || !lumart_is_library || s->owner == (const void*)&luma_rt_self || s->drop == fn_proxy_drop) {
+        *d = s;
+        lm_ret_lumart_fn(d);
+        return 0;
+    }
+    lumart_fn_proxy* p = (lumart_fn_proxy*)lumart_alloc(sizeof(lumart_fn_proxy));
+    if (p == 0) {
+        *d = 0;
+        return lumart_out_of_memory(file, line, sizeof(lumart_fn_proxy));
+    }
+    fn_proxy_owner = luma_rt_self;
+    p->h.rc = 1;
+    p->h.size = (uint32_t)sizeof(lumart_fn_proxy);
+    p->h.drop = fn_proxy_drop;
+    p->h.code = 0;
+    p->h.owner = (const void*)&fn_proxy_owner;
+    p->h.entry = fn_proxy_entry;
+    p->target = s;
+    lm_ret_lumart_fn(&p->target);
+    /* Every block's owner is the address of its maker's `const LumaMod*` (luma_rt_self, or a proxy's owner). */
+    p->maker = *(const LumaMod* const*)s->owner;
+    p->prev = 0;
+    p->next = fn_proxies;
+    if (fn_proxies != 0) fn_proxies->prev = p;
+    fn_proxies = p;
+    *d = &p->h;
+    return 0;
+}
+
+void lumart_fns_gone(const LumaMod* maker) {
+    for (lumart_fn_proxy* p = fn_proxies; p != 0; p = p->next) {
+        if (p->maker == maker && p->target != 0) {
+            lumart_fn t = p->target;
+            p->target = 0;
+            lm_rel_lumart_fn(&t);
+        }
+    }
+}
+
 uint8_t lumart_can_call(const LumaFunction* f) {
 #if defined(LUMA_CAN_CALL)
     if (f != 0 && luma_rt_core != 0 && luma_rt_core->size >= offsetof(LumaCore, can_call) + sizeof(luma_rt_core->can_call) &&
@@ -4028,6 +4100,16 @@ int32_t lumart_make_gravity(const char* class_name, float range, int32_t priorit
 void lumart_end(void) {
     if (luma_rt_core == 0) return;
     if (task_order != 0 || task_slots != 0 || task_results != 0) lumart_tasks_stop_all();
+    /* Values of mods still running, held through proxies: given back to their makers; the proxies' memory goes with
+       this mod's. */
+    for (lumart_fn_proxy* p = fn_proxies; p != 0; p = p->next) {
+        if (p->target != 0) {
+            lumart_fn t = p->target;
+            p->target = 0;
+            lm_rel_lumart_fn(&t);
+        }
+    }
+    fn_proxies = 0;
     for (uint32_t i = 0; i < fn_kept_cap; i++) {
         if (fn_kept[i] != 0) lm_rel_lumart_fn(&fn_kept[i]);
     }

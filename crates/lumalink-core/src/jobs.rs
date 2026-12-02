@@ -941,9 +941,25 @@ impl TestRun {
     }
 }
 
+/// The renderer `lumalink test` names when the player named none: the one the game runs on this system when that is not
+/// the runner's own default (Direct3D 12, Windows only): Vulkan on Linux, Metal on macOS (N-2003). None on Windows, so
+/// each test's own `renderers` list stands there.
+pub const HOST_RENDERER: Option<&str> = if cfg!(target_os = "linux") {
+    Some("vulkan")
+} else if cfg!(target_os = "macos") {
+    Some("metal")
+} else {
+    None
+};
+
+/// The renderer the runner is given: the one named, else this system's own ([`HOST_RENDERER`]).
+pub fn renderer_to_give(given: Option<&str>) -> Option<&str> {
+    given.or(HOST_RENDERER)
+}
+
 /// The renderers a test runs on, by the runner's rule (tools/lumacore/luma_test.py): the one `--renderer` names, else
 /// the test's own `renderers` list, else Direct3D 12. A list the runner would refuse is taken as written: the runner
-/// then leaves no result, and the test does not pass.
+/// then leaves no result, and the test does not pass. `given` is what the runner was given ([`renderer_to_give`]).
 pub fn asked_renderers(test: &Path, given: Option<&str>) -> Vec<String> {
     if let Some(r) = given {
         return vec![r.to_string()];
@@ -1181,7 +1197,8 @@ pub fn test(folder: &Path, setup: &TestSetup, build: &dyn Fn(&Path) -> Result<()
     if let Some(pak) = &setup.pak {
         cmd.arg("--pak").arg(pak);
     }
-    if let Some(r) = &setup.renderer {
+    let renderer = renderer_to_give(setup.renderer.as_deref());
+    if let Some(r) = renderer {
         cmd.arg("--renderer").arg(r);
     }
     if let Some(e) = &setup.extension {
@@ -1214,7 +1231,7 @@ pub fn test(folder: &Path, setup: &TestSetup, build: &dyn Fn(&Path) -> Result<()
                 Err(e) => unreadable.push(format!("{e:#}")),
             }
         }
-        let asked = asked_renderers(test, setup.renderer.as_deref());
+        let asked = asked_renderers(test, renderer);
         let run = TestRun { test: test.clone(), asked, results, unreadable, code, said: said.clone() };
         each(&run);
         runs.push(run);
@@ -1515,6 +1532,26 @@ lock.unlink()
     /// writes, for test "both" (Direct3D 12 and Vulkan asked), a pass for Direct3D 12 only; for test "torn", a pass for
     /// Direct3D 12 and an unreadable Vulkan result; for test "fine", a pass.
     #[test]
+    fn the_runner_is_given_this_systems_renderer_when_none_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("test.json"), "{}").unwrap();
+        assert_eq!(renderer_to_give(Some("d3d11")), Some("d3d11"), "a named renderer is the one given");
+        let given = renderer_to_give(None);
+        let expected: &[&str] = if cfg!(target_os = "linux") {
+            &["vulkan"]
+        } else if cfg!(target_os = "macos") {
+            &["metal"]
+        } else {
+            &["d3d12"]
+        };
+        assert_eq!(asked_renderers(dir.path(), given), expected);
+        if cfg!(windows) {
+            std::fs::write(dir.path().join("test.json"), r#"{"renderers": ["vulkan", "d3d11"]}"#).unwrap();
+            assert_eq!(asked_renderers(dir.path(), given), ["vulkan", "d3d11"], "on Windows a test's own list stands");
+        }
+    }
+
+    #[test]
     fn a_test_passes_only_when_every_renderer_asked_left_a_pass() {
         let dir = tempfile::tempdir().unwrap();
         let m = dir.path().join("m");
@@ -1806,6 +1843,66 @@ out.mkdir(parents=True)
             assert_eq!(e.to_string(), say!("LumaLink.Character.AsPath", value = bad), "{bad}");
         }
         assert!(!folder.join("layers").exists());
+    }
+
+    /// A .luma whose entry names reach outside the folder it is written into (a parent step, a root, a drive, a
+    /// backslash, a name Windows takes as a device) is refused by its container rules before a byte is written, and
+    /// nothing is written anywhere; a whole one is written (M13: `lumalink extract` on a downloaded file).
+    #[test]
+    fn an_entry_named_outside_the_folder_is_never_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data.txt");
+        std::fs::write(&data, b"x").unwrap();
+        let json = dir.path().join("luma.json");
+        std::fs::write(&json, br#"{"id": "x.y", "version": "1.0.0"}"#).unwrap();
+        let file = |name: &str| luma_file::FolderFile { name: name.to_string(), path: data.clone() };
+        let bad = [
+            "../escape.txt",
+            "layers/base/files/../../../escape.txt",
+            "/escape.txt",
+            "C:/escape.txt",
+            "C:escape.txt",
+            "layers\\..\\..\\escape.txt",
+            "//server/share/escape.txt",
+            "layers/base/files/CON",
+            "layers/base/files/aux.txt",
+            "layers/base/files/x.",
+        ];
+        let root = dir.path().join("deep").join("er");
+        for (i, name) in bad.iter().enumerate() {
+            let luma = dir.path().join(format!("bad{i}.luma"));
+            luma_file::write(&[luma_file::FolderFile { name: "luma.json".into(), path: json.clone() }, file(name)], &luma).unwrap();
+            let into = root.join(format!("out{i}"));
+            std::fs::create_dir_all(&into).unwrap();
+            for names in [Vec::new(), vec![name.to_string()]] {
+                let got = extract_luma(&luma, &names, &into);
+                assert!(matches!(&got, Ok(Err(found)) if !found.is_empty()), "{name}: {:?}", got.map(|r| r.map_err(|f| f.len())));
+            }
+            assert_eq!(std::fs::read_dir(&into).unwrap().count(), 0, "{name}: written into the folder");
+        }
+        // Nothing reached a parent: the only files are the inputs and the .luma files.
+        let mut stray = Vec::new();
+        let mut stack = vec![dir.path().to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.file_name().is_some_and(|n| n.to_string_lossy().contains("escape")) {
+                    stray.push(p);
+                }
+            }
+        }
+        assert!(stray.is_empty(), "{stray:?}");
+        assert!(!dir.path().parent().unwrap().join("escape.txt").exists());
+        // The same container with a good name is written.
+        let luma = dir.path().join("good.luma");
+        luma_file::write(&[luma_file::FolderFile { name: "luma.json".into(), path: json.clone() }, file("layers/base/files/a.txt")], &luma).unwrap();
+        let into = root.join("good");
+        std::fs::create_dir_all(&into).unwrap();
+        let got = extract_luma(&luma, &[], &into).unwrap();
+        assert_eq!(got.map_err(|f| f.len()), Ok(vec!["luma.json".to_string(), "layers/base/files/a.txt".to_string()]));
+        assert_eq!(std::fs::read(into.join("layers/base/files/a.txt")).unwrap(), b"x");
     }
 }
 

@@ -198,6 +198,7 @@ fn emit_in(
         svc_events: BTreeMap::new(),
         lib_exports: Vec::new(),
         in_fns: HashMap::new(),
+        fill_fns: HashMap::new(),
         lumi_sigs: BTreeMap::new(),
         export_code: String::new(),
         sources,
@@ -339,6 +340,9 @@ struct Gen<'a> {
     lib_exports: Vec<(String, String, String)>,
     /// Each type's copy into this mod's memory (library.rs `in_fn`), by the type: `lm_in_<n>`.
     in_fns: HashMap<String, String>,
+    /// Each own struct's or enum case's fill of the fields an older caller does not have (library.rs `fill_fn`), by the
+    /// type and case: `lm_fill_<n>`, or None when none of its fields has a default.
+    fill_fns: HashMap<String, Option<String>>,
     /// Each exported function's signature by (module, name), for the interface file.
     lumi_sigs: BTreeMap<(usize, String), String>,
     /// The export wrappers' C (lum/exports.c).
@@ -2163,6 +2167,10 @@ impl<'a> Gen<'a> {
         }
         self.tests_game_table(&mut c);
         c.push_str("\nstatic int32_t lm_start(const LumaCore* core, const LumaMod* mod) {\n    (void)core;\n    (void)mod;\n");
+        if !self.lib_exports.is_empty() {
+            // Other mods' function values it is given are held through proxies their makers' stops revoke (M-136).
+            c.push_str("    lumart_is_library = 1;\n");
+        }
         if timed {
             // No time service (or not granted): the mod cannot run its frames or steps, so it does not start (said by
             // the core).
@@ -2242,11 +2250,12 @@ impl<'a> Gen<'a> {
             c.push_str("    lm_prepared = 0;\n");
         }
         c.push_str("    lumart_scratch_free_all();\n}\n\n");
-        // A mod that called this one's exports is gone; each `on mods.stopped` gets its number.
+        // A mod that called this one's exports is gone: the function values it gave are given back and their proxies
+        // run nothing from now on (M-136), then each `on mods.stopped` gets its number.
         // Only a mod with exports is needed by others, so only its table names the function.
-        let gone_used = !self.gones.is_empty() && !self.lib_exports.is_empty();
+        let gone_used = !self.lib_exports.is_empty();
         if gone_used {
-            c.push_str("static void lm_dependent_gone(const LumaMod* dependent) {\n");
+            c.push_str("static void lm_dependent_gone(const LumaMod* dependent) {\n    lumart_fns_gone(dependent);\n");
             for g in &self.gones {
                 let _ = writeln!(c, "    (void){g}((uint64_t)(uintptr_t)dependent);");
             }

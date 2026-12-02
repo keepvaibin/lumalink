@@ -2,6 +2,8 @@
 //! prove in a run (an enum's bit-field of unsigned storage, a bit-field over 32 bits), and for calls through `?.`
 //!. Each case reads the generated C; the game runs prove the rest.
 
+mod common;
+
 use luma_validate::names::{signature_params, FunctionFacts, Types};
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::diag::{code, Arg};
@@ -213,7 +215,7 @@ fn build_file(text: &str, file: &str) -> Result<String, Vec<String>> {
 fn compiles(files: &[(String, String)]) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("the generated C is not compiled: LUMA_SDK is not set");
         return;
     };
@@ -519,7 +521,7 @@ fn vectors_c_structs_and_handles_cross_to_c() {
     assert!(c.contains("Ball ball_up(Ball p0, lm_vec2 p1) {") && c.contains("\"ball_up\")) { return (Ball){0}; }"), "{c}");
     assert!(c.contains("    Ball r = (Ball){0};"), "{c}");
     // The mod's own C and C++ see the same types, the getter and the exports.
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else { return };
+    let Some(sdk) = common::sdk() else { return };
     let (module, _) = lumascript::parse_module(src);
     let sources = [Source { path: "main".into(), module }, lumascript::check::std_source()];
     let game = game();
@@ -878,12 +880,18 @@ fn a_library_exports_and_a_caller_calls_through_kind_6() {
     assert!(lumi.contains(&format!("pub fn give(g: Gives, times: i32 = 1) -> i32  // {}", sig("kit.one.give"))), "{lumi}");
     assert!(lumi.contains(&format!("pub fn size(b: bytes) -> i32  // {}", sig("kit.one.size"))), "{lumi}");
     let mod_c = &lib_files.iter().find(|(p, _)| p == "lum/mod.c").unwrap().1;
-    assert!(mod_c.contains("lm_exports, 6, 0};"), "{mod_c}");
+    // Every library gives a stopped dependent's function values back (M-136), with or without `on mods.stopped`.
+    assert!(mod_c.contains("lm_exports, 6, lm_dependent_gone};"), "{mod_c}");
     let exports_c = &lib_files.iter().find(|(p, _)| p == "lum/exports.c").unwrap().1;
     // A text row made before the game's messages exist stays a row across the call (the host test reads it later).
     assert!(exports_c.contains("lumart_text_cross(&a1, p1, lm_file, lm_line)"), "{exports_c}");
     assert!(exports_c.contains("p0_n < sizeof a0 ? p0_n : sizeof a0"), "{exports_c}");
-    assert!(exports_c.contains("if (p0_case >= 2u)") && exports_c.contains("__builtin_memcpy(&a0.u.Lives, p0, sizeof a0.u.Lives)"), "{exports_c}");
+    // M-135: a case is read no further than the caller's case ends; a result other than a plain value is written no
+    // further than the caller's value (attack_of's Attack?).
+    assert!(exports_c.contains("if (p0_case >= 2u)") && exports_c.contains("__builtin_memcpy(&a0.u.Lives, p0, p0_n < sizeof a0.u.Lives ? p0_n : sizeof a0.u.Lives)"), "{exports_c}");
+    let attack = &exports_c[exports_c.find("__attack_of(const LumaMod* lm_caller").unwrap_or_else(|| panic!("{exports_c}"))..];
+    let attack = &attack[..attack.find("\n}\n").unwrap()];
+    assert!(attack.contains("uint32_t lm_out_n, ") && attack.contains("__builtin_memcpy(lm_out, &lm_val, lm_out_n < sizeof lm_val ? lm_out_n : sizeof lm_val);"), "{attack}");
     // Deep: a list copied into the library's memory with its own lm_in_<n>; a text result copied by the caller's.
     assert!(exports_c.contains("if (p0_n != (uint32_t)sizeof a0)") && exports_c.contains("(&a1, p1, lm_file, lm_line, lm_peer) != 0) goto lm_done;"), "{exports_c}");
     // The caller's copy function reads handles through the library's own table.
@@ -914,9 +922,13 @@ fn a_library_exports_and_a_caller_calls_through_kind_6() {
         assert_eq!(*s, sig(n.strip_prefix("libmod/").unwrap()), "{n}");
     }
     let main = &files.iter().find(|(p, _)| p == "lum/main.c").unwrap().1;
+    // The caller gives its struct's size as the end of its fields, its case's as the end of the case it holds, and
+    // its result's size (M-135, M-138).
+    assert!(main.contains("(uint32_t)(__builtin_offsetof(") && main.contains(", h) + sizeof(((const "), "{main}");
+    assert!(main.contains(".tag == 0u ? (uint32_t)(__builtin_offsetof(") && main.contains(" - __builtin_offsetof("), "{main}");
     assert!(main.contains("(lumart_caller.mod != 0 ? lumart_caller.mod : luma_rt_self), (lumart_caller.mod != 0 ? lumart_caller.file : \"main.lum\"), (lumart_caller.mod != 0 ? lumart_caller.line : 4u), "), "the first caller and its place pass through an export:
 {main}");
-    assert!(main.contains(".tag, (const void*)&"), "{main}");
+    assert!(main.contains(".tag, (t") && main.contains(" : 0u)), (const void*)&"), "the case, its size, its fields:\n{main}");
     assert!(main.contains("(uint32_t)sizeof "), "{main}");
     // `times` left out: the caller fills in the literal 1.
     assert!(main.contains("((int32_t)(1))"), "{main}");
@@ -2126,7 +2138,7 @@ fn options_load_draw_and_layers_are_the_mods() {
     for f in ["luma_mods.h", "luma_input.h", "luma_draw.h"] {
         files.push((format!("lum/{f}"), headers[f].clone()));
     }
-    if let Some(sdk) = std::env::var_os("LUMA_SDK") {
+    if let Some(sdk) = common::sdk() {
         let luma_h = std::fs::read_to_string(std::path::Path::new(&sdk).join("luma.h")).unwrap();
         if !luma_h.contains("(*layers)(") {
             let gone = "void (*dependent_gone)(const LumaMod* dependent);";
@@ -2369,7 +2381,7 @@ fn the_record_carries_the_runtime_layout_when_the_sdk_has_it() {
             assert_eq!(record.contains(&want), with, "{record}");
             let mut files = out.files.clone();
             if with {
-                if let Some(sdk) = std::env::var_os("LUMA_SDK") {
+                if let Some(sdk) = common::sdk() {
                     let real = std::fs::read_to_string(std::path::Path::new(&sdk).join("luma.h")).unwrap();
                     assert!(real.contains("} LumaModInfo;"));
                     // The SDK's own LumaModInfo, given the field only when it has none yet.
@@ -2394,7 +2406,7 @@ fn the_record_carries_the_runtime_layout_when_the_sdk_has_it() {
 /// and nothing is called through null.
 #[test]
 fn game_text_and_message_rows_run() {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("lumart is not run: LUMA_SDK is not set");
         return;
     };
@@ -2556,7 +2568,7 @@ int main(void) {
 /// as a value beside the text.
 #[test]
 fn an_out_buffer_with_a_32_bit_size_and_length_gives_text() {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("skipped: LUMA_SDK is not set (the SDK's luma_input.h)");
         return;
     };
@@ -2777,7 +2789,7 @@ fn an_extern_that_disagrees_with_its_header_is_said_at_the_script_line() {
     .unwrap();
     let h = files.iter().find(|(p, _)| p == "lum/lm.h").map(|(_, c)| c.clone()).unwrap_or_default();
     assert!(h.contains("#line 3 \"main.lum\"\n_Bool c_odd(int32_t p0);\n#line "), "{h}");
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else { return };
+    let Some(sdk) = common::sdk() else { return };
     let clang = std::env::var_os("LUMA_CLANG").unwrap_or_else(|| "C:/Program Files/LLVM/bin/clang.exe".into());
     let dir = std::env::temp_dir().join(format!("lumascript-m124-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("source")).unwrap();
@@ -2940,4 +2952,150 @@ fn the_m13_constructs_are_written() {
     assert!(c.contains("lumart_list_push(&") && c.contains(".value, "), "the optional's own list:\n{c}");
     let h = build_file("let (lo, hi) = (1, 10)\non start {\n    log \"{lo + hi}\"\n}\n", "lum/lm.h").unwrap();
     assert!(h.contains("lm_g0_lo") && h.contains("lm_g0_hi"), "{h}");
+}
+
+/// M-136: a library holds another mod's function value through a proxy of its own (lm_in's lumart_fn_in, once
+/// `lumart_is_library` is set at its start), and every library has a dependent_gone that gives a stopped mod's values
+/// back (lumart_fns_gone) before any `on mods.stopped` runs, so a library that keeps a dependent's callback in a list
+/// and never writes `on mods.stopped` still calls nothing of a stopped mod.
+#[test]
+fn a_library_gives_back_a_stopped_mods_function_values() {
+    let text = "var listeners: list<fn(i32) -> i32> = []\n\npub fn listen(f: fn(i32) -> i32) -> u32 {\n    listeners.push(f)\n    return listeners.len() as u32\n}\n\npub fn tell(n: i32) -> i32 {\n    var total = 0\n    for l in listeners {\n        total += l(n)\n    }\n    return total\n}\n";
+    let c = build_file(text, "lum/mod.c").unwrap_or_else(|e| panic!("{e:?}"));
+    let gone = &c[c.find("static void lm_dependent_gone(const LumaMod* dependent) {").unwrap_or_else(|| panic!("no dependent_gone with no `on mods.stopped`:\n{c}"))..];
+    assert!(gone.starts_with("static void lm_dependent_gone(const LumaMod* dependent) {\n    lumart_fns_gone(dependent);\n"), "{gone}");
+    assert!(c.contains("lm_dependent_gone}") || c.contains("lm_dependent_gone, "), "the table names it:\n{c}");
+    assert!(c.contains("lumart_is_library = 1;"), "{c}");
+    let all = build_file(text, "lum/exports.c").unwrap_or_else(|e| panic!("{e:?}"));
+    let h = build_file(text, "lum/lm.h").unwrap_or_else(|e| panic!("{e:?}"));
+    let both = format!("{h}\n{all}");
+    assert!(both.contains("return lumart_fn_in(d, *s, f, l);"), "the value is taken through lumart_fn_in:\n{both}");
+    // With the stop order the loader keeps (dependent_gone after the dependent's stop, before its code goes).
+    let ordered = "var owners: list<u64> = []\n\npub fn mark() -> u32 {\n    owners.push(caller())\n    return owners.len() as u32\n}\n\non mods.stopped(gone) {\n    owners = []\n}\n";
+    let c = build_file(ordered, "lum/mod.c").unwrap_or_else(|e| panic!("{e:?}"));
+    let gone = &c[c.find("static void lm_dependent_gone(const LumaMod* dependent) {").unwrap()..];
+    let give_back = gone.find("lumart_fns_gone(dependent);").unwrap();
+    let handler = gone.find("((uint64_t)(uintptr_t)dependent)").unwrap_or_else(|| panic!("{gone}"));
+    assert!(give_back < handler, "values given back before the handlers run:\n{gone}");
+    // A mod with no exports is no one's library: it takes other mods' values as they are.
+    let plain = build("on start {\n    log \"x\"\n}\n").unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!plain.contains("lumart_is_library"), "{plain}");
+}
+
+/// M-136, run: lumart.c built with a core of its own, a "dependent" whose function value the library holds through a
+/// proxy. The call goes through while the dependent runs; after lumart_fns_gone for it the value is given back (its
+/// drop runs once, while its code is still there), the proxy's call runs nothing and reports it did not run, and
+/// letting go of the proxy touches nothing of the dependent. Another mod's stop gives back nothing; lumart_end gives
+/// back what is still held.
+#[test]
+fn a_stopped_mods_function_value_is_never_called_by_a_library_run() {
+    let Some(sdk) = common::sdk() else { return };
+    let clang = std::env::var_os("LUMA_CLANG").unwrap_or_else(|| "C:/Program Files/LLVM/bin/clang.exe".into());
+    let rt = format!("{}/rt", env!("CARGO_MANIFEST_DIR"));
+    let dir = std::env::temp_dir().join(format!("lumart-proxy-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.c"), PROXY_RUN).unwrap();
+    let exe = dir.join("t.exe");
+    let out = std::process::Command::new(&clang)
+        .arg("--target=x86_64-pc-windows-msvc")
+        .arg("-I").arg(&rt).arg("-I").arg(&sdk)
+        .arg(format!("{rt}/lumart.c")).arg(dir.join("t.c")).arg("-o").arg(&exe)
+        .output()
+        .unwrap_or_else(|e| panic!("clang {clang:?}: {e}"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let run = std::process::Command::new(&exe).output().unwrap();
+    let said: Vec<String> = String::from_utf8(run.stdout).unwrap().lines().map(str::to_string).collect();
+    assert!(run.status.success(), "exit {:?}: {said:?}", run.status);
+    assert_eq!(
+        said,
+        [
+            "not a library: the value itself, rc 2",
+            "held: proxy, rc 2",
+            "call 0 out 8 calls 1",
+            "again: the same proxy",
+            "other gone: rc 1 drops 0",
+            "gone: rc 0 drops 1",
+            "call 1 out 0 calls 1",
+            "let go: drops 1",
+            "end: drops 2",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const PROXY_RUN: &str = r#"#include "lumart.h"
+#include <stdio.h>
+#include <stdlib.h>
+static void* a(const LumaMod* m, uint64_t s, uint64_t al) { (void)m; return _aligned_malloc((size_t)s, (size_t)al); }
+static void f(const LumaMod* m, void* p) { (void)m; _aligned_free(p); }
+static void rep(const LumaMod* m, const char* file, uint32_t line, uint32_t code, const char* const* args, uint32_t n) {
+    (void)m; (void)args; (void)n; printf("report %s:%u %u\n", file, line, code);
+}
+static void lg(const LumaMod* m, const char* t) { (void)m; printf("log %s\n", t); }
+static int32_t gt(void) { return 1; }
+static LumaCore core;
+static int library_mod, dependent_mod, other_mod;
+const LumaCore* luma_rt_core = &core;
+const LumaMod* luma_rt_self = (const LumaMod*)&library_mod;
+/* The dependent's value, as its own code makes one: owner the address of its luma_rt_self. */
+static const LumaMod* dependent_self = (const LumaMod*)&dependent_mod;
+static int calls, drops;
+static uint64_t add_one(uint64_t s, uint64_t argv, uint64_t out, uint64_t u) {
+    (void)s; (void)u;
+    calls++;
+    *(int32_t*)(uintptr_t)out = **(int32_t* const*)(uintptr_t)argv + 1;
+    return 0;
+}
+static void dropped(lumart_fn_block* b) { (void)b; drops++; }
+static lumart_fn_block value = {1u, (uint32_t)sizeof(lumart_fn_block), dropped, 0, &dependent_self, add_one};
+static lumart_fn_block later = {1u, (uint32_t)sizeof(lumart_fn_block), dropped, 0, &dependent_self, add_one};
+static int32_t call(lumart_fn p, int32_t n, int32_t* out) {
+    int32_t* x = &n;
+    void* const argv[1] = {(void*)&x[0]};
+    *out = 0;
+    return lumart_call_other(p, argv, out);
+}
+int main(void) {
+    core.alloc = a; core.free = f; core.report = rep; core.log = lg; core.game_thread = gt;
+    lumart_fn d = 0;
+    if (lumart_fn_in(&d, &value, "t.c", 1) != 0) return 2;
+    printf("not a library: %s, rc %u\n", d == &value ? "the value itself" : "a proxy", value.rc);
+    lm_rel_lumart_fn(&d);
+    lumart_is_library = 1;
+    lumart_fn p = 0;
+    if (lumart_fn_in(&p, &value, "t.c", 2) != 0) return 3;
+    printf("held: %s, rc %u\n", p != &value ? "proxy" : "the value itself", value.rc);
+    int32_t out = 0;
+    int32_t r = call(p, 7, &out);
+    printf("call %d out %d calls %d\n", r, out, calls);
+    lumart_fn q = 0;
+    if (lumart_fn_in(&q, p, "t.c", 3) != 0) return 4;
+    printf("again: %s\n", q == p ? "the same proxy" : "another proxy");
+    /* The dependent lets go of its own: the library's hold is the last. */
+    value.rc--;
+    lumart_fns_gone((const LumaMod*)&other_mod);
+    printf("other gone: rc %u drops %d\n", value.rc, drops);
+    lumart_fns_gone(dependent_self);
+    printf("gone: rc %u drops %d\n", value.rc, drops);
+    r = call(p, 7, &out);
+    printf("call %d out %d calls %d\n", r, out, calls);
+    lm_rel_lumart_fn(&q);
+    lm_rel_lumart_fn(&p);
+    printf("let go: drops %d\n", drops);
+    lumart_fn kept = 0;
+    if (lumart_fn_in(&kept, &later, "t.c", 4) != 0) return 5;
+    later.rc--;
+    lumart_end();
+    printf("end: drops %d\n", drops);
+    return 0;
+}
+"#;
+
+/// A hook's `text?` parameter against a `text`, the plain side first or second, as LumaKit's text hook compares a
+/// line's message with the id asked for (it was S0800 with the `text` on the left).
+#[test]
+fn a_hooks_optional_text_compares_with_a_text_either_way_round() {
+    let text = "hook after MR::lookup(id, _) -> w {\n    let message = \"Greeting\"\n    if message == id {\n        result = \"a\"\n    }\n    if id == message {\n        result = \"b\"\n    }\n    if message != id {\n        result = \"c\"\n    }\n}\n";
+    let c = build(text).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(c.matches("lumart_text_keep16(").count(), 3, "{c}");
 }

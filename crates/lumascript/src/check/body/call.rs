@@ -580,7 +580,8 @@ impl<'w, 'a> Walk<'w, 'a> {
         };
         if self_param.var {
             if let Some(b) = base {
-                if let Err(why) = self.place(b) {
+                // `self` of a `var self` function is a place too: its own `var self` functions may be called on it.
+                if let Err(why) = self.value_place(b) {
                     self.say(Diagnostic::new(code::NOT_A_PLACE, b.at).with("why", Arg::Phrase(why)));
                 }
             }
@@ -829,7 +830,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         self.res.insert(e.id, Resolved::Method(b.name));
         let shown = format!("{}.{}", self.ty_text(t), b.name);
         if b.mutates {
-            if let Err(why) = self.place(base) {
+            if let Err(why) = self.value_place(base) {
                 self.say(Diagnostic::new(code::NOT_A_PLACE, base.at).with("why", Arg::Phrase(why)));
             }
         }

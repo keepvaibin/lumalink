@@ -244,7 +244,7 @@ enum Command {
         /// The run lock. Default: LUMA_TEST_LOCK, then run.lock in the work folder.
         #[arg(long, value_name = "FILE")]
         lock: Option<PathBuf>,
-        /// d3d12, d3d11, vulkan or metal. Default: each test's own list.
+        /// d3d12, d3d11, vulkan or metal. Default: on Windows each test's own list; vulkan on Linux, metal on macOS.
         #[arg(long, value_name = "RENDERER")]
         renderer: Option<String>,
         /// Your imported game (Nebula's game.pak), the one each run plays. Default: the game.pak of the install the bin
@@ -862,7 +862,7 @@ fn test(folder: &Path, bin: Option<PathBuf>, runner: Option<PathBuf>, python: Op
     let mut blocks_passed = true;
     if let (Some(under), false) = (&under, blocks.plain.is_empty()) {
         let exe = std::env::current_exe().with_context(|| say!("LumaLink.Test.Block.NoProcess", path = "lumalink"))?;
-        let outcome = test_blocks::run_plain(&exe, &under.library, &under.folder.join("luma.json"), &blocks.plain)?;
+        let outcome = test_blocks::run_plain(&exe, &under.library, &under.folder.join("luma.json"), &blocks.plain, test_blocks::PLAIN_LIMIT)?;
         eprint!("{}", outcome.said);
         for line in &outcome.log {
             println!("{line}");

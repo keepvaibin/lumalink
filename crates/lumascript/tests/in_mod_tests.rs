@@ -2,6 +2,8 @@
 //! the plain tests run from `luma_tests` with no game (a host as LumaLink's runner is), and the game tests one after
 //! another from start, each saying its end as a fact. Built and run with clang against the SDK (`LUMA_SDK`).
 
+mod common;
+
 use luma_validate::names::Types;
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::emit;
@@ -15,7 +17,7 @@ fn game() -> Game {
     let mut functions: HashMap<String, Vec<(String, bool)>> = HashMap::new();
     functions.entry("MR::isPlayerDead".to_string()).or_default().push(("bool()".to_string(), false));
     let mut game = Game::new(functions, Some(Types::from_json(GAME.as_bytes()).unwrap()));
-    if let Some(sdk) = std::env::var_os("LUMA_SDK") {
+    if let Some(sdk) = common::sdk() {
         let mut headers = std::collections::BTreeMap::new();
         for e in std::fs::read_dir(&sdk).unwrap().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
@@ -52,7 +54,7 @@ fn files(text: &str, tests: bool) -> Vec<(String, String)> {
 
 /// The program's test build linked as a library and run by `host` (C): its exit code and its lines. None without the SDK.
 fn run(name: &str, text: &str, host: &str) -> Option<(i32, Vec<String>)> {
-    let Some(sdk) = std::env::var_os("LUMA_SDK") else {
+    let Some(sdk) = common::sdk() else {
         eprintln!("not run: LUMA_SDK is not set");
         return None;
     };
@@ -327,4 +329,154 @@ fn an_expect_keeps_its_text_as_written() {
         })
         .collect();
     assert_eq!(written, ["pick( 1,2 ) == \"x{base}\"", "[1, 2] != []"]);
+}
+
+
+/// M-019: the compiler's run-time checks, compiled and run, not read as text. Each test reaches one check with values
+/// that come through a function (nothing folded when compiling): it must end in that script error, at its line, with
+/// what it shows; the value at the edge of each must pass. Integer overflow of + - * and negation (S0904), division
+/// and remainder by zero (S0905), MIN / -1, a shift count past the width or below zero, `abs` of MIN, a conversion
+/// that does not fit and a float that is NaN or out of range (S0908); unsigned and 64-bit too.
+#[test]
+fn the_run_time_checks_end_a_test_at_their_line_and_the_edges_pass() {
+    // (test name, its lines, Some((code, args)) for the error its last line must end in, None for a pass)
+    type Case<'a> = (&'a str, &'a [&'a str], Option<(u32, &'a [&'a str])>);
+    let cases: &[Case] = &[
+        ("add over", &["let a = id(2147483647)", "expect a + 1 == 0"], Some((904, &["i32", "a + 1"]))),
+        ("add at the edge", &["expect id(2147483646) + 1 == 2147483647"], None),
+        ("sub over", &["let a = id(-2147483647)", "expect a - 2 == 0"], Some((904, &["i32", "a - 2"]))),
+        ("mul over", &["let a = id(65536)", "expect a * a == 0"], Some((904, &["i32", "a * a"]))),
+        ("mul at the edge", &["let a = id(46340)", "expect a * a == 2147395600"], None),
+        ("divide by zero", &["let z = id(0)", "expect 10 / z == 0"], Some((905, &["10 / z"]))),
+        ("remainder by zero", &["let z = id(0)", "expect 10 % z == 0"], Some((905, &["10 % z"]))),
+        ("min over minus one", &["let m = id(-2147483647) - 1", "let d = id(-1)", "expect m / d == 0"], Some((904, &["i32", "m / d"]))),
+        ("min plus one over minus one", &["let m = id(-2147483647)", "expect m / id(-1) == 2147483647"], None),
+        ("negate min", &["let m = id(-2147483647) - 1", "expect -m == 0"], Some((904, &["i32", "-m"]))),
+        ("shift past the width", &["let n = id(32)", "expect (1 << n) == 0"], Some((904, &["i32", "1 << n"]))),
+        ("shift below zero", &["let n = id(-1)", "expect (1 >> n) == 0"], Some((904, &["i32", "1 >> n"]))),
+        ("shift at the edge", &["let n = id(31)", "expect (1 << n) == -2147483647 - 1"], None),
+        ("abs of min", &["let m = id(-2147483647) - 1", "expect abs(m) == 0"], Some((904, &["i32", "abs(...)"]))),
+        ("narrowing", &["expect id(300) as u8 == 44"], Some((908, &["300", "u8"]))),
+        ("narrowing at the edge", &["expect id(255) as u8 == 255"], None),
+        ("negative to unsigned", &["expect id(-1) as u32 == 1"], Some((908, &["-1", "u32"]))),
+        ("unsigned under", &["let u = id(0) as u32", "expect u - 1 == 0"], Some((904, &["u32", "u - 1"]))),
+        ("u8 over", &["let b = id(250) as u8", "let c = id(10) as u8", "expect b + c == 4"], Some((904, &["u8", "b + c"]))),
+        ("i64 over", &["let w = id(2147483647) as i64", "let v = w * w", "expect v * w == 0"], Some((904, &["i64", "v * w"]))),
+        ("float too big", &["expect fl(3000000000.0) as i32 == 0"], Some((908, &["3000000000", "i32"]))),
+        ("float NaN", &["let z = fl(0.0)", "expect (z / z) as i32 == 0"], Some((908, &["nan", "i32"]))),
+        ("float cut toward zero", &["expect fl(-2.75) as i32 == -2"], None),
+    ];
+    let mut text = String::from("fn id(x: i32) -> i32 {\n    return x\n}\n\nfn fl(x: f32) -> f32 {\n    return x\n}\n");
+    let mut line = text.lines().count() as u32;
+    let mut want = Vec::new();
+    for (name, body, error) in cases {
+        text.push_str(&format!("\ntest \"{name}\" {{\n"));
+        line += 2;
+        for l in *body {
+            text.push_str(&format!("    {l}\n"));
+            line += 1;
+        }
+        text.push_str("}\n");
+        line += 1;
+        if let Some((code, args)) = error {
+            let args: Vec<String> = args.iter().map(|a| format!("\"{a}\"")).collect();
+            want.push(format!("fact error {{\"test\": \"{name}\", \"file\": \"main.lum\", \"line\": {}, \"code\": {code}, \"args\": [{}]}}", line - 1, args.join(", ")));
+            want.push(format!("fact test {{\"name\": \"{name}\", \"result\": \"error\", \"failed\": 0}}"));
+        } else {
+            want.push(format!("fact test {{\"name\": \"{name}\", \"result\": \"pass\", \"failed\": 0}}"));
+        }
+    }
+    let passes = cases.iter().filter(|c| c.2.is_none()).count();
+    want.push(format!("fact tests {{\"kind\": \"plain\", \"count\": {}, \"passed\": {passes}}}", cases.len()));
+    want.push("ran 0".into());
+    let Some((code, lines)) = run("checks", &text, PLAIN_HOST) else { return };
+    assert_eq!(code, 0, "{lines:#?}");
+    for (i, w) in want.iter().enumerate() {
+        assert_eq!(lines.get(i), Some(w), "line {i} of:\n{lines:#?}\nfor:\n{text}");
+    }
+    assert_eq!(lines.len(), want.len(), "{lines:#?}");
+}
+
+/// A `var self` function calls another `var self` function on `self` (the same value, changed in place, not a copy),
+/// and `x == y` holds the same either way round when one side is `T?` and the other `T`: text, a number, a struct.
+/// Compiled and run (Agent E, building LumaKit: `self.add(...)` was S0064, `text == text?` S0800).
+#[test]
+fn var_self_calls_var_self_and_an_optional_compares_either_way_round() {
+    let text = "struct Bag {
+    n: i32
+    fn add(var self, k: i32) {
+        self.n = self.n + k
+    }
+    fn twice(var self, k: i32) {
+        self.add(k)
+        self.add(k)
+    }
+}
+
+struct P {
+    x: i32
+}
+
+fn some_text(t: text) -> text? {
+    return t
+}
+
+fn no_text() -> text? {
+    return none
+}
+
+fn some_number(n: i32) -> i32? {
+    return n
+}
+
+fn some_p(x: i32) -> P? {
+    return P { x: x }
+}
+
+test \"var self in var self\" {
+    var b = Bag { n: 1 }
+    b.twice(2)
+    expect b.n == 5
+}
+
+test \"text either way\" {
+    let m = \"Greeting\"
+    let id = some_text(\"Greeting\")
+    let other = some_text(\"Other\")
+    let gone = no_text()
+    expect m == id
+    expect id == m
+    expect m != other
+    expect other != m
+    expect m != gone
+    expect gone != m
+    expect not (m == gone)
+}
+
+test \"numbers and structs either way\" {
+    let a = 3
+    let b = some_number(3)
+    let c = some_number(4)
+    expect a == b
+    expect b == a
+    expect a != c
+    expect c != a
+    let p = P { x: 1 }
+    expect p == some_p(1)
+    expect some_p(1) == p
+    expect p != some_p(2)
+}
+";
+    let Some((code, lines)) = run("either-way", text, PLAIN_HOST) else { return };
+    assert_eq!(code, 0, "{lines:#?}");
+    assert_eq!(
+        lines,
+        [
+            "fact test {\"name\": \"var self in var self\", \"result\": \"pass\", \"failed\": 0}",
+            "fact test {\"name\": \"text either way\", \"result\": \"pass\", \"failed\": 0}",
+            "fact test {\"name\": \"numbers and structs either way\", \"result\": \"pass\", \"failed\": 0}",
+            "fact tests {\"kind\": \"plain\", \"count\": 3, \"passed\": 3}",
+            "ran 0",
+        ]
+    );
 }

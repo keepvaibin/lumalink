@@ -1108,7 +1108,7 @@ fn stem_of(path: &Path) -> String {
 }
 
 /// `place`/`name`, or `name 2`, `name 3`... when that is taken.
-fn free_folder(place: &Path, name: &str) -> PathBuf {
+pub(crate) fn free_folder(place: &Path, name: &str) -> PathBuf {
     let name = folder_name(name);
     (1..1000).map(|n| place.join(if n == 1 { name.clone() } else { format!("{name} {n}") })).find(|f| !f.exists()).unwrap_or_else(|| place.join(&name))
 }
