@@ -7,6 +7,9 @@
 // line, then kit.screen's choose with the choices (the game's balloons choose between two at most).
 // Trees: kit/talk/<tree>.json of each enabled mod (mods.needing, mods.kit_names, mods.kit_read, json.decode), read at
 // LumaKit's start, held under that mod; schema code/lumakit.kit/talk. A choice's flag is set through kit.progress.
+// Lines are said one at a time for all mods, in the order they were asked for (kit.owned): a line asked for while
+// another shows waits, and starts when that one ends. A line whose speaker is gone, or whose stage ended, ends without
+// being said; a stopped mod's lines end, its balloon closed, and the next line starts.
 
 use ./screen
 use ./progress
@@ -15,6 +18,7 @@ use svc.audio
 use ./stage
 use ./item
 use svc.save
+use ./owned
 
 // A choice's flag set for the mod whose tree it is (`owner`), under kit.progress's key for it. Here, not through
 // progress.flag_set: that one sets only its caller's own flags, and a tree runs on in the kit's task after waits.
@@ -25,14 +29,17 @@ fn set_owner_flag(owner: u64, id: text) {
     save.set(key, json.encode(true).bytes())
 }
 
-// A line being said: the talk, its words and the id the game asks for, the caller.
-var ctrl: ref<TalkMessageCtrl>? = none
-var speaker: ref<LiveActor>? = none
-var words: text = ""
-var line_id: text = ""
-var next_line: u32 = 0
-var talk_owner: u64 = 0
-var talking: bool = false
+// The lines asked for, by claim, oldest first: the first is said, the others wait. A line's speaker, its words, the
+// message id the game asks for, and the talk once it started.
+struct Line {
+    who: ref<LiveActor>
+    words: text
+    message: text
+    ctrl: ref<TalkMessageCtrl>? = none
+    started: bool = false
+}
+var line_claims = owned.OwnedStack {}
+var lines: map<u64, Line> = {}
 // Voices: a line's text and the sound played when it shows.
 var voice_lines: list<text> = []
 var voice_sounds: list<sound> = []
@@ -49,93 +56,122 @@ pub fn prompt_message() -> text {
 
 // The game asks for a message: the kit's line by its id.
 hook after NebulaMods::text(id, _) -> w {
-    if talking and id == line_id {
-        result = words
-    } else if id == prompt_id {
+    if id == prompt_id {
         result = " "
+        return
+    }
+    for l in lines.values() {
+        if l.started and id == l.message {
+            result = l.words
+            return
+        }
     }
 }
 
 // True while a line by `who` is being said.
 pub fn saying(who: LiveActor) -> bool {
-    if not talking {
+    guard let l = lines.get(line_claims.first()) else {
         return false
     }
-    guard let s = speaker else {
+    if not l.started {
         return false
     }
-    guard let a = s.get() else {
+    guard let a = l.who.get() else {
         return false
     }
     return same(a, who)
 }
 
-fn start_line(who: ref<LiveActor>, line: text) -> bool {
-    // A line is said in a stage, to its player.
-    let a = who.get()
-    if a == none or not holds("player") {
+// A line by `who` asked for, for the calling mod: its claim, after every line asked before it. none outside a stage
+// (a line is said in a stage, to its player) or when the speaker is gone.
+fn queue_line(who: ref<LiveActor>, line: text) -> u64? {
+    if who.get() == none or not holds("player") {
+        return none
+    }
+    let id = line_claims.add(caller())
+    lines[id] = Line { who: who, words: line, message: "LumaKit_Talk{id}" }
+    return id
+}
+
+// Line `id`'s talk made on its speaker, its voice played; false when it cannot be.
+fn start_line(id: u64) -> bool {
+    guard let l = lines.get(id) else {
         return false
     }
-    next_line += 1
-    line_id = "LumaKit_Talk{next_line}"
-    words = line
-    talking = true
-    speaker = who
-    talk_owner = caller()
+    guard let a = l.who.get() else {
+        return false
+    }
     // An empty placement (the game's TableIter(): no table, index -1): the line is a direct message, whose making
     // reads no placement (TalkNodeCtrl::createFlowNodeDirect reads it for flow talk only); the balloon 150 above the
     // speaker's base, no joint.
     var empty: TableIter
     empty.mIndex = -1
-    if let made = MR::createTalkCtrlDirect(a!, empty, line_id, vec3(0.0, 150.0, 0.0), none) {
-        ctrl = ref(made)
+    var made_ctrl: ref<TalkMessageCtrl>? = none
+    if let made = MR::createTalkCtrlDirect(a, empty, l.message, vec3(0.0, 150.0, 0.0), none) {
+        made_ctrl = ref(made)
     }
+    lines[id] = Line { who: l.who, words: l.words, message: l.message, ctrl: made_ctrl, started: true }
+    let owner = line_claims.owner_of(id)
     for i in 0..voice_lines.len() {
-        if voice_lines[i] == line {
+        if voice_lines[i] == l.words and voice_owners[i] == owner {
             audio.play(stage.sound_path(voice_owners[i], voice_sounds[i]), none, none)
         }
     }
-    return ctrl != none
+    return made_ctrl != none
 }
 
-fn end_line() {
-    talking = false
-    ctrl = none
-    speaker = none
+// Line `id` ended: the next line in the queue starts at its next frame.
+fn end_line(id: u64) {
+    line_claims.end(id)
+    lines.remove(id)
 }
 
-// The line said by `who` in its balloon; ends when the player has read it (or the speaker is gone).
-pub task say(who: ref<LiveActor>, line: text) {
-    if not start_line(who, line) {
-        return
+// Line `id` run a frame: false while it waits for an earlier line or its talk goes on; true when it was said, its
+// speaker is gone, its stage ended, or its mod stopped.
+fn line_done(id: u64) -> bool {
+    guard let l = lines.get(id) else {
+        return true
     }
-    defer end_line()
-    wait until talk_done()
-}
-
-// The game's talk run a frame: true when it ended, its speaker is gone, or its stage ended.
-fn talk_done() -> bool {
-    if speaker == none or ctrl == none or not holds("player") {
+    if not holds("player") {
         return true
     }
     // Gone, or killed (a killed actor stays reachable until the scene drops it).
-    guard let who = speaker!.get() else {
+    guard let who = l.who.get() else {
         return true
     }
     if MR::isDead(who) {
         return true
     }
-    guard let c = ctrl!.get() else {
+    if line_claims.first() != id {
+        return false
+    }
+    if not l.started {
+        return not start_line(id)
+    }
+    guard let held = l.ctrl else {
+        return true
+    }
+    guard let c = held.get() else {
         return true
     }
     return MR::tryTalkForceAtEnd(c)
 }
 
+// The line said by `who` in its balloon, after any line asked for before it; ends when the player has read it (or
+// the speaker is gone).
+pub task say(who: ref<LiveActor>, line: text) {
+    guard let id = queue_line(who, line) else {
+        return
+    }
+    defer end_line(id)
+    wait until line_done(id)
+}
+
 // The line, then the choices: the one taken (0 for the first); the player backing out takes the last.
 pub task ask(who: ref<LiveActor>, line: text, choices: list<text>) -> int {
-    if start_line(who, line) {
-        wait until talk_done()
-        end_line()
+    if let id = queue_line(who, line) {
+        defer end_line(id)
+        wait until line_done(id)
     }
     let taken = wait screen.choose(line, choices)
     if let i = taken {
@@ -259,11 +295,15 @@ pub fn voice(line: text, s: sound) {
 }
 
 on mods.stopped(gone) {
-    if talking and talk_owner == gone {
-        if let c = ctrl?.get() {
-            c.endTalk()
+    // The stopped mod's lines: the one being said closed in the game, the waiting ones dropped.
+    for id in line_claims.end_owner(gone) {
+        if let l = lines.remove(id) {
+            if let held = l.ctrl {
+                if let c = held.get() {
+                    c.endTalk()
+                }
+            }
         }
-        end_line()
     }
     var k = trees.len()
     while k > 0 {

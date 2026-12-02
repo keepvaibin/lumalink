@@ -17,6 +17,10 @@
 // stopping or stop() on the pending ends the injection.
 // Rewind keeps the last `seconds` of steps of each thing asked for (at most 60 s) and back(n) puts each n steps back:
 // the player by place and matrix, an actor by place and rotation; the world around them is not rewound.
+// A handle's number is never given again (kit.owned's SlotIds): a track, recorder, puppet or rewind that went leaves
+// its place to the next one made, and its old handle names nothing.
+// The seed is kept for each mod that gave one (kit.owned): the newest mod's numbers are drawn, and when it stops the
+// earlier mod's sequence goes on from where it was.
 
 use svc.time
 use svc.input
@@ -24,6 +28,7 @@ use optional svc.input.inject
 use svc.mods
 use ./player/form as pform
 use ./item
+use ./owned
 
 pub enum What { Player, Actor(a: ref<LiveActor>), Inputs }
 pub struct Pose { at: vec3, rotation: quat, action: text, frame: f32, form: text? = none }
@@ -69,7 +74,12 @@ let most_puppets: u32 = 15
 let most_rewind_steps: u32 = 3600
 let most_track_steps: u32 = 216000   // an hour
 
-// Tracks: poses or reads, the mod each is counted for, whether it is still held.
+// Tracks: poses or reads, the mod each is counted for, whether it is still held. Each kind's handles name their slot
+// through its SlotIds.
+var trk_ids = owned.SlotIds {}
+var rec_ids = owned.SlotIds {}
+var pup_ids = owned.SlotIds {}
+var rw_ids = owned.SlotIds {}
 var trk_poses: list<list<Pose>> = []
 var trk_reads: list<list<Read>> = []
 var trk_owner: list<u64> = []
@@ -77,7 +87,7 @@ var trk_live: list<bool> = []
 // An input track's player pose at its first read (none for a pose track, or an input track with no read yet).
 var trk_start: list<Pose?> = []
 
-// Recorders: what each records (0 player, 1 an actor, 2 inputs), its actor, its track being filled, its mod.
+// Recorders: what each records (0 player, 1 an actor, 2 inputs), its actor, its track's handle number, its mod.
 var rec_kind: list<u32> = []
 var rec_actor: list<ref<LiveActor>?> = []
 var rec_track: list<u32> = []
@@ -90,7 +100,8 @@ var pup_owner: list<u64> = []
 var pup_live: list<bool> = []
 var puppets_now: u32 = 0
 
-// An input track playing: the track, the step it is at, the injection, the mod, the number a waiter watches.
+// An input track playing: the track's handle number, the step it is at, the injection, the mod, the number a waiter
+// watches.
 var play_track: u32 = 0
 var play_at: u32 = 0
 var play_owner: u64 = 0
@@ -107,10 +118,9 @@ var rw_most: list<u32> = []
 var rw_owner: list<u64> = []
 var rw_live: list<bool> = []
 
-// The random numbers' seed asked for (applied by the hook below), and for whom.
-var seed_set: bool = false
-var seed_state: u32 = 0
-var seed_owner: u64 = 0
+// The random numbers' generator state of each mod that gave a seed, by claim; the newest's answers MR::getRandom.
+var seed_claims = owned.OwnedStack {}
+var seed_states: map<u64, u32> = {}
 
 // ---- turns ----------------------------------------------------------------------------------------------------------
 
@@ -239,21 +249,42 @@ pub fn current_pose(w: What) -> Pose? {
 
 // ---- tracks ---------------------------------------------------------------------------------------------------------
 
+// A new track for `owner`: its handle number.
 fn new_track(owner: u64) -> u32 {
-    trk_poses.push([])
-    trk_reads.push([])
-    trk_start.push(none)
-    trk_owner.push(owner)
-    trk_live.push(true)
-    return trk_live.len() as u32
+    let id = trk_ids.take()
+    let i = trk_ids.slot(id) ?? trk_live.len()
+    if i == trk_live.len() {
+        trk_poses.push([])
+        trk_reads.push([])
+        trk_start.push(none)
+        trk_owner.push(owner)
+        trk_live.push(true)
+    } else {
+        trk_poses[i] = []
+        trk_reads[i] = []
+        trk_start[i] = none
+        trk_owner[i] = owner
+        trk_live[i] = true
+    }
+    return id
+}
+
+// The track `id` given up: its steps gone, its slot free.
+fn drop_track(id: u32) {
+    if let i = trk_ids.slot(id) {
+        trk_live[i] = false
+        trk_poses[i] = []
+        trk_reads[i] = []
+        trk_start[i] = none
+    }
+    trk_ids.give_up(id)
 }
 
 // A track's place in the lists, none when it is no track of the calling mod's any more.
 fn held(t: Track) -> int? {
-    if t.id == 0 or t.id > trk_live.len() as u32 {
+    guard let i = trk_ids.slot(t.id) else {
         return none
     }
-    let i = (t.id - 1) as int
     if not trk_live[i] or trk_owner[i] != caller() {
         return none
     }
@@ -270,11 +301,8 @@ pub fn pose_at(t: Track, frame: u32) -> Pose? {
 
 // The track's data given up now (it goes with its mod otherwise).
 pub fn free(t: Track) {
-    if let i = held(t) {
-        trk_live[i] = false
-        trk_poses[i] = []
-        trk_reads[i] = []
-        trk_start[i] = none
+    if held(t) != none {
+        drop_track(t.id)
     }
 }
 
@@ -585,15 +613,19 @@ pub fn decode(b: bytes) -> Track? {
             return none
         }
         let id = new_track(caller())
-        trk_reads[(id - 1) as int] = reads
-        trk_start[(id - 1) as int] = first
+        if let i = trk_ids.slot(id) {
+            trk_reads[i] = reads
+            trk_start[i] = first
+        }
         return Track { id: id, frames: count }
     }
     guard let poses = get_poses(count) else {
         return none
     }
     let id = new_track(caller())
-    trk_poses[(id - 1) as int] = poses
+    if let i = trk_ids.slot(id) {
+        trk_poses[i] = poses
+    }
     return Track { id: id, frames: count }
 }
 
@@ -611,19 +643,36 @@ pub fn record(w: What) -> Recorder {
         }
         What.Inputs => kind = 2
     }
-    rec_kind.push(kind)
-    rec_actor.push(actor)
-    rec_track.push(new_track(caller()))
-    rec_owner.push(caller())
-    rec_live.push(true)
-    return Recorder { id: rec_live.len() as u32 }
+    let track = new_track(caller())
+    let id = rec_ids.take()
+    let i = rec_ids.slot(id) ?? rec_live.len()
+    if i == rec_live.len() {
+        rec_kind.push(kind)
+        rec_actor.push(actor)
+        rec_track.push(track)
+        rec_owner.push(caller())
+        rec_live.push(true)
+    } else {
+        rec_kind[i] = kind
+        rec_actor[i] = actor
+        rec_track[i] = track
+        rec_owner[i] = caller()
+        rec_live[i] = true
+    }
+    return Recorder { id: id }
+}
+
+// The recorder in slot i ended: its slot free (its track stays, given to the mod or dropped by the caller).
+fn drop_recorder(i: int) {
+    rec_live[i] = false
+    rec_actor[i] = none
+    rec_ids.give_up(rec_ids.id_at(i))
 }
 
 fn recorder(r: Recorder) -> int? {
-    if r.id == 0 or r.id > rec_live.len() as u32 {
+    guard let i = rec_ids.slot(r.id) else {
         return none
     }
-    let i = (r.id - 1) as int
     if not rec_live[i] or rec_owner[i] != caller() {
         return none
     }
@@ -635,9 +684,11 @@ pub fn stop_recording(r: Recorder) -> Track {
     guard let i = recorder(r) else {
         return Track { id: 0, frames: 0 }
     }
-    rec_live[i] = false
+    drop_recorder(i)
     let id = rec_track[i]
-    let t = (id - 1) as int
+    guard let t = trk_ids.slot(id) else {
+        return Track { id: 0, frames: 0 }
+    }
     var frames = trk_poses[t].len()
     if trk_reads[t].len() > frames {
         frames = trk_reads[t].len()
@@ -648,12 +699,8 @@ pub fn stop_recording(r: Recorder) -> Track {
 // The recording ends and its steps are thrown away.
 pub fn discard(r: Recorder) {
     if let i = recorder(r) {
-        rec_live[i] = false
-        let t = (rec_track[i] - 1) as int
-        trk_live[t] = false
-        trk_poses[t] = []
-        trk_reads[t] = []
-        trk_start[t] = none
+        drop_recorder(i)
+        drop_track(rec_track[i])
     }
 }
 
@@ -719,18 +766,25 @@ pub fn puppet(look: model) -> Puppet {
     guard let a = made.first() else {
         return Puppet { id: 0 }
     }
-    pup_actor.push(ref(a))
-    pup_owner.push(caller())
-    pup_live.push(true)
+    let id = pup_ids.take()
+    let i = pup_ids.slot(id) ?? pup_live.len()
+    if i == pup_live.len() {
+        pup_actor.push(ref(a))
+        pup_owner.push(caller())
+        pup_live.push(true)
+    } else {
+        pup_actor[i] = ref(a)
+        pup_owner[i] = caller()
+        pup_live[i] = true
+    }
     puppets_now += 1
-    return Puppet { id: pup_live.len() as u32 }
+    return Puppet { id: id }
 }
 
 fn puppet_at(p: Puppet) -> int? {
-    if p.id == 0 or p.id > pup_live.len() as u32 {
+    guard let i = pup_ids.slot(p.id) else {
         return none
     }
-    let i = (p.id - 1) as int
     if not pup_live[i] or pup_owner[i] != caller() {
         return none
     }
@@ -809,6 +863,7 @@ fn drop_puppet(i: int) {
         }
     }
     pup_actor[i] = none
+    pup_ids.give_up(pup_ids.id_at(i))
     if puppets_now > 0 {
         puppets_now -= 1
     }
@@ -905,7 +960,10 @@ wrap MarioActor::updateCameraInfo() {
         if not rec_live[i] or rec_kind[i] != 2 {
             continue
         }
-        let t = (rec_track[i] - 1) as int
+        let t = trk_ids.slot(rec_track[i]) ?? -1
+        if t < 0 {
+            continue
+        }
         let n = trk_reads[t].len()
         if n == 0 {
             continue
@@ -925,25 +983,28 @@ wrap MarioActor::updateCameraInfo() {
 // The game's random numbers from `n` from now on, for as long as the calling mod is on: MR::getRandom answers a
 // 32-bit generator of the kit's own (xorshift), the same on every platform, so a run of recorded inputs meets the
 // same numbers again.
+// Another mod's newer seed draws its own numbers while it stands; when it stops this mod's sequence goes on.
 pub fn seed(n: u32) {
-    seed_state = n
-    if seed_state == 0 {
-        seed_state = 0x9E3779B9
+    var gen = n
+    if gen == 0 {
+        gen = 0x9E3779B9
     }
-    seed_set = true
-    seed_owner = caller()
+    seed_states[seed_claims.set(caller())] = gen
 }
 
 wrap MR::getRandom() {
-    if not seed_set {
+    let id = seed_claims.top()
+    guard let s = seed_states.get(id) else {
         proceed()
-    } else {
-        seed_state = seed_state ^ (seed_state << 13)
-        seed_state = seed_state ^ (seed_state >> 17)
-        seed_state = seed_state ^ (seed_state << 5)
-        // 24 bits: every value is exact in a float, 0 to under 1.
-        result = ((seed_state >> 8) as f32) / 16777216.0
+        return
     }
+    var gen = s
+    gen = gen ^ (gen << 13)
+    gen = gen ^ (gen >> 17)
+    gen = gen ^ (gen << 5)
+    seed_states[id] = gen
+    // 24 bits: every value is exact in a float, 0 to under 1.
+    result = ((gen >> 8) as f32) / 16777216.0
 }
 
 // ---- rewind ---------------------------------------------------------------------------------------------------------
@@ -972,20 +1033,39 @@ pub fn rewind(what: list<What>, seconds: f32) -> Rewind {
     if most > most_rewind_steps {
         most = most_rewind_steps
     }
-    rw_kinds.push(kinds)
-    rw_actors.push(actors)
-    rw_poses.push(poses)
-    rw_most.push(most)
-    rw_owner.push(caller())
-    rw_live.push(true)
-    return Rewind { id: rw_live.len() as u32 }
+    let id = rw_ids.take()
+    let i = rw_ids.slot(id) ?? rw_live.len()
+    if i == rw_live.len() {
+        rw_kinds.push(kinds)
+        rw_actors.push(actors)
+        rw_poses.push(poses)
+        rw_most.push(most)
+        rw_owner.push(caller())
+        rw_live.push(true)
+    } else {
+        rw_kinds[i] = kinds
+        rw_actors[i] = actors
+        rw_poses[i] = poses
+        rw_most[i] = most
+        rw_owner[i] = caller()
+        rw_live[i] = true
+    }
+    return Rewind { id: id }
+}
+
+// The rewind in slot i ended: its rings gone, its slot free.
+fn drop_rewind(i: int) {
+    rw_live[i] = false
+    rw_poses[i] = []
+    rw_actors[i] = []
+    rw_kinds[i] = []
+    rw_ids.give_up(rw_ids.id_at(i))
 }
 
 fn rewind_at(r: Rewind) -> int? {
-    if r.id == 0 or r.id > rw_live.len() as u32 {
+    guard let i = rw_ids.slot(r.id) else {
         return none
     }
-    let i = (r.id - 1) as int
     if not rw_live[i] or rw_owner[i] != caller() {
         return none
     }
@@ -1069,10 +1149,7 @@ pub fn back(r: Rewind, frames: u32) -> u32 {
 // Nothing is kept any more; may be called again.
 pub fn end(r: Rewind) {
     if let i = rewind_at(r) {
-        rw_live[i] = false
-        rw_poses[i] = []
-        rw_actors[i] = []
-        rw_kinds[i] = []
+        drop_rewind(i)
     }
 }
 
@@ -1090,8 +1167,12 @@ on step {
     if time.now().state != time.State.Play {
         return
     }
+    if play_track != 0 and trk_ids.slot(play_track) == none {
+        // Its track was freed while it played.
+        end_play()
+    }
     if play_track != 0 {
-        let t = (play_track - 1) as int
+        let t = trk_ids.slot(play_track) ?? 0
         if trk_live[t] and play_at > 0 {
             play_cam = trk_reads[t].get((play_at - 1) as int)
         }
@@ -1125,7 +1206,10 @@ on step {
         if not rec_live[i] {
             continue
         }
-        let t = (rec_track[i] - 1) as int
+        let t = trk_ids.slot(rec_track[i]) ?? -1
+        if t < 0 {
+            continue
+        }
         if trk_poses[t].len() + trk_reads[t].len() >= most_track_steps as int {
             continue
         }
@@ -1178,11 +1262,8 @@ on mods.stopped(gone) {
     var i = rw_live.len()
     while i > 0 {
         i -= 1
-        if rw_owner[i] == gone {
-            rw_live[i] = false
-            rw_poses[i] = []
-            rw_actors[i] = []
-            rw_kinds[i] = []
+        if rw_live[i] and rw_owner[i] == gone {
+            drop_rewind(i)
         }
     }
     i = pup_live.len()
@@ -1195,20 +1276,18 @@ on mods.stopped(gone) {
     i = rec_live.len()
     while i > 0 {
         i -= 1
-        if rec_owner[i] == gone {
-            rec_live[i] = false
+        if rec_live[i] and rec_owner[i] == gone {
+            drop_recorder(i)
         }
     }
     i = trk_live.len()
     while i > 0 {
         i -= 1
-        if trk_owner[i] == gone {
-            trk_live[i] = false
-            trk_poses[i] = []
-            trk_reads[i] = []
+        if trk_live[i] and trk_owner[i] == gone {
+            drop_track(trk_ids.id_at(i))
         }
     }
-    if seed_set and seed_owner == gone {
-        seed_set = false
+    for id in seed_claims.end_owner(gone) {
+        seed_states.remove(id)
     }
 }

@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "kit-owners-b",
+  "version": "1.0.0",
+  "name": "kit-owners-b",
+  "summary": "LumaKit two-mod ownership (N-2045): the newest request holds, the earlier one again when its mod stops.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ]
+}

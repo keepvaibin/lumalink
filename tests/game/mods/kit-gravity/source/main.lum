@@ -11,7 +11,7 @@ fn player_gravity() -> vec3 {
     return g
 }
 
-// Where the mod's layer places KitTestPull (planetobjinfo.json).
+// Where the mod's layer places kit-gravity/KitTestPull (planetobjinfo.json).
 fn shape_point() -> vec3 {
     return vec3(-1264.6, -13081.3, -7332.0)
 }

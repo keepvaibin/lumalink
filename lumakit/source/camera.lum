@@ -8,10 +8,12 @@
 // aim each frame of a hold). The newest control holds; ending it gives the one before.
 // A rig on the game's player is on the player as he is each frame: after a death, an arrival or a scene change the game
 // makes his actor again, and the rig goes on with the new one. A rig on the player's joint (eye) hides the player's body
-// (his shadow stays) through player.set_drawn for as long as it is on top, the new actor included; the rig's near_z is
-// the near plane while it holds.
-// Every control, the mirror, the field of view and a shake are recorded under caller(); `on mods.stopped` takes a
-// stopped mod's away.
+// (his shadow stays) through player.set_drawn for as long as it is on top: whenever the game shows him whole again (a
+// new actor, or his actor set up again at an arrival), he is hidden again before the next frame is drawn; the rig's
+// near_z is the near plane while it holds.
+// Every control, the mirror, the field of view and a shake are recorded under caller() (kit.owned): the newest
+// request holds, and when it ends (its mod gives it back or stops) the earlier one holds again. `on mods.stopped`
+// takes a stopped mod's away.
 // Mirror: the stick's x flipped (MR::getPlayerStickX), and the 3-D picture flipped by LumaKit's post program kit_mirror
 // at draw.post's WORLD stage (the HUD stays readable).
 // `mirror`'s and `look`'s parameter is `enabled` (`on` is a keyword). The handle's functions are also module functions (`end`,
@@ -30,6 +32,7 @@ use svc.draw.view
 use svc.draw.post
 use svc.player
 use svc.input
+use ./owned
 
 pub struct Control {
     n: u64
@@ -69,20 +72,27 @@ var free_looking: bool = false
 var look_dir: vec3? = none
 var look_control: u64 = 0
 // The player actor whose body a first-person control hid (his shadow stays). The game makes a new actor for a new
-// scene, drawn whole: keep_hidden() hides that one too.
+// scene, or sets his actor up again, drawn whole: keep_hidden() hides him again.
 var hidden_player: ref<MarioActor>? = none
-// The field of view (degrees; below 0: the game's or the rig's) and who set it.
+// The field of view of each mod that set one (degrees), by its claim; the newest holds. fov_degrees is the one that
+// holds (below 0: the game's or the rig's).
+var fov_claims = owned.OwnedStack {}
+var fov_values: map<u64, f32> = {}
 var fov_degrees: f32 = -1.0
-var fov_owner: u64 = 0
-// Mirror: on, and who turned it on; LumaKit's post program for the picture while it is on.
+// Mirror: a claim for each mod that turned it on; on while any stands. LumaKit's post program for the picture while
+// it is on.
+var mirror_claims = owned.OwnedStack {}
 var mirrored: bool = false
-var mirror_owner: u64 = 0
 var mirror_program: post.Program? = none
-// A shake: its strength (game units), frames left, frames in all, who started it; the camera's frames for its wave.
-var shake_strength: f32 = 0.0
-var shake_left: u32 = 0
-var shake_frames: u32 = 0
-var shake_owner: u64 = 0
+// The shakes standing, by claim (one a mod): strength (game units), frames left, frames in all. The newest shows; all
+// fade together, and one that ends gives the one before. The camera's frames for its wave.
+struct Shake {
+    strength: f32
+    left: u32
+    frames: u32
+}
+var shake_claims = owned.OwnedStack {}
+var shakes: map<u64, Shake> = {}
 var frame: u64 = 0
 
 fn index_of(n: u64) -> int? {
@@ -145,9 +155,9 @@ fn first_person(i: int) -> bool {
     return r.rig == view.Rig.Joint and control_on_player[i]
 }
 
-// While a first-person control is on top: the player actor of now hidden, once per actor. The game draws a new actor
-// whole (a death, an arrival, a scene change); an actor already hidden is left as it is, so a later set_drawn of any
-// mod holds.
+// While a first-person control is on top: the player actor of now hidden whenever his body is drawn. The game draws a
+// new actor whole (a death, a scene change) and sets his actor up again drawn whole (an arrival); either is hidden
+// again here, each frame before the picture is drawn.
 fn keep_hidden() {
     if controls.len() == 0 or not first_person(controls.len() - 1) {
         return
@@ -155,7 +165,7 @@ fn keep_hidden() {
     guard let m = MarioAccess::getPlayerActor() else { return }
     if let h = hidden_player {
         if let was = h.get() {
-            if same(was, m) {
+            if same(was, m) and (m.mModHidden & 1) != 0 {
                 return
             }
         }
@@ -457,11 +467,24 @@ pub fn stereo(rig: view.Camera, eye_distance: f32) -> (view.Camera, view.Camera)
     return (left, right)
 }
 
-// The picture and the stick's x flipped, or not.
+// The picture and the stick's x flipped (`enabled`), or this mod's mirror given back (false): the picture stays
+// flipped while another mod's mirror stands.
 pub fn mirror(enabled: bool) {
-    mirrored = enabled
-    mirror_owner = caller()
-    set_mirror_picture(enabled)
+    if enabled {
+        mirror_claims.set(caller())
+    } else {
+        mirror_claims.end_owner(caller())
+    }
+    settle_mirror()
+}
+
+// The picture flipped while any mod's mirror stands.
+fn settle_mirror() {
+    let flipped = mirror_claims.len() > 0
+    if flipped != mirrored {
+        mirrored = flipped
+        set_mirror_picture(flipped)
+    }
 }
 
 // LumaKit's program in its WORLD slot while the mirror is on; freed (the slot empty) when it goes off.
@@ -479,22 +502,51 @@ fn set_mirror_picture(enabled: bool) {
     }
 }
 
-// The main camera's vertical field of view in degrees (1 to 179); none: the game's own (or a control's rig's).
+// The main camera's vertical field of view in degrees (1 to 179); none: this mod's given back, so the field of view of
+// the mod that set one before holds again, else the game's own (or a control's rig's).
 pub fn fov(degrees: f32?) {
     if let d = degrees {
-        fov_degrees = clamp(d, 1.5, 178.5)
-        fov_owner = caller()
+        let id = fov_claims.set(caller())
+        fov_values[id] = clamp(d, 1.5, 178.5)
     } else {
-        fov_degrees = -1.0
+        for id in fov_claims.end_owner(caller()) {
+            fov_values.remove(id)
+        }
     }
+    settle_fov()
 }
 
-// The main camera shaken `strength` game units, fading out over `frames`.
+// fov_degrees from the newest claim.
+fn settle_fov() {
+    fov_degrees = fov_values.get(fov_claims.top()) ?? -1.0
+}
+
+// The main camera shaken `strength` game units, fading out over `frames` (0: this mod's shake ended). A mod's newer
+// shake replaces its own; another mod's newer shake shows over it, and when that one ends this one shows again for
+// what is left of it.
 pub fn shake(strength: f32, frames: u32) {
-    shake_strength = strength
-    shake_left = frames
-    shake_frames = frames
-    shake_owner = caller()
+    if frames == 0 {
+        for id in shake_claims.end_owner(caller()) {
+            shakes.remove(id)
+        }
+        return
+    }
+    let id = shake_claims.set(caller())
+    shakes[id] = Shake { strength: strength, left: frames, frames: frames }
+}
+
+// Every shake one frame on; one that faded out ends.
+fn shakes_step() {
+    for id in shake_claims.all() {
+        if let s = shakes.get(id) {
+            if s.left <= 1 {
+                shake_claims.end(id)
+                shakes.remove(id)
+            } else {
+                shakes[id] = Shake { strength: s.strength, left: s.left - 1, frames: s.frames }
+            }
+        }
+    }
 }
 
 // Where the main camera is this frame.
@@ -548,13 +600,14 @@ fn free_step(speed: f32) -> view.Eye {
     return view.Eye { eye: free_eye, at: free_eye + front * 100.0, up: vec3(0.0, 1.0, 0.0), fov_y: 45.0 }
 }
 
-// The shake's offset this frame (a fading wave on three axes), zero with none.
+// The newest shake's offset this frame (a fading wave on three axes), zero with none.
 fn shake_now() -> vec3 {
-    if shake_left == 0 or shake_frames == 0 {
+    guard let sh = shakes.get(shake_claims.top()) else { return vec3(0.0, 0.0, 0.0) }
+    if sh.left == 0 or sh.frames == 0 {
         return vec3(0.0, 0.0, 0.0)
     }
     let t = frame as f32
-    let s = shake_strength * (shake_left as f32 / shake_frames as f32)
+    let s = sh.strength * (sh.left as f32 / sh.frames as f32)
     return vec3(sin(t * 1.7) * s, cos(t * 2.3) * s, sin(t * 3.1) * s)
 }
 
@@ -584,9 +637,7 @@ fn given_eye() -> view.Eye? {
 hook after CameraDirector::calcPose() {
     frame += 1
     let shaking = shake_now()
-    if shake_left > 0 {
-        shake_left -= 1
-    }
+    shakes_step()
     // While a stage is made or taken down the director poses with no stage around it: nothing is placed.
     if not holds("stage") {
         return
@@ -621,7 +672,7 @@ hook after MR::getPlayerStickX() -> x {
 }
 
 // A mod that took the camera was taken out: its controls end (newest first), its mirror, field of view and
-// shake are undone; the others' stay.
+// shake are undone, and the earlier mods' hold again.
 on mods.stopped(gone) {
     var i = controls.len()
     while i > 0 {
@@ -631,14 +682,13 @@ on mods.stopped(gone) {
         }
     }
     settle()
-    if mirrored and mirror_owner == gone {
-        mirrored = false
-        set_mirror_picture(false)
+    mirror_claims.end_owner(gone)
+    settle_mirror()
+    for id in fov_claims.end_owner(gone) {
+        fov_values.remove(id)
     }
-    if fov_degrees >= 0.0 and fov_owner == gone {
-        fov_degrees = -1.0
-    }
-    if shake_left > 0 and shake_owner == gone {
-        shake_left = 0
+    settle_fov()
+    for id in shake_claims.end_owner(gone) {
+        shakes.remove(id)
     }
 }

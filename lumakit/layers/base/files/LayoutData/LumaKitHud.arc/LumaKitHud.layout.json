@@ -9,7 +9,7 @@
    "type": "pane",
    "position": [
     -284,
-    208
+    150
    ],
    "widen": true,
    "children": [
@@ -619,7 +619,7 @@
    "type": "pane",
    "position": [
     284,
-    208
+    94
    ],
    "widen": true,
    "children": [
@@ -1534,7 +1534,7 @@
    "type": "pane",
    "position": [
     -284,
-    -208
+    -148
    ],
    "widen": true,
    "children": [
@@ -2144,7 +2144,7 @@
    "type": "pane",
    "position": [
     284,
-    -208
+    -126
    ],
    "widen": true,
    "children": [

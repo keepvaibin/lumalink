@@ -18,7 +18,8 @@
 // Skipping: the game's pause button (MR::isPressedPause), read every frame of a skippable scene; a skipped scene ends
 // at once and play gives false. The game's pause menu does not open while a scene plays. Every way out (its end, a
 // skip, a newer scene, its mod stopping) puts everything back: the camera, the letterbox, the world, the player's
-// control, the music.
+// control, the music. A scene's music plays over the kit's (kit.stage's music_over): at its end the galaxy's music a mod
+// gave (kit.stage's music) plays again, else the game's.
 // One scene plays at a time for all mods: a newer one ends the one before (false to its waiter).
 // Data: kit/cutscene/<id>.json of the calling mod, read by find(); actors by placement name
 // (the first live object of that name), eyes as numbers.
@@ -59,7 +60,8 @@ var scene_owner: u64 = 0
 var control: camera.Control? = none
 var holding: bool = false
 var letterboxed: bool = false
-var music_on: bool = false
+// The scene's music claim (kit.stage's music_over); 0: none.
+var music_claim: u64 = 0
 // The pause button that skipped a scene is still held: the game's pause menu waits for it to be let go.
 var skip_held: bool = false
 
@@ -104,9 +106,9 @@ fn put_back(mine: u32) {
         MR::onPlayerControl(true)
     }
     letterboxed = false
-    if music_on {
-        audio.music_restore(500)
-        music_on = false
+    if music_claim != 0 {
+        stage.music_end(music_claim)
+        music_claim = 0
     }
 }
 
@@ -174,9 +176,12 @@ pub task play(s: Scene) -> bool {
         letterboxed = false
     }
     if let m = s.music {
-        // The scene's music over the game's (svc.audio music: one for every mod); the game's comes back at the end.
-        audio.music(stage.sound_path(scene_owner, m), 500)
-        music_on = true
+        // The scene's music over the kit's (svc.audio music: one for every mod); what played under it again at the end.
+        // A scene that takes over from another keeps one claim: the older scene's music ends.
+        if music_claim != 0 {
+            stage.music_end(music_claim)
+        }
+        music_claim = stage.music_over(m)
     }
     var now_eye = start_eye
     for shot in s.shots {

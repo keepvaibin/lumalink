@@ -6,12 +6,18 @@
 // instead while an override holds, so
 // the game's own turning, jumping and camera follow it as they follow a planet's. The newest override holds;
 // ending it gives the one before, then the game's.
-// Shapes: define_shape aliases the shape's name (std alias_class) to KitGravityPlace; where a stage places that name,
-// its init makes a gravity of the kit's class KitGravity (base PlanetGravity, std make_gravity: registered with the
-// scene's gravities at the shape's range and priority, so the game's own gravities and a mod's sort and add as the
-// game's do), whose calcOwnGravityVector is the shape's function within its range from the placement.
+// Shapes: define_shape aliases "<mod id>/<name>" (std alias_class) to KitGravityPlace, so two mods' shapes of one name
+// never clash; where a stage places that name, its init makes a gravity of the kit's class KitGravity (base
+// PlanetGravity, std make_gravity: registered with the scene's gravities at the shape's range and priority, so the
+// game's own gravities and a mod's sort and add as the game's do), whose calcOwnGravityVector is the shape's function
+// within its range from the placement. A name another mod's shape holds is refused, said in the log. A mod that runs
+// again takes its shapes' names back.
+// place_field makes a KitGravity of a Field in the stage playing now, with no name (kit.stage's built stages): it
+// pulls until that stage ends.
 // Every override and shape is recorded under caller(); `on mods.stopped` ends a stopped mod's.
 // Override.end/alive and ShapeId.name are also module functions (`end_override`, `override_alive`, `shape_name`).
+
+use svc.mods
 
 pub enum Field { Parallel { direction: vec3 }, Point { at: vec3 }, Away { at: vec3 } }
 
@@ -34,10 +40,12 @@ var override_owners: list<u64> = []
 var override_fields: list<Field> = []
 var override_left: list<u32> = []
 var next_override: u64 = 1
-// The defined shapes (a slot is never reused in a session): their definitions, owners, whether they live.
+// The defined shapes (a slot is never reused in a session): their definitions, owners, whether they live, and the
+// name each is placed by ("<mod id>/<name>"; "" when it has none).
 var shapes: list<Shape> = []
 var shape_owners: list<u64> = []
 var shape_live: list<bool> = []
+var shape_names: list<text> = []
 
 fn override_index(n: u64) -> int? {
     for i in 0..overrides.len() {
@@ -102,21 +110,69 @@ pub fn override_alive(o: Override) -> bool {
     return override_index(o.n) != none
 }
 
-// A new kind of gravity, placed in stages by its name: inside its range (from the placement) its function gives the
-// pull at a point, or none where it gives none; `priority` sorts it among the game's.
+// A new kind of gravity for the calling mod, placed in stages as "<mod id>/<name>": inside its range (from the
+// placement) its function gives the pull at a point, or none where it gives none; `priority` sorts it among the
+// game's. The mod's shape of the same name is replaced.
 pub fn define_shape(s: Shape) -> ShapeId {
-    shapes.push(s)
-    shape_owners.push(caller())
-    shape_live.push(true)
-    alias_class(s.name, "KitGravityPlace", [shapes.len() as i32])
+    let owner = caller()
+    for i in 0..shapes.len() {
+        if shape_live[i] and shape_owners[i] == owner and shapes[i].name == s.name {
+            shapes[i] = s
+            return ShapeId { n: i + 1 }
+        }
+    }
+    guard let info = mods.of_mod(owner) else {
+        push_shape(s, owner, "")
+        log "kit.gravity: a shape \"{s.name}\" of a mod that is not running; not placeable"
+        return ShapeId { n: shapes.len() }
+    }
+    let name = "{info.id}/{s.name}"
+    // The name's place from before the mod stopped: taken again, so the alias that still names it makes this shape.
+    for i in 0..shapes.len() {
+        if not shape_live[i] and shape_names[i] == name {
+            shapes[i] = s
+            shape_owners[i] = owner
+            shape_live[i] = true
+            alias_class(name, "KitGravityPlace", [(i + 1) as i32])
+            return ShapeId { n: i + 1 }
+        }
+    }
+    if alias_class(name, "KitGravityPlace", [(shapes.len() + 1) as i32]) {
+        push_shape(s, owner, name)
+    } else {
+        push_shape(s, owner, "")
+        log "kit.gravity: \"{name}\" is taken; the shape is not placeable"
+    }
     return ShapeId { n: shapes.len() }
 }
 
+fn push_shape(s: Shape, owner: u64, name: text) {
+    shapes.push(s)
+    shape_owners.push(owner)
+    shape_live.push(true)
+    shape_names.push(name)
+}
+
+// The name a stage places the shape by ("<mod id>/<name>"); "" when it is not placeable.
 pub fn shape_name(id: ShapeId) -> text {
     if id.n <= 0 or id.n > shapes.len() {
         return ""
     }
-    return shapes[id.n - 1].name
+    return shape_names[id.n - 1]
+}
+
+// A field of the stage playing now, everywhere in it, under the stage's own gravities (priority -1): it pulls until
+// the stage ends. false outside a stage or when the game makes no gravity.
+pub fn place_field(f: Field) -> bool {
+    if not holds("stage") {
+        return false
+    }
+    guard let g = make_gravity<KitGravity>(GravityPlace { range: -1.0, priority: -1 }) else {
+        return false
+    }
+    g.field = f
+    g.has_field = true
+    return true
 }
 
 // The gravity at `p` (unit length; zero where none pulls), as the game's objects get it there: the game's gravities and
@@ -131,12 +187,23 @@ pub fn at(p: vec3) -> vec3 {
 }
 
 // A shape's gravity object: the shape's function where it answers, within the range from its placement (below 0:
-// everywhere).
+// everywhere); or a field's (place_field), everywhere.
 class KitGravity : PlanetGravity {
     var shape: int = -1
     var center: vec3 = vec3(0.0, 0.0, 0.0)
     var reach: f32 = -1.0
+    var has_field: bool = false
+    var field: Field = Field.Parallel { direction: vec3(0.0, -1.0, 0.0) }
     override fn calcOwnGravityVector(dest, scalar, at) -> bool {
+        if has_field {
+            let v = pull(field, at)
+            if length(v) < 0.0001 {
+                return false
+            }
+            dest = v
+            scalar = 1.0
+            return true
+        }
         if shape < 0 or shape >= shapes.len() or not shape_live[shape] {
             return false
         }

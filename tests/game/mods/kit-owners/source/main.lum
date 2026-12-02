@@ -1,0 +1,79 @@
+// kit-owners (N-2045: M-021, M-033, M-042, M-047, M-050): the earlier of two mods. On EggStarGalaxy it seeds the
+// game's random numbers, defines the galaxy "OwnersGalaxy", sets the field of view, the mirror, loading tips and a
+// HUD text that times out ("cue" 1). kit-owners-b then asks for the same (its own seed, galaxy, field of view, mirror,
+// tips, and a HUD counter in the slot A's text left) and is taken out by the test. At tick 60 this mod's stale HUD
+// handle is used (it must change nothing), then:
+//   seed_ok    two random numbers drawn in a row still come from the kit's generator (A's seed holds again: the game's
+//              own numbers fit the kit's step for one low byte in 65536 cases)
+//   galaxy_ok  "OwnersGalaxy" is still found (A's definition holds again)
+use kit.camera
+use kit.screen
+use kit.hud
+use kit.replay
+use kit.stage
+
+var frames: u32 = 0
+var on_stage = false
+var stale: hud.Text? = none
+
+on stage "EggStarGalaxy" {
+    on_stage = true
+}
+
+// The kit's generator step (replay.seed's xorshift).
+fn step(s: u32) -> u32 {
+    var x = s
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    return x
+}
+
+// Whether `b` can follow `a` from the kit's generator: some state whose top 24 bits gave `a` steps to one whose top
+// 24 bits give `b`.
+fn follows(a: f32, b: f32) -> bool {
+    let top_a = (a * 16777216.0) as u32
+    let top_b = (b * 16777216.0) as u32
+    for low in 0..256 {
+        let s = (top_a << 8) | (low as u32)
+        if (step(s) >> 8) == top_b {
+            return true
+        }
+    }
+    return false
+}
+
+on frame {
+    if not on_stage {
+        return
+    }
+    frames += 1
+    if frames == 20 {
+        replay.seed(7)
+        stage.define_galaxy(stage.Galaxy { name: "OwnersGalaxy", title: "A", dome: stage.Dome.Garden, stars: [] })
+        camera.fov(70.0)
+        camera.mirror(true)
+        camera.shake(5.0, 600)
+        screen.loading(["A tip"])
+        stale = hud.text(hud.Corner.TopLeft, "A", 2)
+        log fact "cue" 1
+    }
+    if frames % 20 == 0 and frames / 20 <= 60 {
+        let n = frames / 20
+        log fact "tick" n
+        if n == 60 {
+            if let t = stale {
+                t.set("stale")
+                t.remove()
+            }
+            let r1 = MR::getRandom()
+            let r2 = MR::getRandom()
+            log fact "seed_ok" follows(r1, r2)
+            log fact "galaxy_ok" stage.find("OwnersGalaxy") != none
+            camera.mirror(false)
+            camera.fov(none)
+            camera.shake(0.0, 0)
+            screen.loading([])
+        }
+    }
+}

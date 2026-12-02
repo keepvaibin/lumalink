@@ -1,0 +1,69 @@
+{
+  "harness": 1,
+  "name": "kit-owners",
+  "about": "N-2045 (M-021, M-033, M-042, M-047, M-050): two mods ask LumaKit for the same single values. kit-owners seeds the random numbers, defines OwnersGalaxy, sets the field of view, the mirror, a shake, loading tips and a HUD text that times out; kit-owners-b asks for all of them too (its counter takes the slot the text left) and is taken out. kit-owners' stale HUD handle then changes nothing, its seed holds again (two draws in a row follow the kit's generator) and its galaxy is still found. Before: B's take-out gave the game's random numbers back and removed OwnersGalaxy for both.",
+  "proves": [
+    "script.build",
+    "kit.camera",
+    "kit.screen",
+    "kit.hud",
+    "kit.replay",
+    "kit.stage"
+  ],
+  "mods": [
+    "../../mods/lumakit",
+    "../../mods/kit-owners",
+    "../../mods/kit-owners-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.kit-owners-b.b_ready",
+        "exists": true
+      },
+      "timeout": 2400,
+      "take_out": "kit-owners-b"
+    },
+    {
+      "after": {
+        "fact": "mod.kit-owners.galaxy_ok",
+        "exists": true
+      },
+      "timeout": 2400,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.kit-owners.cue",
+      "is": 1
+    },
+    {
+      "fact": "mod.kit-owners-b.b_ready",
+      "is": true
+    },
+    {
+      "fact": "takeout.kit-owners-b",
+      "exists": true
+    },
+    {
+      "fact": "mod.kit-owners.seed_ok",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-owners.galaxy_ok",
+      "is": true
+    },
+    {
+      "fact": "takeout.lumakit",
+      "absent": true
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

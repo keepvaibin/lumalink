@@ -1,0 +1,35 @@
+// kit-owners-b (N-2045): the newer of two mods. At its 40th frame on EggStarGalaxy (after kit-owners' cue and the
+// two frames of its HUD text) it asks for everything kit-owners holds: a seed of its own, "OwnersGalaxy", a field of
+// view, the mirror, a shake, loading tips and a HUD counter in the top left (the slot kit-owners' text left);
+// "b_ready" then, and the test takes it out.
+use kit.camera
+use kit.screen
+use kit.hud
+use kit.replay
+use kit.stage
+
+var frames: u32 = 0
+var on_stage = false
+
+on stage "EggStarGalaxy" {
+    on_stage = true
+}
+
+on frame {
+    if not on_stage {
+        return
+    }
+    frames += 1
+    if frames == 40 {
+        replay.seed(9)
+        let drawn = MR::getRandom()
+        stage.define_galaxy(stage.Galaxy { name: "OwnersGalaxy", title: "B", dome: stage.Dome.Garden, stars: [] })
+        camera.fov(50.0)
+        camera.mirror(true)
+        camera.shake(9.0, 600)
+        screen.loading(["B tip"])
+        let c = hud.counter(hud.Corner.TopLeft, 5)
+        log fact "b_slot" c.slot
+        log fact "b_ready" drawn >= 0.0
+    }
+}

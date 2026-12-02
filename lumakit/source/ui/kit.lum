@@ -12,12 +12,14 @@
 //   The pointer (the mouse, touch) on a stop focuses it; A with the pointer on a slider's track sets it there, on a
 //   colour's swatch takes that colour, on a wheel's entry takes it.
 // A panel that pauses holds the world (svc.time) while it is open. Callbacks run at the frame's start after the
-// press. Everything belongs to the mod that opened it: its panels close when it stops, and a text field's keyboard
-// opened for it gives its text to no one.
+// press. Everything belongs to the mod that opened it: its panels close when it stops, a callback it had waiting for
+// the next frame (a button's, a slider's, a toggle's, a colour's, a list's, a wheel's) is not called, and a text
+// field's keyboard opened for it gives its text to no one.
 // A ModelView shows its frame only, and touch_layout's buttons are drawn but press nothing.
 
 use svc.draw
 use svc.input
+use ./owned
 use svc.time
 use ./hud
 
@@ -48,6 +50,8 @@ pub struct Open {
 let width: f32 = 380.0
 let row: f32 = 34.0
 let pad: f32 = 10.0
+// A row's text from its box's left edge: a label of a slider, toggle or colour, a list's row, a text field, a label.
+let inset: f32 = 8.0
 let wheel_size: f32 = 200.0
 let text_size: f32 = 22.0
 // The game's buttons in LumaInputGame.buttons (luma_input.h LUMA_INPUT_BUTTON_*, an anonymous C enum scripts do not name).
@@ -76,8 +80,15 @@ var editing_widget: i32 = -1
 // and what it made (a closure is a block of its memory, let go by its code) must be let go while it stops, not when
 // the keyboard closes after its code and memory are gone (M-051). Empty or one.
 var editing_done: list<fn(text)> = []
-// A callback taken this frame, run at the next frame's start.
+// The callbacks taken this frame, run at the next frame's start, and the mod of each (its panel's): a mod that stops
+// in between has its callbacks dropped, never called into its freed code (M-051).
 var queued: list<fn()> = []
+var queued_owners: list<u64> = []
+
+fn queue(owner: u64, f: fn()) {
+    queued.push(f)
+    queued_owners.push(owner)
+}
 
 // A box of a panel's layout: where a widget (and its row, for a list) is drawn, and whether it is a stop.
 struct Box {
@@ -322,6 +333,7 @@ task edit(id: u32, widget: i32, max_chars: u32) {
 on frame {
     let run = queued
     queued = []
+    queued_owners = []
     for f in run {
         f()
     }
@@ -374,7 +386,7 @@ on frame {
     match w {
         Widget.Button(label, on_press) => {
             if a {
-                queued.push(on_press)
+                queue(owners[i], on_press)
             }
         }
         Widget.Slider(label, min, max, value, on_change) => {
@@ -389,14 +401,14 @@ on frame {
             v = clamp(v, min, max)
             if v != value {
                 panels[i].widgets[b.widget] = Widget.Slider(label, min, max, v, on_change)
-                queued.push(fn() { on_change(v) })
+                queue(owners[i], fn() { on_change(v) })
             }
         }
         Widget.Toggle(label, is_on, on_change) => {
             if a or step != 0 {
                 let now = not is_on
                 panels[i].widgets[b.widget] = Widget.Toggle(label, now, on_change)
-                queued.push(fn() { on_change(now) })
+                queue(owners[i], fn() { on_change(now) })
             }
         }
         Widget.Colour(label, value, on_change) => {
@@ -408,13 +420,13 @@ on frame {
             }
             if c != value {
                 panels[i].widgets[b.widget] = Widget.Colour(label, c, on_change)
-                queued.push(fn() { on_change(c) })
+                queue(owners[i], fn() { on_change(c) })
             }
         }
         Widget.List(rows, on_choose) => {
             if a {
                 let r = b.sub
-                queued.push(fn() { on_choose(r) })
+                queue(owners[i], fn() { on_choose(r) })
             }
         }
         Widget.TextField(label, max_chars, on_done) => {
@@ -426,6 +438,9 @@ on frame {
             }
         }
         Widget.Wheel(entries, on_choose) => {
+            if entries.len() == 0 {
+                return
+            }
             var at = wheel_at[i].get(b.widget) ?? 0
             if step != 0 {
                 at = (at + step + entries.len()) % entries.len()
@@ -438,7 +453,7 @@ on frame {
             }
             wheel_at[i][b.widget] = at
             if a {
-                queued.push(fn() { on_choose(at) })
+                queue(owners[i], fn() { on_choose(at) })
             }
         }
         else => {}
@@ -485,7 +500,7 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
             draw.text(f, label, b.x + b.w * 0.5, ty, text_size, #FFFFFF, draw.Align.Centre, 0.0)
         }
         Widget.Slider(label, min, max, value, u13) => {
-            draw.text(f, label, b.x, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
+            draw.text(f, label, b.x + inset, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
             let tx = b.x + b.w * 0.5
             let tw = b.w * 0.5
             draw.rect(draw.Rect { x: tx, y: b.y + b.h * 0.5 - 2.0, w: tw, h: 4.0 }, #FFFFFF80)
@@ -496,7 +511,7 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
             draw.rect(draw.Rect { x: tx + tw * t - 5.0, y: b.y + 6.0, w: 10.0, h: b.h - 12.0 }, #FFFFFF)
         }
         Widget.Toggle(label, is_on, unused) => {
-            draw.text(f, label, b.x, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
+            draw.text(f, label, b.x + inset, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
             let box = draw.Rect { x: b.x + b.w - b.h + 6.0, y: b.y + 6.0, w: b.h - 12.0, h: b.h - 12.0 }
             draw.rect_outline(box, 2.0, #FFFFFF)
             if is_on {
@@ -504,7 +519,7 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
             }
         }
         Widget.Colour(label, value, u14) => {
-            draw.text(f, label, b.x, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
+            draw.text(f, label, b.x + inset, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
             let each = b.w * 0.5 / (palette.len() as f32)
             for k in 0..palette.len() {
                 let sx = b.x + b.w * 0.5 + each * (k as f32)
@@ -515,7 +530,7 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
             }
         }
         Widget.List(rows, u15) => {
-            draw.text(f, rows[b.sub], b.x + 8.0, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
+            draw.text(f, rows[b.sub], b.x + inset, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
         }
         Widget.TextField(label, u16, u17) => {
             draw.rect_outline(draw.Rect { x: b.x, y: b.y + 2.0, w: b.w, h: b.h - 4.0 }, 2.0, #FFFFFF)
@@ -523,7 +538,7 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
             if editing_id == ids[panel] and editing_widget == b.widget {
                 shown = "{label} ..."
             }
-            draw.text(f, shown, b.x + 8.0, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
+            draw.text(f, shown, b.x + inset, ty, text_size, #FFFFFF, draw.Align.Left, 0.0)
         }
         Widget.Wheel(entries, u18) => {
             let at = wheel_at[panel].get(b.widget) ?? 0
@@ -546,7 +561,7 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
             draw.image(tex, draw.Rect { x: b.x, y: b.y, w: size.x, h: size.y }, none, #FFFFFF)
         }
         Widget.Label(s) => {
-            draw.text(f, s, b.x, ty, text_size, #FFFFFF, draw.Align.Left, b.w)
+            draw.text(f, s, b.x + inset, ty, text_size, #FFFFFF, draw.Align.Left, b.w - inset)
         }
         Widget.ModelView(u19, u20) => {
             // The frame only: the model is not drawn.
@@ -557,13 +572,26 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
 
 // On-screen buttons where the player plays by touch: each a circle at (x, y) in the HUD's 4:3 frame (0 to
 // 1), radius in layout units. The buttons are drawn only: pressing one does not press its action. The newest
-// caller's layout shows; an empty list takes it away.
+// caller's layout shows; an empty list takes the caller's away, and the layout of the mod that gave one before shows
+// again.
+// Each mod's touch layout, by claim (kit.owned); touch_buttons is the newest's.
+var touch_claims = owned.OwnedStack {}
+var touch_layouts: map<u64, list<(input.Action, vec2, f32)>> = {}
 var touch_buttons: list<(input.Action, vec2, f32)> = []
-var touch_owner: u64 = 0
+
+fn settle_touch() {
+    touch_buttons = touch_layouts.get(touch_claims.top()) ?? []
+}
 
 pub fn touch_layout(buttons: list<(input.Action, vec2, f32)>) {
-    touch_buttons = buttons
-    touch_owner = caller()
+    if buttons.len() == 0 {
+        for id in touch_claims.end_owner(caller()) {
+            touch_layouts.remove(id)
+        }
+    } else {
+        touch_layouts[touch_claims.set(caller())] = buttons
+    }
+    settle_touch()
     if not drawing {
         draw.at(draw.Point.HudAfter, paint)
         drawing = true
@@ -596,8 +624,17 @@ on mods.stopped(gone) {
             remove_at(i)
         }
     }
-    if touch_owner == gone {
-        touch_buttons = []
-        touch_owner = 0
+    for id in touch_claims.end_owner(gone) {
+        touch_layouts.remove(id)
+    }
+    settle_touch()
+    // Its callbacks waiting for the next frame are dropped.
+    var q = queued.len()
+    while q > 0 {
+        q -= 1
+        if queued_owners[q] == gone {
+            queued.remove(q)
+            queued_owners.remove(q)
+        }
     }
 }

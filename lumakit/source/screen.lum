@@ -12,6 +12,7 @@
 use svc.ui
 use svc.time
 use svc.draw
+use ./owned
 
 let most_rows: i32 = 10
 
@@ -46,9 +47,15 @@ var title_pane: ui.Pane? = none
 var line_pane: ui.Pane? = none
 var row_panes: list<ui.Pane> = []
 
-// The loading screen's tips, its picture and who gave them (the newest caller's show).
+// The loading screen's tips and picture of each mod that gave them, by claim (kit.owned); the newest show, and when
+// that mod takes them away or stops, the earlier mod's show again. tips and tip_picture are the ones that show.
+struct Tips {
+    lines: list<text>
+    picture: draw.Texture?
+}
+var tip_claims = owned.OwnedStack {}
+var tip_sets: map<u64, Tips> = {}
 var tips: list<text> = []
-var tip_owner: u64 = 0
 var tip_picture: draw.Texture? = none
 var tip_at: i32 = 0
 var loading_set: bool = false
@@ -266,17 +273,34 @@ fn layouts_pausing() -> bool {
     return layout_pauses.contains(true)
 }
 
-// The tips shown while stages load, one each load in turn, with a picture over them; the newest caller's list.
-// An empty list takes them away.
+// The tips shown while stages load, one each load in turn, with a picture over them; the newest caller's list shows.
+// An empty list takes this mod's away, and the tips of the mod that gave them before show again.
 pub fn loading(t: list<text>, picture: draw.Texture? = none) {
-    tips = t
-    tip_owner = caller()
-    tip_picture = picture
-    tip_at = 0
+    if t.len() == 0 {
+        for id in tip_claims.end_owner(caller()) {
+            tip_sets.remove(id)
+        }
+    } else {
+        let id = tip_claims.set(caller())
+        tip_sets[id] = Tips { lines: t, picture: picture }
+    }
+    settle_tips()
     if not loading_set {
         draw.at(draw.Point.Loading, paint_loading)
         loading_set = true
     }
+}
+
+// The newest claim's tips and picture as the ones shown, from the first tip.
+fn settle_tips() {
+    if let set = tip_sets.get(tip_claims.top()) {
+        tips = set.lines
+        tip_picture = set.picture
+    } else {
+        tips = []
+        tip_picture = none
+    }
+    tip_at = 0
 }
 
 // Whether the loading point drew last frame (a new load shows the next tip), and this frame.
@@ -376,10 +400,12 @@ on mods.stopped(gone) {
             layout_pauses.remove(i)
         }
     }
-    if tip_owner == gone {
-        tips = []
-        tip_picture = none
-        tip_owner = 0
+    let gone_tips = tip_claims.end_owner(gone)
+    if gone_tips.len() > 0 {
+        for id in gone_tips {
+            tip_sets.remove(id)
+        }
+        settle_tips()
     }
     if holding and kind == 0 and not layouts_pausing() {
         time.release()

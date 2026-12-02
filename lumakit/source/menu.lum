@@ -242,10 +242,16 @@ fn page_slots(n: i32, p: i32) -> list<i32> {
     return out
 }
 
-// The open menu's rows written again (nothing while the pause menu is closed).
+// The open menu's rows written again, and the game's Back and Quit placed for them (nothing while the pause menu is
+// closed): an entry added, removed or stopped while the menu is open moves them at once.
 fn refresh() {
     if not pause_open {
         return
+    }
+    if let held = pause_menu {
+        if let m = held.get() {
+            place_game_buttons(m, ids.len() > 0)
+        }
     }
     let list = order()
     if page < 0 {
@@ -349,6 +355,8 @@ fn place_game_buttons(m: PauseMenu, room: bool) {
 // sound, its own disappear, the world going on once it is gone): the menu reads the pause button pressed while it
 // takes input. Nothing while the pause menu is not open; the request ends with the menu.
 var pause_open: bool = false
+// The pause menu open now, for placing its Back and Quit when the entries change.
+var pause_menu: ref<PauseMenu>? = none
 var close_wanted: bool = false
 var in_selecting: bool = false
 
@@ -374,14 +382,15 @@ hook after MR::isPressedPause(_) -> pressed {
 
 hook after PauseMenu::appear() {
     pause_open = true
+    pause_menu = ref(self)
     close_wanted = false
     page = 0
-    place_game_buttons(self, ids.len() > 0)
     refresh()
 }
 
 hook before PauseMenu::kill() {
     pause_open = false
+    pause_menu = none
     close_wanted = false
     ui.share_rows([])
     for sc in screens {
