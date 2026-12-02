@@ -61,7 +61,7 @@
                       "n": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 4294967295
+                        "maximum": 9999
                       }
                     }
                   }
@@ -84,7 +84,7 @@
                       "n": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 4294967295
+                        "maximum": 9999
                       }
                     }
                   }
@@ -107,7 +107,7 @@
                       "n": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 4294967295
+                        "maximum": 99
                       }
                     }
                   }
@@ -130,7 +130,7 @@
                       "n": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 4294967295
+                        "maximum": 6
                       }
                     }
                   }
@@ -153,7 +153,7 @@
                       "n": {
                         "type": "integer",
                         "minimum": 0,
-                        "maximum": 4294967295
+                        "maximum": 9999
                       }
                     }
                   }

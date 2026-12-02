@@ -1,9 +1,10 @@
 // kit.area: new kinds of area, placed like the game's, with what happens inside.
-// A kind is defined once by a mod (define, or its kit/area/<name>.json, read for every mod needing LumaKit
-// at its start). Its areas are placed as the game's
-// are, the shape by the name's end as the game names its own: "<name>Cube" (a box from its base), "<name>Sphere",
-// "<name>Cylinder" (in other mods' stages "<mod id>/<name>Cube" ...): the kernel's run-time alias rows make each an
-// object of the kit's class for that shape (KitAreaCube, KitAreaSphere, KitAreaCylinder, made by the factory rows
+// A kind is defined once by a mod (define, or its kit/area/<name>.json, read on the first frame the mod runs, so its
+// stages can place it; again after a restart). Its areas are placed as the game's are, the shape by the name's end as
+// the game names its own: "<mod id>/<name>Cube" (a box from its base), "<mod id>/<name>Sphere",
+// "<mod id>/<name>Cylinder" (alias names are one space for every mod, so two mods' "Wind" are "a/WindCube" and
+// "b/WindCube"; a mod that runs again takes its kinds' places from before, so its stages make its new definition):
+// the kernel's run-time alias rows make each an object of the kit's class for that shape (KitAreaCube, KitAreaSphere, KitAreaCylinder, made by the factory rows
 // LumaAreaCube, LumaAreaSphere, LumaAreaCylinder), whose first argument is the kind. The objects are the game's
 // AreaObj: the placement's own form, switches and following; each joins the manager its row names, "LumaArea" (no
 // game code reads it, so no game query sees them).
@@ -51,7 +52,7 @@ struct KindData { player_speed: f32 = 1.0, player_force: vec3? = none, camera: C
 let shape_ends: list<text> = ["Cube", "Sphere", "Cylinder"]
 let shape_classes: list<text> = ["KitAreaCube", "KitAreaSphere", "KitAreaCylinder"]
 
-// The kinds (a slot is never reused in a session): definitions, owners, whether they hold, a data camera, the code
+// The kinds (a slot is never reused in a session, but a mod that runs again takes its own back): definitions, owners, whether they hold, a data camera, the code
 // rig's actor kept as a handle, whether the player is inside, the camera control held while the player is inside.
 var kinds: list<Kind> = []
 var kind_owner: list<u64> = []
@@ -63,6 +64,9 @@ var kind_control: list<camera.Control?> = []
 // The areas standing in the stage: each one's kind and the object (an empty handle: gone with its stage).
 var area_kind: list<u32> = []
 var area_ref: list<ref<AreaObj>> = []
+// The alias names made ("<mod id>/<name>", each with its three shape ends) and the kind each makes.
+var alias_names: list<text> = []
+var alias_kinds: list<u32> = []
 
 fn kind_at(id: KindId) -> int? {
     if id.n == 0 or id.n > kinds.len() as u32 {
@@ -91,6 +95,43 @@ fn add_kind(owner: u64, k: Kind, cam: CameraData?) -> KindId {
             return KindId { n: (i + 1) as u32 }
         }
     }
+    // The run-time aliases (std alias_class): "<mod id>/<name>" and a shape's end make that shape's class whose first
+    // argument is the kind. Defined from a mod's call they are that mod's, gone with it; from the kit's frame (data
+    // kinds) they are the kit's, and an area of a stopped mod's kind stands inert (stood).
+    guard let info = mods.of_mod(owner) else {
+        push_kind(owner, k, cam, held)
+        log "kit.area: a kind \"{k.name}\" of a mod that is not running; not placeable"
+        return KindId { n: kinds.len() as u32 }
+    }
+    let name = "{info.id}/{k.name}"
+    // The name's place from before the mod stopped, off: taken again, so the alias rows that still name it make this
+    // kind.
+    for j in 0..alias_names.len() {
+        if alias_names[j] == name {
+            let i = (alias_kinds[j] - 1) as int
+            if not kind_live[i] {
+                kinds[i] = k
+                kind_owner[i] = owner
+                kind_live[i] = true
+                kind_cam_data[i] = cam
+                kind_rig_actor[i] = held
+                kind_inside[i] = false
+                kind_control[i] = none
+                alias_shapes(name, alias_kinds[j])
+                return KindId { n: alias_kinds[j] }
+            }
+        }
+    }
+    push_kind(owner, k, cam, held)
+    let n = kinds.len() as u32
+    if alias_shapes(name, n) {
+        alias_names.push(name)
+        alias_kinds.push(n)
+    }
+    return KindId { n: n }
+}
+
+fn push_kind(owner: u64, k: Kind, cam: CameraData?, held: ref<LiveActor>?) {
     kinds.push(k)
     kind_owner.push(owner)
     kind_live.push(true)
@@ -98,14 +139,23 @@ fn add_kind(owner: u64, k: Kind, cam: CameraData?) -> KindId {
     kind_rig_actor.push(held)
     kind_inside.push(false)
     kind_control.push(none)
-    let n = kinds.len() as u32
-    for s in 0..shape_ends.len() {
-        alias_class("{k.name}{shape_ends[s]}", shape_classes[s], [n as i32])
-    }
-    return KindId { n: n }
 }
 
-// A new kind of area for the calling mod: its areas placed as "<name>Cube", "<name>Sphere", "<name>Cylinder".
+// The three shapes' aliases of `name` for kind `n`; false when one is taken (the log names it; that shape is not
+// placeable for this kind).
+fn alias_shapes(name: text, n: u32) -> bool {
+    var all = true
+    for s in 0..shape_ends.len() {
+        if not alias_class("{name}{shape_ends[s]}", shape_classes[s], [n as i32]) {
+            log "kit.area: \"{name}{shape_ends[s]}\" is taken; that shape of the kind is not placeable"
+            all = false
+        }
+    }
+    return all
+}
+
+// A new kind of area for the calling mod: its areas placed as "<mod id>/<name>Cube", "<mod id>/<name>Sphere",
+// "<mod id>/<name>Cylinder".
 pub fn define(k: Kind) -> KindId {
     return add_kind(caller(), k, none)
 }
@@ -118,9 +168,16 @@ fn from_data(owner: u64, name: text, data: bytes) -> KindId? {
     return add_kind(owner, Kind { name: name, player_speed: d.player_speed, player_force: d.player_force }, d.camera)
 }
 
-// Each enabled mod's kit/area files, at LumaKit's start, so a kind from data alone is placeable.
-on start {
+// The mods whose kit/area files are defined: each running mod needing LumaKit, on the first frame it runs (none runs
+// at LumaKit's start), so a stage loaded after it starts can place its data kinds; again after a restart.
+var data_read: list<u64> = []
+
+fn read_data() {
     for m in mods.needing() {
+        if data_read.contains(m) {
+            continue
+        }
+        data_read.push(m)
         for name in mods.kit_names(m, "area") ?? [] {
             if let b = mods.kit_read(m, "area", name) {
                 from_data(m, name, b)
@@ -129,7 +186,11 @@ on start {
     }
 }
 
-// The calling mod's kind `name`: one it defined (or its data defined at LumaKit's start), else the one of its
+on frame {
+    read_data()
+}
+
+// The calling mod's kind `name`: one it defined (or its data defined), else the one of its
 // kit/area/<name>.json, defined now; none when there is neither or the file does not read as a kind.
 pub fn find(name: text) -> KindId? {
     let owner = caller()
@@ -327,8 +388,15 @@ fn stood(o: AreaObj) {
 
 // A mod that defined kinds was taken out: its kinds end (newest first), each one the player is in left
 // without its callback (its mod is gone), its camera given back; its areas forgotten (they stand inert until the
-// stage goes: AreaObj has no kill).
+// stage goes: AreaObj has no kill). Its data is read again when it runs again.
 on mods.stopped(gone) {
+    var r = data_read.len()
+    while r > 0 {
+        r -= 1
+        if data_read[r] == gone {
+            data_read.remove(r)
+        }
+    }
     var i = kinds.len()
     while i > 0 {
         i -= 1

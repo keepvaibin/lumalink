@@ -26,12 +26,14 @@
     "speed": {
       "type": "number",
       "exclusiveMinimum": 0,
-      "default": 15
+      "default": 15,
+      "maximum": 1000
     },
     "jump": {
       "type": "number",
       "minimum": 0,
-      "default": 30
+      "default": 30,
+      "maximum": 1000
     },
     "turn_degrees": {
       "type": "number",

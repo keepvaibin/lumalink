@@ -74,7 +74,7 @@
                 "fov_y": {
                   "type": "number",
                   "exclusiveMinimum": 1,
-                  "exclusiveMaximum": 179
+                  "exclusiveMaximum": 180
                 }
               }
             }
@@ -105,7 +105,8 @@
                 },
                 "distance": {
                   "type": "number",
-                  "exclusiveMinimum": 0
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000
                 }
               }
             }
@@ -128,7 +129,8 @@
               "properties": {
                 "distance": {
                   "type": "number",
-                  "exclusiveMinimum": 0
+                  "exclusiveMinimum": 0,
+                  "maximum": 100000
                 },
                 "height": {
                   "type": "number"

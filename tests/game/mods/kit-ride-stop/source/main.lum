@@ -1,0 +1,33 @@
+// kit-ride-stop: M-046. A code mount whose on_dismount writes a fact; the player rides it; the harness takes the mod
+// out while riding. LumaKit lets the rider off without calling on_dismount (the mod's code is not run after its stop).
+// Facts: riding (on the mount before the take-out); dismount_called (written only if on_dismount ran: must be absent).
+use kit.ride
+
+var dismounts: u32 = 0
+
+fn dismounted(m: LiveActor) {
+    dismounts += 1
+    log fact "dismount_called" dismounts
+}
+
+task run() {
+    // `on stage` fires before the opening ends and the player takes input: settle first.
+    wait 300 frames
+    guard holds("stage") else { return }
+    guard let look = model_named("Kuribo") else {
+        log fact "riding" false
+        return
+    }
+    let m = ride.define(ride.Mount { name: "stopper", look: look, seat_joint: "Center", on_dismount: dismounted })
+    ride.spawn(m, MR::getPlayerPos() ?? vec3(0.0, 0.0, 0.0))
+    wait 30 frames
+    log fact "riding" ride.riding() != none
+}
+
+on stage "EggStarGalaxy" {
+    start run()
+}
+
+on stop {
+    log "kit-ride-stop: taken out"
+}

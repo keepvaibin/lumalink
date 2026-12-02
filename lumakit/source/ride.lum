@@ -1,9 +1,11 @@
 // kit.ride: mounts and vehicles: getting on and off, their moves, the player posed on
 // them.
-// A mount is defined once by a mod (define, or its kit/ride/<name>.json, read for every mod needing LumaKit at
-// its start) and is an object of the kit's class KitMount wherever it stands: made by code (spawn: std make) or placed
-// in a stage under "<name>" in its own mod's stages, "<mod id>/<name>" elsewhere (the kernel's run-time alias row; the
-// first argument is the mount). The object shows the mount's model and carries a ride sensor, as the game's own rides
+// A mount is defined once by a mod (define, or its kit/ride/<name>.json, read on the first frame the mod runs, so
+// its stages can place it; again after a restart) and is an object of the kit's class KitMount wherever it stands: made
+// by code (spawn: std make) or placed in a stage under "<mod id>/<name>" (the kernel's run-time alias row; alias names
+// are one space for every mod, so two mods' "kart" are "a/kart" and "b/kart"; the first argument is the mount). A mod
+// that runs again takes its mounts' places from before, so stages placing "<mod id>/<name>" make its new definition.
+// The object shows the mount's model and carries a ride sensor, as the game's own rides
 // (SurfRay, Tamakoro): the player touching it asks to ride (MsgAutoRushBegin) and is bound to it, the game's rush; each
 // frame the game asks the mount where its rider sits (MsgUpdateBaseMtx): the rider's base matrix is the seat joint's;
 // the rider plays `rider_action`. The mount drives with the player's stick in the camera's axes, turning `turn_degrees`
@@ -14,7 +16,8 @@
 // so the module is used as `pstate`).
 // One rider (the player); the newest mount touched holds while another is ridden: it is refused (the game's
 // own answer, false). Every mount belongs to the mod that defined it: when it stops, its objects are killed
-// (a rider on one is let off first), its definitions go off, its alias rows go with the mod (the kernel's).
+// (a rider on one is let off first, without its on_dismount: its mod is gone), its definitions go off, its alias rows
+// go with the mod (the kernel's). The list of mounts standing forgets those gone with their stage.
 // MountId.spawn is also a module function (`ride.spawn(id, at)`); spawn gives none where the stage cannot make one
 // (as item.spawn).
 
@@ -54,9 +57,14 @@ let air_keep: f32 = 0.98
 var defs: list<Mount> = []
 var def_owner: list<u64> = []
 var def_live: list<bool> = []
-// The mounts standing in the stage: each one's definition and the object.
+// The mounts standing in the stage: each one's definition and the object. Those gone with their stage are forgotten
+// when the lists have doubled since the last look (prune_objs), so they do not grow for the session.
 var obj_def: list<u32> = []
 var obj_ref: list<ref<LiveActor>> = []
+var prune_at: int = 16
+// The alias names made and the definition each makes (a stopped mod's place is taken again when it runs again).
+var alias_names: list<text> = []
+var alias_defs: list<u32> = []
 // The ride now (one rider, the player): the mount (none: none), its definition, the rider; the definition the
 // object being made is for (make runs init at once).
 var ridden: ref<LiveActor>? = none
@@ -91,11 +99,41 @@ fn define_for(owner: u64, m: Mount) -> MountId {
             return MountId { n: (k + 1) as u32 }
         }
     }
+    // The run-time alias (std alias_class): "<mod id>/<name>" makes a KitMount whose first argument is the definition.
+    // Defined from a mod's call it is that mod's, gone with it; from the kit's frame (data mounts) it is the kit's, and
+    // a placement of a stopped mod's mount is not made (KitMount.init).
+    guard let info = mods.of_mod(owner) else {
+        defs.push(m)
+        def_owner.push(owner)
+        def_live.push(true)
+        log "kit.ride: a mount \"{m.name}\" of a mod that is not running; not placeable"
+        return MountId { n: defs.len() as u32 }
+    }
+    let name = "{info.id}/{m.name}"
+    // The name's place from before the mod stopped, off: taken again, so the alias row that still names it makes this
+    // definition.
+    for j in 0..alias_names.len() {
+        if alias_names[j] == name {
+            let k = (alias_defs[j] - 1) as int
+            if not def_live[k] {
+                defs[k] = m
+                def_owner[k] = owner
+                def_live[k] = true
+                alias_class(name, "KitMount", [alias_defs[j] as i32])
+                return MountId { n: alias_defs[j] }
+            }
+        }
+    }
     defs.push(m)
     def_owner.push(owner)
     def_live.push(true)
     let n = defs.len() as u32
-    alias_class(m.name, "KitMount", [n as i32])
+    if alias_class(name, "KitMount", [n as i32]) {
+        alias_names.push(name)
+        alias_defs.push(n)
+    } else {
+        log "kit.ride: \"{name}\" is taken; the mount is made by spawn only"
+    }
     return MountId { n: n }
 }
 
@@ -125,7 +163,8 @@ fn from_data(owner: u64, name: text, data: bytes) -> MountId? {
                                      moves: moves })
 }
 
-// The calling mod's mount `name`: one it defined (or its data defined at LumaKit's start), else none.
+// The calling mod's mount `name`: one it defined (or its data defined), else the one of its kit/ride/<name>.json,
+// defined now; none when there is neither or the file does not read as a mount.
 pub fn find(name: text) -> MountId? {
     let owner = caller()
     for k in 0..defs.len() {
@@ -137,15 +176,42 @@ pub fn find(name: text) -> MountId? {
     return from_data(owner, name, data)
 }
 
-// Each enabled mod's kit/ride files, at LumaKit's start, so a mount from data alone is placeable.
-on start {
+// The mods whose kit/ride files are defined: each running mod needing LumaKit, on the first frame it runs (none runs
+// at LumaKit's start), so a stage loaded after it starts can place its data mounts; again after a restart.
+var data_read: list<u64> = []
+
+fn read_data() {
     for m in mods.needing() {
+        if data_read.contains(m) {
+            continue
+        }
+        data_read.push(m)
         for name in mods.kit_names(m, "ride") ?? [] {
             if let b = mods.kit_read(m, "ride", name) {
                 from_data(m, name, b)
             }
         }
     }
+}
+
+on frame {
+    read_data()
+}
+
+// The mounts gone with their stage forgotten, when the lists have doubled since the last time.
+fn prune_objs() {
+    if obj_ref.len() < prune_at {
+        return
+    }
+    var i = obj_ref.len()
+    while i > 0 {
+        i -= 1
+        if obj_ref[i].get() == none {
+            obj_ref.remove(i)
+            obj_def.remove(i)
+        }
+    }
+    prune_at = max(16, obj_ref.len() * 2)
 }
 
 // The mount at `at` in the stage playing now, for the calling mod; none for a handle not the calling mod's or when the
@@ -169,12 +235,12 @@ pub fn riding() -> ref<LiveActor>? {
 
 // The rider off the mount now, jumping off it (the game's end of a bind); nothing when not riding.
 pub fn dismount() {
-    let_off(true)
+    let_off(true, true)
 }
 
 // The rider off the mount ridden: the game's bind ended (jumping off when `jump`; the game ended it itself when not),
-// the moves gated again, on_dismount called with the mount.
-fn let_off(jump: bool) {
+// the moves gated again, on_dismount called with the mount when `call` (not for a stopped mod's mount).
+fn let_off(jump: bool, call: bool) {
     guard let r = ridden else { return }
     let d = defs[(ridden_def - 1) as int]
     let mount = r.get()
@@ -192,6 +258,9 @@ fn let_off(jump: bool) {
     MR::validateClipping(m)
     if jump {
         MR::endBindAndPlayerJump(m, m.mGravity * (0.0 - d.jump), 0)
+    }
+    if not call {
+        return
     }
     if let f = d.on_dismount {
         f(m)
@@ -263,6 +332,7 @@ class KitMount : LiveActor made by LumaObj {
         // Its front from its placement: the yaw of its rotation (the game's y turn).
         let yaw = self.mRotation.y * 0.017453292
         front = vec3(sin(yaw), 0.0, cos(yaw))
+        prune_objs()
         obj_def.push(def)
         obj_ref.push(ref(self))
         self.makeActorAppeared()
@@ -311,7 +381,7 @@ class KitMount : LiveActor made by LumaObj {
         if MR::isMsgRushCancel(msg) {
             // The game ended the ride (the rider hurt, a demo): thrown off, not jumping.
             if is_ridden(self) and holds("player") {
-                let_off(false)
+                let_off(false, true)
             }
             return true
         }
@@ -326,7 +396,7 @@ class KitMount : LiveActor made by LumaObj {
             return false
         }
         `MR::endBindAndPlayerDamageMsg(LiveActor *, u32)`(self, msg)
-        let_off(false)
+        let_off(false, true)
         return true
     }
 
@@ -402,9 +472,17 @@ class KitMount : LiveActor made by LumaObj {
     }
 }
 
-// A mod that defined mounts was taken out: a rider on one of its mounts is let off, its mounts killed with
-// the game's own kill (newest first), its definitions off in their places (other mods' numbers hold).
+// A mod that defined mounts was taken out: a rider on one of its mounts is let off without its on_dismount (the mod's
+// code is not run after its stop), its mounts killed with the game's own kill (newest first), its definitions off in
+// their places (other mods' numbers hold); its data read again when it runs again.
 on mods.stopped(gone) {
+    var r = data_read.len()
+    while r > 0 {
+        r -= 1
+        if data_read[r] == gone {
+            data_read.remove(r)
+        }
+    }
     var i = obj_ref.len()
     while i > 0 {
         i -= 1
@@ -413,7 +491,7 @@ on mods.stopped(gone) {
         if def_owner[k] == gone and holds("player") {
             if let a = obj_ref[i].get() {
                 if is_ridden(a) {
-                    let_off(true)
+                    let_off(true, false)
                 }
                 a.kill()
             }

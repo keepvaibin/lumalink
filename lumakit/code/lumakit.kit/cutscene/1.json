@@ -106,7 +106,7 @@
                       "fov": {
                         "type": "number",
                         "exclusiveMinimum": 1,
-                        "exclusiveMaximum": 179,
+                        "exclusiveMaximum": 180,
                         "default": 45
                       }
                     }
@@ -151,7 +151,7 @@
                       "fov": {
                         "type": "number",
                         "exclusiveMinimum": 1,
-                        "exclusiveMaximum": 179,
+                        "exclusiveMaximum": 180,
                         "default": 45
                       }
                     }

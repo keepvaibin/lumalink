@@ -3,12 +3,16 @@
 // A kind is defined once by a mod (define, or its kit/actor/<name>.json) and is an object of the kit's class
 // KitActor wherever it stands: made by code (spawn: std make) or placed in a stage under "<mod id>/<name>" (the
 // kernel's run-time alias row; alias names are one space for every mod, so two mods' "walker" are "a/walker" and
-// "b/walker"). A mod's data kinds are defined on the first frame it runs, before any stage it is in loads, so its
-// stage patches can place them. KitActor shows the kind's model, starts its
+// "b/walker"; a mod that runs again takes its kinds' places from before, so its stages make its new definition). A
+// mod's data kinds are defined on the first frame it runs, before any stage it is in loads, so its stage patches can
+// place them; a data file whose base is not LiveActor is reported for that mod and left out, its other files read.
+// KitActor shows the kind's model, starts its
 // idle action, has its sensors, stands on the ground under gravity with a shadow, runs the kind's callbacks, and is
 // defeated by the kind's attacks: its "Down" action, then its drops, then gone.
 // Everything belongs to the mod that defined it: when it stops, its objects are killed with the game's own
 // kill and its attached models taken away; its kinds stay in their places, off, so other mods' numbers hold.
+// The lists of objects and attached models forget what went with its stage, so they do not grow for the session; an
+// attached model's handle names its place and that place's use, so an old handle never reaches a newer model.
 
 use ./item
 use ./talk
@@ -109,6 +113,11 @@ var kind_live: list<bool> = []
 var obj_kind: list<u32> = []
 var obj_owner: list<u64> = []
 var obj_ref: list<ref<LiveActor>> = []
+// The objects gone with their stage are forgotten when the lists have doubled since the last look (prune_objs).
+var prune_at: int = 16
+// The alias names made and the kind each makes (a stopped mod's place is taken again when it runs again).
+var alias_names: list<text> = []
+var alias_kinds: list<u32> = []
 // The kind the object being made is for (make runs init at once).
 var making: u32 = 0
 // The attached models: each one's object, the object it rides on, the joint, the offset, the mod.
@@ -119,6 +128,10 @@ var att_offset: list<mat34?> = []
 var att_owner: list<u64> = []
 // Hidden by the kit while its carrier is dead (shown again when the carrier appears).
 var att_hid: list<bool> = []
+// Each place's use: a handle is its place + 1 in the low 16 bits and the use in the high 16, so a place taken again
+// (its model gone) does not answer to the handle of the model before.
+var att_use: list<u32> = []
+let att_most: int = 65535
 
 // The kind `k` names, when it is the calling mod's and still holds.
 fn kind_at(k: KindId) -> int? {
@@ -157,19 +170,40 @@ fn define_for(owner: u64, k: Kind) -> KindId {
             return KindId { n: (i + 1) as u32 }
         }
     }
-    kinds.push(k)
-    kind_owner.push(owner)
-    kind_live.push(true)
-    let n = kinds.len() as u32
     // The run-time alias (std alias_class): "<mod id>/<name>" makes a KitActor whose first argument
     // is the kind, the others the placement's own. Defined from a mod's call it is that mod's, gone with it; from the
     // kit's frame (data kinds) it is the kit's, and a placement of a stopped mod's kind is not made (KitActor.init).
     guard let info = mods.of_mod(owner) else {
+        kinds.push(k)
+        kind_owner.push(owner)
+        kind_live.push(true)
         log "kit.actor: a kind \"{k.name}\" of a mod that is not running; not placeable"
-        return KindId { n: n }
+        return KindId { n: kinds.len() as u32 }
     }
-    if not alias_class("{info.id}/{k.name}", "KitActor", [n as i32]) {
-        log "kit.actor: \"{info.id}/{k.name}\" is taken; the kind is made by spawn only"
+    let name = "{info.id}/{k.name}"
+    // The name's place from before the mod stopped, off: taken again, so the alias row that still names it makes this
+    // kind.
+    for j in 0..alias_names.len() {
+        if alias_names[j] == name {
+            let i = (alias_kinds[j] - 1) as int
+            if not kind_live[i] {
+                kinds[i] = k
+                kind_owner[i] = owner
+                kind_live[i] = true
+                alias_class(name, "KitActor", [alias_kinds[j] as i32])
+                return KindId { n: alias_kinds[j] }
+            }
+        }
+    }
+    kinds.push(k)
+    kind_owner.push(owner)
+    kind_live.push(true)
+    let n = kinds.len() as u32
+    if alias_class(name, "KitActor", [n as i32]) {
+        alias_names.push(name)
+        alias_kinds.push(n)
+    } else {
+        log "kit.actor: \"{name}\" is taken; the kind is made by spawn only"
     }
     return KindId { n: n }
 }
@@ -226,6 +260,16 @@ fn data_kind(owner: u64, name: text) -> KindId? {
         return none
     }
     guard let d = json.decode<KindData>(data) else {
+        return none
+    }
+    if d.base != "LiveActor" {
+        // Reported for the mod that gave the file, not as LumaKit's script error (define's for code): the mod's other
+        // kit/actor files are still read.
+        var id = "?"
+        if let info = mods.of_mod(owner) {
+            id = info.id
+        }
+        log "kit.actor: {id}'s kit/actor/{name}.json: base is {d.base}; a data kind's base is LiveActor; not defined"
         return none
     }
     var k = Kind { name: name, base: d.base, on_ground: d.on_ground, shadow: d.shadow }
@@ -463,6 +507,7 @@ class KitActor : LiveActor made by LumaObj {
                 talk_ctrl = ref(made)
             }
         }
+        prune_objs()
         obj_kind.push(kind)
         obj_owner.push(kind_owner[(kind - 1) as int])
         obj_ref.push(ref(self))
@@ -727,8 +772,14 @@ pub fn drop(a: LiveActor, gives: item.Gives) {
         item.Gives.Coins(n) => {
             // The holder pops only coins the object declared (CoinHolder::appearCoin finds no host info for an
             // undeclared one and makes none); each defeat declares its own n, so a kind that comes back drops again.
-            MR::declareCoin(a, n as i32)
-            MR::appearCoinPop(a, a.mPosition, n as i32)
+            // At most 9999 (the kit's data takes no more): a count past i32 would be a script error, and the pop makes
+            // each coin.
+            var c = n
+            if c > 9999 {
+                c = 9999
+            }
+            MR::declareCoin(a, c as i32)
+            MR::appearCoinPop(a, a.mPosition, c as i32)
         }
         else => item.give(gives)
     }
@@ -738,34 +789,73 @@ pub fn drop(a: LiveActor, gives: item.Gives) {
 
 // The model `look` riding on joint `joint` of `to` (offset from the joint, none for none), each frame after `to`
 // moved, until removed, `to` is gone or the mod stops. Its handle.
+// An empty handle (0) when no model could be made (the model is not in the game's files, or no stage can make one).
 pub fn attach(to: LiveActor, look: model, joint: text, offset: mat34? = none) -> Attached {
-    var obj: ref<LiveActor>? = none
     if not item.has_model(look) {
         log "kit.actor: attach: model {look.name()} is not in the game's files; nothing attached"
-    } else {
-        let made = make("KitAttached", MakePlace { at: to.mPosition }, 1)
-        if let o = made.first() {
-            o.initModelManagerWithAnm(look.name(), none, false)
-            MR::connectToSceneMapObj(o)
-            o.makeActorAppeared()
-            obj = ref(o)
-        }
+        return Attached { n: 0 }
     }
-    att_obj.push(obj)
-    att_on.push(ref(to))
-    att_joint.push(joint)
-    att_offset.push(offset)
-    att_owner.push(caller())
-    att_hid.push(false)
-    return Attached { n: att_obj.len() as u32 }
+    let made = make("KitAttached", MakePlace { at: to.mPosition }, 1)
+    guard let o = made.first() else {
+        return Attached { n: 0 }
+    }
+    o.initModelManagerWithAnm(look.name(), none, false)
+    MR::connectToSceneMapObj(o)
+    o.makeActorAppeared()
+    // A place whose model went (removed, or gone with its stage) is taken again; else a new place.
+    var i = -1
+    for j in 0..att_obj.len() {
+        if let h = att_obj[j] {
+            if h.get() != none {
+                continue
+            }
+        }
+        i = j
+        break
+    }
+    if i < 0 {
+        if att_obj.len() >= att_most {
+            log "kit.actor: attach: {att_most} attached models stand; nothing attached"
+            o.kill()
+            return Attached { n: 0 }
+        }
+        att_obj.push(none)
+        att_on.push(ref(to))
+        att_joint.push(joint)
+        att_offset.push(offset)
+        att_owner.push(0)
+        att_hid.push(false)
+        att_use.push(0)
+        i = att_obj.len() - 1
+    }
+    att_obj[i] = ref(o)
+    att_on[i] = ref(to)
+    att_joint[i] = joint
+    att_offset[i] = offset
+    att_owner[i] = caller()
+    att_hid[i] = false
+    att_use[i] = (att_use[i] + 1) & 0xFFFF
+    return Attached { n: (att_use[i] << 16) | ((i + 1) as u32) }
+}
+
+// The place of a handle's model, when the handle names the model standing there now.
+fn att_at(h: Attached) -> int? {
+    let place = (h.n & 0xFFFF) as int
+    if place == 0 or place > att_obj.len() {
+        return none
+    }
+    let i = place - 1
+    if att_use[i] != (h.n >> 16) {
+        return none
+    }
+    return i
 }
 
 // Takes the attached model away (nothing for one already gone or not the calling mod's).
 pub fn remove(h: Attached) {
-    if h.n == 0 or h.n > att_obj.len() as u32 {
+    guard let i = att_at(h) else {
         return
     }
-    let i = (h.n - 1) as int
     if att_owner[i] != caller() {
         return
     }
@@ -774,10 +864,9 @@ pub fn remove(h: Attached) {
 
 // Whether the attached model still rides.
 pub fn alive(h: Attached) -> bool {
-    if h.n == 0 or h.n > att_obj.len() as u32 {
+    guard let i = att_at(h) else {
         return false
     }
-    let i = (h.n - 1) as int
     if let o = att_obj[i] {
         return o.get() != none and att_on[i].get() != none
     }
@@ -815,7 +904,11 @@ fn read_data() {
         data_read.push(m)
         for file in mods.kit_names(m, "actor") ?? [] {
             if data_kind(m, file) == none {
-                log "kit.actor: kit/actor/{file}.json is not a kind (an unknown sensor, attack or content name)"
+                var id = "?"
+                if let info = mods.of_mod(m) {
+                    id = info.id
+                }
+                log "kit.actor: {id}'s kit/actor/{file}.json is not a kind (a base, sensor, attack or content name)"
             }
         }
     }
@@ -888,10 +981,28 @@ pub fn spawn_game(name: text, at: vec3) -> LiveActor? {
     guard let a = made.first() else {
         return none
     }
+    prune_objs()
     obj_kind.push(0)
     obj_owner.push(caller())
     obj_ref.push(ref(a))
     return a
+}
+
+// The objects gone with their stage forgotten, when the lists have doubled since the last time.
+fn prune_objs() {
+    if obj_ref.len() < prune_at {
+        return
+    }
+    var j = obj_ref.len()
+    while j > 0 {
+        j -= 1
+        if obj_ref[j].get() == none {
+            obj_ref.remove(j)
+            obj_kind.remove(j)
+            obj_owner.remove(j)
+        }
+    }
+    prune_at = max(16, obj_ref.len() * 2)
 }
 
 // ---- a stopped mod's objects ----------------------------------------------------------------------------------------

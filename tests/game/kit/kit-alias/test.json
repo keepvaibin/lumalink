@@ -1,0 +1,80 @@
+{
+  "harness": 1,
+  "name": "kit-alias",
+  "about": "M-043: kit-alias and kit-alias-b both define an area kind \"Wind\" (code) and a data mount \"kart\" (kit/ride/kart.json, read on LumaKit's frame). Each is aliased as \"<mod id>/<name>\" (\"kit-alias/WindCube\", \"kit-alias-b/WindCube\", \"kit-alias/kart\", \"kit-alias-b/kart\"): no alias is refused as taken, and std make of either mod's \"<mod id>/kart\" makes an object. Before: both aliased the bare \"WindCube\" and \"kart\"; the second was refused and its stages made the first mod's kind.",
+  "proves": [
+    "script.build",
+    "script.library.call",
+    "kit.area",
+    "kit.ride"
+  ],
+  "mods": [
+    "../../mods/lumakit",
+    "../../mods/kit-alias",
+    "../../mods/kit-alias-b"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.kit-alias.done",
+        "is": true
+      },
+      "timeout": 2400
+    },
+    {
+      "after": {
+        "fact": "mod.kit-alias-b.done",
+        "is": true
+      },
+      "timeout": 2400,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.kit-alias.area_defined",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias.kart_found",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias.own_made",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias.other_made",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias-b.area_defined",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias-b.kart_found",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias-b.own_made",
+      "is": true
+    },
+    {
+      "fact": "mod.kit-alias-b.other_made",
+      "is": true
+    },
+    {
+      "no_log": "is taken"
+    },
+    {
+      "no_log": "script error"
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

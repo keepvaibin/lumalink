@@ -1,0 +1,22 @@
+{
+  "format": "1.0",
+  "id": "kit-alias",
+  "version": "1.0.0",
+  "name": "kit-alias",
+  "summary": "LumaKit area and ride conformance: one kind name in two mods (M-043).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ],
+  "kit": {
+    "lumakit.ride": 1
+  }
+}

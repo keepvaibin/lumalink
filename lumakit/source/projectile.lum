@@ -1,6 +1,8 @@
 // kit.projectile: things thrown or shot, with bounces, life, trail, burst and a hit callback.
 // A shot is an object of the kit's class KitShot: made by std make the first time, and a dead one of a stage made again
-// for the next throw (the game's actors stay for their stage, so the pool is the most shots ever alive at once). Each
+// for the next throw of the same look and radius (the game's actors stay for their stage, so the pool is the most shots
+// ever alive at once). A slot whose object went with its stage, or whose make gave none, takes the next new object, so
+// the slots never outnumber the shots alive at once in one stage. Each
 // frame, before the game moves it (base.movement: its sensors, then position += velocity): gravity added when it
 // `falls` (the game's gravity at its place, MR::calcGravity through onCalcGravity), then the map along this frame's
 // step asked (MR::getFirstPolyNormalOnLineToMap) when `hits_map`: a hit there is the callback's. A sensor touching the
@@ -47,7 +49,8 @@ pub fn burst_always(h: Hit, mine: HitSensor, other: HitSensor) -> Then {
 let fall_strength: f32 = 1.0
 let burst_frames: u32 = 30
 
-// The shots of this session: each slot's shot, owner, the object (made once, made again for the next shot of a stage),
+// The shots of this session: each slot's shot, owner, the object (made once, made again for the next shot of a stage;
+// none or gone: the slot is free for a new object),
 // whether it flies, frames left, bounces left, whether it stuck, frames left of its burst.
 var shots: list<Shot> = []
 var shot_owner: list<u64> = []
@@ -70,35 +73,53 @@ var making: int = -1
 // cannot make one.
 pub fn throw(s: Shot) -> ref<LiveActor>? {
     let owner = caller()
-    // A slot whose object is dead (a shot of this stage gone) takes it; else a new slot and object.
+    // A slot whose object is dead (a shot of this stage gone) and made for the same look and radius takes it; else a
+    // slot with no object (gone with its stage, or never made) or a new slot, with a new object.
     var slot = -1
+    var free = -1
     for i in 0..shots.len() {
-        if not shot_live[i] and shot_bursting[i] == 0 {
-            if let h = shot_obj[i] {
-                if let o = h.get() {
-                    if MR::isDead(o) {
-                        slot = i
-                        break
-                    }
-                }
+        guard let h = shot_obj[i] else {
+            if free < 0 {
+                free = i
             }
+            continue
+        }
+        guard let o = h.get() else {
+            if free < 0 {
+                free = i
+            }
+            continue
+        }
+        if not shot_live[i] and shot_bursting[i] == 0 and MR::isDead(o) and made_alike(shots[i], s) {
+            slot = i
+            break
         }
     }
     if slot < 0 {
-        shots.push(s)
-        shot_owner.push(owner)
-        shot_obj.push(none)
-        shot_live.push(false)
-        shot_life.push(0)
-        shot_bounces.push(0)
-        shot_stuck.push(false)
-        shot_bursting.push(0)
-        shot_age.push(0)
-        shot_passed.push([])
-        slot = shots.len() - 1
+        if free < 0 {
+            shots.push(s)
+            shot_owner.push(owner)
+            shot_obj.push(none)
+            shot_live.push(false)
+            shot_life.push(0)
+            shot_bounces.push(0)
+            shot_stuck.push(false)
+            shot_bursting.push(0)
+            shot_age.push(0)
+            shot_passed.push([])
+            free = shots.len() - 1
+        }
+        slot = free
+        // The slot as new: KitShot's init reads its shot (look, radius).
+        shots[slot] = s
+        shot_owner[slot] = owner
+        shot_obj[slot] = none
+        shot_live[slot] = false
+        shot_bursting[slot] = 0
         making = slot
         let made = make("KitShot", MakePlace { at: s.from, args: [slot + 1, 0, 0, 0, 0, 0, 0, 0] }, 1)
         making = -1
+        // None made: the slot stays free for the next throw.
         guard let o = made.first() else { return none }
         shot_obj[slot] = ref(o)
     }
@@ -108,6 +129,22 @@ pub fn throw(s: Shot) -> ref<LiveActor>? {
     guard let o = h.get() else { return none }
     begin(slot, o)
     return h
+}
+
+// Whether an object made for shot `a` serves shot `b`: the model and the sensor's radius are set when it is made.
+fn made_alike(a: Shot, b: Shot) -> bool {
+    if a.radius != b.radius {
+        return false
+    }
+    var la = ""
+    var lb = ""
+    if let m = a.look {
+        la = m.name()
+    }
+    if let m = b.look {
+        lb = m.name()
+    }
+    return la == lb and (a.look == none) == (b.look == none)
 }
 
 // Slot `i`'s shot starts on its object: placed, its look, its trail and sound, flying.

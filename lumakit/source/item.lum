@@ -13,6 +13,7 @@
 // ids were first carried in. A file's copy takes it along; an erased file forgets it.
 // Everything belongs to the mod that defined it: when it stops, its items' objects are killed with the
 // game's own kill, its definitions and alias rows go; its inventory stays on the file for when it is on again.
+// The lists of objects and crystals standing forget those gone with their stage, so they do not grow for the session.
 
 use ./player/form
 use svc.save
@@ -60,6 +61,8 @@ var def_live: list<bool> = []
 // The objects standing in the stage: each one's item (its place in defs) and the object.
 var obj_item: list<u32> = []
 var obj_ref: list<ref<LiveActor>> = []
+// The objects (and crystals) gone with their stage are forgotten when the lists have doubled since the last look.
+var prune_at: int = 16
 // The alias names made and the definition each makes (a stopped mod's place is taken again when it restarts).
 var alias_names: list<text> = []
 var alias_defs: list<u32> = []
@@ -69,8 +72,9 @@ var cage_obj: list<ref<LiveActor>> = []
 // The definition the object being made is for (make runs init at once).
 var making: u32 = 0
 
-// Gives `g` to the player now: coins and star bits counted as the game counts its own, a life each (99 at most, the
-// game's most), health as the game's heart pickups give it, a form through kit.player.form, a mod's function with the
+// Gives `g` to the player now: coins and star bits counted as the game counts its own (at most 2147483647 at once, the
+// game's count), a life each (99 at most, the game's most), health as the game's heart pickups give it (at most the
+// player's most health: the game fills to it and no further), a form through kit.player.form, a mod's function with the
 // player. Carry is counted by the item that gives it (give_item, a pickup); given bare it is nothing. Lives are given once
 // the game's files are read; the rest only to a player in a stage (nothing otherwise).
 pub fn give(g: Gives) {
@@ -102,9 +106,19 @@ pub fn give(g: Gives) {
 
 fn give_player(g: Gives) {
     match g {
-        Gives.Coins(n) => MR::incCoin(n as i32)
-        Gives.StarBits(n) => MR::addStarPiece(n as i32)
-        Gives.Health(n) => MR::incPlayerLife(n)
+        Gives.Coins(n) => MR::incCoin(game_count(n))
+        Gives.StarBits(n) => MR::addStarPiece(game_count(n))
+        Gives.Health(n) => {
+            // The game adds health once a step of n while the player swims (MarioAccess::incLife): past his most it
+            // only holds the frame.
+            var k = n
+            if let p = MarioAccess::getPlayerActor() {
+                if k > p.mMaxHealth {
+                    k = p.mMaxHealth
+                }
+            }
+            MR::incPlayerLife(k)
+        }
         Gives.Form(f) => form.set(f)
         Gives.Call(f) => {
             if let p = MR::getPlayerDemoActor() {
@@ -115,6 +129,14 @@ fn give_player(g: Gives) {
         }
         else => {}
     }
+}
+
+// A count as the game's int: past 2147483647 it is that (a larger u32 would be a script error as an i32).
+fn game_count(n: u32) -> i32 {
+    if n > 2147483647 {
+        return 2147483647
+    }
+    return n as i32
 }
 
 // ---- the inventory --------------------------------------------------------------------------------------------------
@@ -478,6 +500,7 @@ class KitItem : LiveActor made by LumaObj {
                 }
             }
         }
+        prune_objs()
         obj_item.push(def)
         obj_ref.push(ref(self))
         self.makeActorAppeared()
@@ -574,6 +597,30 @@ pub fn spawn(i: ItemId, at: vec3) -> LiveActor? {
     let made = make("KitItem", MakePlace { at: at, args: [i.n as i32, 0, 0, 0, 0, 0, 0, 0] }, 1)
     making = 0
     return made.first()
+}
+
+// The objects and crystals gone with their stage forgotten, when the lists have doubled since the last time.
+fn prune_objs() {
+    if obj_ref.len() < prune_at {
+        return
+    }
+    var i = obj_ref.len()
+    while i > 0 {
+        i -= 1
+        if obj_ref[i].get() == none {
+            obj_ref.remove(i)
+            obj_item.remove(i)
+        }
+    }
+    var c = cage_item.len()
+    while c > 0 {
+        c -= 1
+        if cage_item[c].get() == none or cage_obj[c].get() == none {
+            cage_item.remove(c)
+            cage_obj.remove(c)
+        }
+    }
+    prune_at = max(16, max(obj_ref.len(), cage_item.len()) * 2)
 }
 
 // What the item gives, given to the player now without an object (a shop's ware, a quest's reward); Carry counts

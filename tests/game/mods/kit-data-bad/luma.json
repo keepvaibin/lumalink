@@ -1,0 +1,23 @@
+{
+  "format": "1.0",
+  "id": "kit-data-bad",
+  "version": "1.0.0",
+  "name": "kit-data-bad",
+  "summary": "LumaKit data schemas (M-053): a kind with a base the kit does not take and an item giving 4294967295 lives; lumalink check refuses both.",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ],
+  "kit": {
+    "lumakit.actor": 1,
+    "lumakit.item": 1
+  }
+}

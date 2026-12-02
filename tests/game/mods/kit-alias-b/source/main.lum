@@ -1,0 +1,37 @@
+// kit-alias (kit-alias-b): M-043. This mod and kit-alias both define an area kind "Wind" (code) and a mount "kart" (data,
+// kit/ride/kart.json, read by LumaKit's frame): each is placeable as "<mod id>/<name>", so neither name is taken from
+// the other. Facts, after the stage's opening:
+// area_defined   area.define of "Wind" gave a kind
+// kart_found     ride.find("kart") gave this mod's data mount
+// own_made       std make of "kit-alias-b/kart" made an object (this mod's alias row)
+// other_made     std make of "kit-alias/kart" made an object too (the other mod's row: two names, no clash)
+// done           the checks ran
+use kit.area
+use kit.ride
+
+// The alias names are made while running: a literal is checked at build against the game's own factory rows.
+var own: text = "kit-alias-b"
+var other: text = "kit-alias"
+
+task run() {
+    // `on stage` fires before the opening ends: settle first.
+    wait 120 frames
+    guard holds("stage") else { return }
+    let wind = area.define(area.Kind { name: "Wind", player_speed: 0.5 })
+    log fact "area_defined" wind.n > 0
+    guard let kart = ride.find("kart") else {
+        log fact "kart_found" false
+        return
+    }
+    log fact "kart_found" kart.n > 0
+    let at = (MR::getPlayerPos() ?? vec3(0.0, 0.0, 0.0)) + vec3(0.0, 0.0, 3000.0)
+    let mine = make("{own}/kart", MakePlace { at: at }, 1)
+    log fact "own_made" mine.len() == 1
+    let theirs = make("{other}/kart", MakePlace { at: at + vec3(600.0, 0.0, 0.0) }, 1)
+    log fact "other_made" theirs.len() == 1
+    log fact "done" true
+}
+
+on stage "EggStarGalaxy" {
+    start run()
+}

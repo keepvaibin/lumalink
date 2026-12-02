@@ -1,0 +1,58 @@
+{
+  "harness": 1,
+  "name": "kit-ride-stop",
+  "about": "M-046: kit-ride-stop's mount (on_dismount writes a fact) is ridden; the harness takes the mod out while riding. LumaKit's stop handler lets the rider off and kills the mount without calling the stopped mod's on_dismount; LumaKit stays on. Before: let_off(true) called on_dismount after the mod's stop.",
+  "proves": [
+    "script.build",
+    "kit.ride"
+  ],
+  "mods": [
+    "../../mods/lumakit",
+    "../../mods/kit-ride-stop"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "after": {
+        "fact": "mod.kit-ride-stop.riding",
+        "is": true
+      },
+      "take_out": "kit-ride-stop",
+      "timeout": 2400
+    },
+    {
+      "after": {
+        "log": "kit-ride-stop: taken out"
+      },
+      "end": true,
+      "timeout": 900
+    }
+  ],
+  "expect": [
+    {
+      "fact": "mod.kit-ride-stop.riding",
+      "is": true
+    },
+    {
+      "fact": "takeout.kit-ride-stop",
+      "exists": true
+    },
+    {
+      "fact": "mod.kit-ride-stop.dismount_called",
+      "absent": true
+    },
+    {
+      "fact": "takeout.lumakit",
+      "absent": true
+    },
+    {
+      "no_log": "script error"
+    },
+    {
+      "no_log": "GUARD"
+    }
+  ]
+}

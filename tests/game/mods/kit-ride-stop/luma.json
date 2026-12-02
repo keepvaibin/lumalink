@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "kit-ride-stop",
+  "version": "1.0.0",
+  "name": "kit-ride-stop",
+  "summary": "LumaKit ride conformance: the mod taken out while riding calls no on_dismount (M-046).",
+  "authors": [
+    "keepvaibin"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "lumakit",
+      "version": ">=1.0.0"
+    }
+  ]
+}
