@@ -1,7 +1,7 @@
 // K2 conformance, the game's arrays (C42-4) and matrices: a global of numbers in two extents, indexed by literals
 // and by a variable; a global of pointers; a field of pointers to plain records and their arrays of numbers; an
 // array of records held inside the player, each element's fields read through the record's size row; a matrix
-// field read, compared and shown.
+// field read, compared and shown. cIIRCutoff is the game's f32 table (each the console's s16 over 32768).
 
 on start {
     let iir = (cIIRCutoff[1][2], cIIRCutoff[3][3], cIIRCutoff[128][0])

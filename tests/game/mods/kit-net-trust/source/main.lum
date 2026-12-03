@@ -278,9 +278,12 @@ on frame {
     if frames == 200 {
         var told = false
         var listed = false
+        // A ninth waiting player ends the oldest, so an id may be given again: the second's own is not the flood's.
         for id in flood_ids {
-            told = told or host_joined.contains(id) or host_left.contains(id)
-            listed = listed or nk.peers(host).contains(id)
+            if id != nk.id(second) {
+                told = told or host_joined.contains(id) or host_left.contains(id)
+                listed = listed or nk.peers(host).contains(id)
+            }
         }
         log fact "flood_welcomed" flood_ids.len() as u32
         log fact "flood_not_told" flood_ids.len() >= 8 and not told and not listed
@@ -290,10 +293,19 @@ on frame {
         var listed = false
         var told = false
         for id in flood_ids {
-            listed = listed or nk.peers(host).contains(id)
-            told = told or host_left.contains(id)
+            if id != nk.id(second) {
+                listed = listed or nk.peers(host).contains(id)
+                told = told or host_left.contains(id)
+            }
         }
         log fact "flood_gone" not listed and not told and nk.peers(host).contains(nk.id(second))
+        // The flood's sockets closed: a mod holds LUMA_NET_SOCKETS_MOST (16) with the kit's links and the page's, and
+        // page_rules opens six more.
+        for k in 0..FLOOD {
+            if let f = flood[k] {
+                local.close(f)
+            }
+        }
     }
     // page_rules
     if frames == 320 {

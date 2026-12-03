@@ -31,14 +31,14 @@
     {
       "fact": "mod.k2-arrays.iir",
       "is": [
-        18020,
-        7791,
-        17200
+        0.54992676,
+        0.23776245,
+        0.52490234
       ]
     },
     {
       "fact": "mod.k2-arrays.iir_var",
-      "is": 32767
+      "is": 0.9999695
     },
     {
       "fact": "mod.k2-arrays.buffers",

@@ -23,7 +23,8 @@
         "fact": "mod.kit-alias.done",
         "is": true
       },
-      "timeout": 2400
+      "timeout": 2400,
+      "wait": true
     },
     {
       "after": {
