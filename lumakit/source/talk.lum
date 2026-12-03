@@ -106,6 +106,9 @@ fn start_line(id: u64) -> bool {
     // speaker's base, no joint.
     var empty: TableIter
     empty.mIndex = -1
+    // Started before the talk is made: making it reads its message (NebulaMods::text, the hook above, gives a started
+    // line's words), so a line marked after would be made with no words.
+    lines[id] = Line { who: l.who, words: l.words, message: l.message, ctrl: none, started: true }
     var made_ctrl: ref<TalkMessageCtrl>? = none
     if let made = MR::createTalkCtrlDirect(a, empty, l.message, vec3(0.0, 150.0, 0.0), none) {
         made_ctrl = ref(made)
