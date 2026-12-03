@@ -159,153 +159,6 @@
      "anchor": "left",
      "colour": "f0c040ff",
      "visible": false
-    },
-    {
-     "name": "TL3",
-     "type": "text",
-     "position": [
-      0,
-      -90
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "TL3K",
-     "type": "picture",
-     "position": [
-      0,
-      -104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TL3F",
-     "type": "picture",
-     "position": [
-      0,
-      -104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "TL4",
-     "type": "text",
-     "position": [
-      0,
-      -120
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "TL4K",
-     "type": "picture",
-     "position": [
-      0,
-      -134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TL4F",
-     "type": "picture",
-     "position": [
-      0,
-      -134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "TL5",
-     "type": "text",
-     "position": [
-      0,
-      -150
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "TL5K",
-     "type": "picture",
-     "position": [
-      0,
-      -164
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TL5F",
-     "type": "picture",
-     "position": [
-      0,
-      -164
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
     }
    ]
   },
@@ -720,202 +573,6 @@
      "anchor": "left",
      "colour": "f0c040ff",
      "visible": false
-    },
-    {
-     "name": "TR2",
-     "type": "text",
-     "position": [
-      0,
-      -60
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "TR2K",
-     "type": "picture",
-     "position": [
-      -200,
-      -74
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TR2F",
-     "type": "picture",
-     "position": [
-      -200,
-      -74
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "TR3",
-     "type": "text",
-     "position": [
-      0,
-      -90
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "TR3K",
-     "type": "picture",
-     "position": [
-      -200,
-      -104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TR3F",
-     "type": "picture",
-     "position": [
-      -200,
-      -104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "TR4",
-     "type": "text",
-     "position": [
-      0,
-      -120
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "TR4K",
-     "type": "picture",
-     "position": [
-      -200,
-      -134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TR4F",
-     "type": "picture",
-     "position": [
-      -200,
-      -134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "TR5",
-     "type": "text",
-     "position": [
-      0,
-      -150
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "top_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "TR5K",
-     "type": "picture",
-     "position": [
-      -200,
-      -164
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "TR5F",
-     "type": "picture",
-     "position": [
-      -200,
-      -164
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
     }
    ]
   },
@@ -933,7 +590,7 @@
      "type": "text",
      "position": [
       0,
-      75.0
+      30.0
      ],
      "size": [
       280,
@@ -952,7 +609,7 @@
      "type": "picture",
      "position": [
       0,
-      75.0
+      30.0
      ],
      "size": [
       200,
@@ -967,7 +624,7 @@
      "type": "picture",
      "position": [
       0,
-      75.0
+      30.0
      ],
      "size": [
       200,
@@ -982,7 +639,7 @@
      "type": "text",
      "position": [
       0,
-      45.0
+      0.0
      ],
      "size": [
       280,
@@ -1001,7 +658,7 @@
      "type": "picture",
      "position": [
       0,
-      45.0
+      0.0
      ],
      "size": [
       200,
@@ -1016,7 +673,7 @@
      "type": "picture",
      "position": [
       0,
-      45.0
+      0.0
      ],
      "size": [
       200,
@@ -1031,7 +688,7 @@
      "type": "text",
      "position": [
       0,
-      15.0
+      -30.0
      ],
      "size": [
       280,
@@ -1050,7 +707,7 @@
      "type": "picture",
      "position": [
       0,
-      15.0
+      -30.0
      ],
      "size": [
       200,
@@ -1065,154 +722,7 @@
      "type": "picture",
      "position": [
       0,
-      15.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "L3",
-     "type": "text",
-     "position": [
-      0,
-      -15.0
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "L3K",
-     "type": "picture",
-     "position": [
-      0,
-      -15.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "L3F",
-     "type": "picture",
-     "position": [
-      0,
-      -15.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "L4",
-     "type": "text",
-     "position": [
-      0,
-      -45.0
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "L4K",
-     "type": "picture",
-     "position": [
-      0,
-      -45.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "L4F",
-     "type": "picture",
-     "position": [
-      0,
-      -45.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "L5",
-     "type": "text",
-     "position": [
-      0,
-      -75.0
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "L5K",
-     "type": "picture",
-     "position": [
-      0,
-      -75.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "L5F",
-     "type": "picture",
-     "position": [
-      0,
-      -75.0
+      -30.0
      ],
      "size": [
       200,
@@ -1238,7 +748,7 @@
      "type": "text",
      "position": [
       0,
-      75.0
+      14.0
      ],
      "size": [
       280,
@@ -1257,7 +767,7 @@
      "type": "picture",
      "position": [
       -200,
-      75.0
+      14.0
      ],
      "size": [
       200,
@@ -1272,7 +782,7 @@
      "type": "picture",
      "position": [
       -200,
-      75.0
+      14.0
      ],
      "size": [
       200,
@@ -1287,7 +797,7 @@
      "type": "text",
      "position": [
       0,
-      45.0
+      -16.0
      ],
      "size": [
       280,
@@ -1306,7 +816,7 @@
      "type": "picture",
      "position": [
       -200,
-      45.0
+      -16.0
      ],
      "size": [
       200,
@@ -1321,7 +831,7 @@
      "type": "picture",
      "position": [
       -200,
-      45.0
+      -16.0
      ],
      "size": [
       200,
@@ -1336,7 +846,7 @@
      "type": "text",
      "position": [
       0,
-      15.0
+      -46.0
      ],
      "size": [
       280,
@@ -1355,7 +865,7 @@
      "type": "picture",
      "position": [
       -200,
-      15.0
+      -46.0
      ],
      "size": [
       200,
@@ -1370,154 +880,7 @@
      "type": "picture",
      "position": [
       -200,
-      15.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "R3",
-     "type": "text",
-     "position": [
-      0,
-      -15.0
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "R3K",
-     "type": "picture",
-     "position": [
-      -200,
-      -15.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "R3F",
-     "type": "picture",
-     "position": [
-      -200,
-      -15.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "R4",
-     "type": "text",
-     "position": [
-      0,
-      -45.0
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "R4K",
-     "type": "picture",
-     "position": [
-      -200,
-      -45.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "R4F",
-     "type": "picture",
-     "position": [
-      -200,
-      -45.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "R5",
-     "type": "text",
-     "position": [
-      0,
-      -75.0
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "R5K",
-     "type": "picture",
-     "position": [
-      -200,
-      -75.0
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "R5F",
-     "type": "picture",
-     "position": [
-      -200,
-      -75.0
+      -46.0
      ],
      "size": [
       200,
@@ -1676,153 +1039,6 @@
      "position": [
       0,
       74
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BL3",
-     "type": "text",
-     "position": [
-      0,
-      90
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "BL3K",
-     "type": "picture",
-     "position": [
-      0,
-      104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BL3F",
-     "type": "picture",
-     "position": [
-      0,
-      104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BL4",
-     "type": "text",
-     "position": [
-      0,
-      120
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "BL4K",
-     "type": "picture",
-     "position": [
-      0,
-      134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BL4F",
-     "type": "picture",
-     "position": [
-      0,
-      134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BL5",
-     "type": "text",
-     "position": [
-      0,
-      150
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_left",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "left",
-     "visible": false
-    },
-    {
-     "name": "BL5K",
-     "type": "picture",
-     "position": [
-      0,
-      164
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BL5F",
-     "type": "picture",
-     "position": [
-      0,
-      164
      ],
      "size": [
       200,
@@ -2237,202 +1453,6 @@
      "position": [
       -200,
       44
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BR2",
-     "type": "text",
-     "position": [
-      0,
-      60
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "BR2K",
-     "type": "picture",
-     "position": [
-      -200,
-      74
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BR2F",
-     "type": "picture",
-     "position": [
-      -200,
-      74
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BR3",
-     "type": "text",
-     "position": [
-      0,
-      90
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "BR3K",
-     "type": "picture",
-     "position": [
-      -200,
-      104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BR3F",
-     "type": "picture",
-     "position": [
-      -200,
-      104
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BR4",
-     "type": "text",
-     "position": [
-      0,
-      120
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "BR4K",
-     "type": "picture",
-     "position": [
-      -200,
-      134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BR4F",
-     "type": "picture",
-     "position": [
-      -200,
-      134
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "f0c040ff",
-     "visible": false
-    },
-    {
-     "name": "BR5",
-     "type": "text",
-     "position": [
-      0,
-      150
-     ],
-     "size": [
-      280,
-      28
-     ],
-     "anchor": "bottom_right",
-     "text": " ",
-     "length": 64,
-     "font": "MessageFont26",
-     "font_size": 22,
-     "place": "right",
-     "visible": false
-    },
-    {
-     "name": "BR5K",
-     "type": "picture",
-     "position": [
-      -200,
-      164
-     ],
-     "size": [
-      200,
-      14
-     ],
-     "anchor": "left",
-     "colour": "00000090",
-     "visible": false
-    },
-    {
-     "name": "BR5F",
-     "type": "picture",
-     "position": [
-      -200,
-      164
      ],
      "size": [
       200,
