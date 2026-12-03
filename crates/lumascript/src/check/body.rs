@@ -2829,7 +2829,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             GameTy::Value(v) => value_text(*v).into(),
             GameTy::Enum(n) | GameTy::Struct(n) => n.clone(),
             GameTy::View { record, .. } => record.clone(),
-            GameTy::Text => "text".into(),
+            GameTy::Text | GameTy::Runs => "text".into(),
             GameTy::Place { of, .. } => self.game_text(of),
             GameTy::Opt(of) => format!("{}?", self.game_text(of)),
             GameTy::Bits { of, .. } => scalar_text(*of).into(),

@@ -925,7 +925,7 @@ pub(super) fn game_ty_text(g: &GameTy) -> String {
         GameTy::Scalar(s) => format!("{s:?}").to_lowercase(),
         GameTy::Value(v) => format!("{v:?}").to_lowercase(),
         GameTy::Enum(e) => e.clone(),
-        GameTy::Text => "text".into(),
+        GameTy::Text | GameTy::Runs => "text".into(),
         GameTy::Struct(r) => r.clone(),
         GameTy::View { record, konst } => format!("{}{record}", if *konst { "const " } else { "" }),
         GameTy::Place { of, konst } => format!("{}place<{}>", if *konst { "const " } else { "" }, game_ty_text(of)),

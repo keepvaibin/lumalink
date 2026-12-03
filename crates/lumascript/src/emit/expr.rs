@@ -1546,6 +1546,17 @@ impl<'a> Gen<'a> {
                     let v = self.expr(fx, at)?;
                     fx.temp("void*", &v)
                 }
+                // The game's runs (by value or `const TextRuns &`): the text made into runs by the kernel, kept while
+                // the mod runs, one per distinct text (LumaCore.text_runs); args[n] points at them. A NUL byte inside
+                // is S0918.
+                (GameTy::Runs, _) => {
+                    let v = self.expr(fx, at)?;
+                    let v = self.coerce(fx, &v, &from, &Ty::Text, at.at)?;
+                    let tv = fx.temp("lumart_text", &v);
+                    let r = fx.fresh(super::RUNS_C);
+                    fx.fail_if(&format!("lumart_text_runs({tv}, &{r}, {}, {}, {}, \"{}\")", c_string(&fx.file), at.at.line, c_string(name), i + 1));
+                    fx.temp("void*", &format!("(void*)&{r}"))
+                }
                 // A record by value: args[n] points at its bytes, the game's object itself when the argument is one
                 // (the callee takes its own copy), else the script's copy.
                 (GameTy::Struct(_), _) => match self.game_place_of(fx, at) {
@@ -1600,6 +1611,11 @@ impl<'a> Gen<'a> {
                 let r = fx.fresh("void*");
                 (r.clone(), format!("&{r}"))
             }
+            // The game's runs: read as a new text once the call returns (below).
+            GameTy::Runs => {
+                let r = fx.fresh(super::RUNS_C);
+                (r.clone(), format!("&{r}"))
+            }
             // A record by value: made in a new block of its size row's bytes, the script's copy.
             GameTy::Struct(record) => {
                 let size = self.size_slot(record);
@@ -1618,6 +1634,13 @@ impl<'a> Gen<'a> {
         fx.emit(format!("{slot}->invoke({argv}, {out});"));
         if let Some(mark) = scratch_mark {
             fx.emit(format!("lumart_scratch_release({mark});"));
+        }
+        // The game's runs as a new text (LumaCore.runs_text): they may change or go after the call.
+        if fnty.result == GameTy::Runs {
+            let ct = self.c_type(t).ok_or_else(lost)?;
+            let tx = fx.fresh("lumart_text");
+            fx.fail_if(&format!("lumart_text_from_runs(&{tx}, &{r}, {}, {})", c_string(&fx.file), e.at.line));
+            return Ok(fx.temp(&ct, &tx));
         }
         // The value at the reference, copied: the game's storage may change or go after the call (a script keeps no
         // place, D4.7's reads).
@@ -1724,6 +1747,13 @@ impl<'a> Gen<'a> {
     pub(super) fn result_value(&mut self, fx: &mut Fx, t: &Ty, line: u32) -> Ex {
         let rc = fx.hook.as_ref().and_then(|h| h.result_c.clone()).ok_or_else(lost)?;
         let raw = format!("LUMA_RESULT(call, {rc})");
+        // The game's runs: a new text of them (LumaCore.runs_text).
+        if rc == super::RUNS_C {
+            let ct = self.c_type(t).ok_or_else(lost)?;
+            let tx = fx.fresh("lumart_text");
+            fx.fail_if(&format!("lumart_text_from_runs(&{tx}, &{raw}, {}, {line})", c_string(&fx.file)));
+            return Ok(fx.temp(&ct, &tx));
+        }
         match t {
             Ty::Opt(x) if **x == Ty::Text => {
                 let ct = self.c_type(t).ok_or_else(lost)?;
@@ -1752,6 +1782,14 @@ impl<'a> Gen<'a> {
     /// the kept texts' report.
     pub(super) fn result_put(&mut self, fx: &mut Fx, v: &str, from: &Ty, at: Pos, kept: bool) -> Result<(), NotWritten> {
         let rc = fx.hook.as_ref().and_then(|h| h.result_c.clone()).ok_or_else(lost)?;
+        // The game's runs: the text made into runs by the kernel, kept while the mod runs (LumaCore.text_runs).
+        if rc == super::RUNS_C {
+            if *from != Ty::Text {
+                return Err(NotWritten);
+            }
+            fx.fail_if(&format!("lumart_text_runs({v}, &LUMA_RESULT(call, {rc}), {}, {}, \"result\", \"result\")", c_string(&fx.file), at.line));
+            return Ok(());
+        }
         let text = *from == Ty::Text || matches!(from, Ty::Opt(x) if **x == Ty::Text);
         if !text {
             if matches!(from, Ty::Opt(x) if !super::is_view(x)) {

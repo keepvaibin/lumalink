@@ -29,6 +29,7 @@ const GAME: &str = r#"{
     {"kind": "struct", "name": "Box", "size": 8, "align": 4, "polymorphic": false, "abstract": false, "trivial_copy": true, "trivial_destroy": true, "no_copy": false, "bases": [], "reachable": [], "fields": [
       {"name": "mW", "type": "s32", "offset": 0, "count": 1, "extents": null, "access": "public", "bits": null},
       {"name": "mH", "type": "f32", "offset": 4, "count": 1, "extents": null, "access": "public", "bits": null}]},
+    {"kind": "struct", "name": "TextRuns", "size": 48, "align": 8, "polymorphic": false, "abstract": false, "trivial_copy": true, "trivial_destroy": true, "no_copy": false, "bases": [], "reachable": [], "fields": []},
     {"kind": "struct", "name": "Vec3<f32>", "size": 12, "align": 4, "polymorphic": false, "abstract": false, "trivial_copy": true, "trivial_destroy": true, "no_copy": false, "bases": [], "reachable": [], "fields": [
       {"name": "x", "type": "f32", "offset": 0, "count": 1, "extents": null, "access": "public", "bits": null}, {"name": "y", "type": "f32", "offset": 4, "count": 1, "extents": null, "access": "public", "bits": null}, {"name": "z", "type": "f32", "offset": 8, "count": 1, "extents": null, "access": "public", "bits": null}]},
     {"kind": "alias", "name": "Vec3f", "of": "Vec3<f32>", "record": "Vec3<f32>"},
@@ -73,6 +74,10 @@ const FUNCTIONS: &[(&str, &str, &str)] = &[
     ("MR::pullAt", "bool(const Actor *, Vec3f *, f32 *)", "free"),
     // `text "Key"` reads the mod's merged line through MessageData.
     ("MR::getGameMessageDirect", "const char16_t *(const char *)", "free"),
+    // The game's texts in runs: taken by value and by const reference, given back.
+    ("MR::showPlate", "void(TextRuns)", "free"),
+    ("MR::setMessage", "void(s32, const TextRuns &)", "free"),
+    ("MR::message", "TextRuns(const char *)", "free"),
 ];
 
 /// The parameter marks of the rows that have any; every other row's are all null. `MR::say` and `MR::sayTwo` read their text
@@ -2730,6 +2735,23 @@ fn a_hooks_text_result_is_characters_both_ways() {
     assert!(!c.contains("lm_tw1") && !c.contains("\"MR::getGameMessageDirect\", \"key\")"), "{c}");
     assert!(c.matches("lumart_text_from_game(&").count() >= 2, "result and r read as text:\n{c}");
     assert!(c.contains("lumart_text_from_game16(&"), "{c}");
+}
+
+/// The game's runs (`TextRuns`, by value or `const TextRuns &`) are the script's `text`: a text given where the game
+/// takes runs is made into runs by the kernel (lumart_text_runs, LumaCore.text_runs), runs the game gives are read
+/// as a new text (lumart_text_from_runs), and a hook's runs result takes a text. The C compiles.
+#[test]
+fn the_games_runs_are_text_both_ways() {
+    let src = "on start {\n    MR::showPlate(\"Plate\")\n    let m = MR::message(\"Key\")\n    MR::setMessage(1, \"{m}!\")\n}\nhook after MR::message(key) -> r {\n    if key == \"Mine\" {\n        result = \"mine, not {r}\"\n    }\n}\n";
+    let c = build(src).unwrap();
+    // Two arguments and the result: each a text made into runs, nothing kept by the script.
+    assert_eq!(c.matches("lumart_text_runs(").count(), 3, "{c}");
+    assert!(c.contains("&LUMA_RESULT(call, lumart_runs), "), "the result written in the game's place:\n{c}");
+    // The call's result and the after's `r`, each read as text.
+    assert_eq!(c.matches("lumart_text_from_runs(&").count(), 2, "{c}");
+    // The one kept text is MR::message's own `const char *`: the runs keep none in the script.
+    assert_eq!(c.matches("lumart_text_keep(").count(), 1, "{c}");
+    assert!(c.contains("\"MR::message\", \"1\");"), "{c}");
 }
 
 /// A task an `on stop` starts is stopped inside the mod's stop, after the handlers: its way-out (script code) never

@@ -71,7 +71,7 @@ pub(super) fn from_game_place(g: &GameTy) -> Ty {
     match g {
         GameTy::Unit => Ty::Unit,
         GameTy::Scalar(_) | GameTy::Value(_) => Ty::from_game(g.clone()),
-        GameTy::Text => Ty::Text,
+        GameTy::Text | GameTy::Runs => Ty::Text,
         GameTy::Opt(of) => Ty::Opt(Box::new(from_game_place(of))),
         GameTy::Place { of, .. } => from_game_place(of),
         GameTy::Bits { of: Scalar::Bool, .. } => Ty::Bool,

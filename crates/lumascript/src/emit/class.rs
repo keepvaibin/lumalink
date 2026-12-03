@@ -308,6 +308,7 @@ impl Gen<'_> {
             GameTy::Enum(_) => Some("int32_t".to_string()),
             GameTy::Opt(_) if fnty.text16_result => Some("const uint16_t*".to_string()),
             GameTy::View { .. } | GameTy::Opt(_) => Some("void*".to_string()),
+            GameTy::Runs => Some(super::RUNS_C.to_string()),
             other => {
                 self.say(m, f.name.at, ny!("OverrideReturning", "type" => super::game_ty_text(other)));
                 return None;

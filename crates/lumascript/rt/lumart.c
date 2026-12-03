@@ -2936,6 +2936,50 @@ int32_t lumart_fn_keep(lumart_fn f, const char* file, uint32_t line) {
     return 0;
 }
 
+int32_t lumart_text_runs(lumart_text t, lumart_runs* out, const char* file, uint32_t line, const char* function,
+                         const char* param) {
+    const uint64_t n = lumart_text_n(t);
+    const char* p = lumart_text_p(t);
+    const lumart_runs none = {0, 0, 0, 0, 0, 0};
+    *out = none;
+    for (uint64_t i = 0; i < n; i++) {
+        if (p[i] == 0) {
+            const char* args[2] = {function, param};
+            return lumart_raise(file, line, 918, 2, args);
+        }
+    }
+    if (luma_rt_core == 0 || luma_rt_core->size < offsetof(LumaCore, text_runs) + sizeof(luma_rt_core->text_runs) ||
+        luma_rt_core->text_runs == 0) {
+        return 0;
+    }
+    if (luma_rt_core->text_runs(luma_rt_self, n != 0 ? p : "", n, out) == -6) {
+        *out = none;
+        return lumart_out_of_memory(file, line, n);
+    }
+    return 0;
+}
+
+int32_t lumart_text_from_runs(lumart_text* out, const lumart_runs* runs, const char* file, uint32_t line) {
+    char small[256];
+    if (runs == 0 || luma_rt_core == 0 ||
+        luma_rt_core->size < offsetof(LumaCore, runs_text) + sizeof(luma_rt_core->runs_text) || luma_rt_core->runs_text == 0) {
+        return lumart_text_make(out, 0, 0, file, line);
+    }
+    const uint64_t n = luma_rt_core->runs_text(runs, small, sizeof(small));
+    if (n < sizeof(small)) {
+        return lumart_text_make(out, small, n, file, line);
+    }
+    char* big = (char*)lumart_alloc(n + 1);
+    if (big == 0) {
+        *out = 0;
+        return lumart_out_of_memory(file, line, n + 1);
+    }
+    const uint64_t again = luma_rt_core->runs_text(runs, big, n + 1);
+    const int32_t made = lumart_text_make(out, big, again < n ? again : n, file, line);
+    lumart_free(big, n + 1);
+    return made;
+}
+
 const char* lumart_text_keep(lumart_text t, const char* file, uint32_t line, const char* function, const char* param) {
     const uint64_t n = lumart_text_n(t);
     const char* p = lumart_text_p(t);

@@ -696,6 +696,26 @@ const char* lumart_text_keep(lumart_text t, const char* file, uint32_t line, con
 /* The same text as UTF-16 the game may keep (a `const char16_t *` result): made once per distinct text, kept while the
    library is loaded; a byte that is no UTF-8 is U+FFFD. Null as lumart_text_keep. */
 const uint16_t* lumart_text_keep16(lumart_text t, const char* file, uint32_t line, const char* function, const char* param);
+/* The game's text in runs (TextRuns, Game/Util/TextRuns.hpp) as C lays it out: its runs, their count, and the arrays
+   their indices name. The kernel asserts the game's record has this layout (LumaText.cpp); a script never reads its
+   fields: the kernel makes and reads them (lumart_text_runs, lumart_text_from_runs). */
+typedef struct lumart_runs {
+    const void* runs;
+    uint32_t run_num;
+    const void* codes;
+    const void* tags;
+    const void* params;
+    const void* arg_runs;
+} lumart_runs;
+/* A text where the game takes runs (a TextRuns parameter, by value or const &, or a hooked function's TextRuns
+   result): its runs in *out, parsed and kept by the kernel while the mod runs, one per distinct text
+   (LumaCore.text_runs), so the game may hold them. The game's empty text (every field 0) off the game thread or with a
+   Nebula that has no text_runs. A NUL byte is S0918 naming `function` and `param`, no memory S0911: nonzero then. */
+int32_t lumart_text_runs(lumart_text t, lumart_runs* out, const char* file, uint32_t line, const char* function,
+                         const char* param);
+/* The game's runs (a TextRuns it gave: a result, a hooked parameter) as text, its tags in the bracket words of
+   luma_text_tags.h (LumaCore.runs_text); the empty text for none or with a Nebula that has no runs_text. */
+int32_t lumart_text_from_runs(lumart_text* out, const lumart_runs* runs, const char* file, uint32_t line);
 
 /* ---------------------------------------------------------------- the log (docs/modding/language/language.md, section 10) */
 

@@ -678,6 +678,9 @@ fn value_c(v: Value) -> &'static str {
     }
 }
 
+/// The C type of the game's runs in generated code (lumart.h): a hook's result type, a call's argument and result.
+pub(crate) const RUNS_C: &str = "lumart_runs";
+
 /// A game type as S0800 names it, in the script's words: `f32`, `vec3`, `Actor`, `list<i32>`, `i32?`.
 fn game_ty_text(g: &GameTy) -> String {
     match g {
@@ -685,7 +688,7 @@ fn game_ty_text(g: &GameTy) -> String {
         GameTy::Scalar(s) => scalar_name(*s).into(),
         GameTy::Value(v) => value_name(*v).into(),
         GameTy::Enum(name) | GameTy::Struct(name) | GameTy::View { record: name, .. } => name.clone(),
-        GameTy::Text => "text".into(),
+        GameTy::Text | GameTy::Runs => "text".into(),
         GameTy::Place { of, .. } => format!("var {}", game_ty_text(of)),
         GameTy::Opt(of) => format!("{}?", game_ty_text(of)),
         GameTy::Bits { of, width } => format!("{}: {width} bits", scalar_name(*of)),
@@ -1595,6 +1598,7 @@ impl<'a> Gen<'a> {
             GameTy::Enum(_) => Some("int32_t".to_string()),
             GameTy::Opt(_) if fnty.text16_result => Some("const uint16_t*".to_string()),
             GameTy::View { .. } | GameTy::Opt(_) => Some("void*".to_string()),
+            GameTy::Runs => Some(RUNS_C.to_string()),
             other => {
                 let what = ny!("HookReturning", "type" => game_ty_text(other));
                 self.say(m, h.at, what);
@@ -1657,6 +1661,21 @@ impl<'a> Gen<'a> {
                         }
                         continue;
                     }
+                }
+                // The game's runs (by value or `const TextRuns &`; args[n] points at them): the script's `text`, read
+                // at the hook's start (LumaCore.runs_text). Written, it stays the hook's own: the call keeps its runs.
+                if *g == GameTy::Runs {
+                    let local = Resolved::Local(*id);
+                    if !self.checked.resolved.iter().any(|((mm, _), r)| *mm == m && *r == local) {
+                        continue;
+                    }
+                    let n = fnty.c_index(i) + 1;
+                    let ct = self.c_type(&Ty::Text)?;
+                    let v = format!("l{id}");
+                    fx.decl(format!("{ct} {v} = 0;"));
+                    fx.fail_if(&format!("lumart_text_from_runs(&{v}, (const lumart_runs*)call->args[{n}], {}, {}u) != 0", c_string(file), name.at.line));
+                    fx.declared.insert(*id);
+                    continue;
                 }
                 if self.bind_place_param(&mut fx, *id, g, c, fnty.c_index(i) + 1)? {
                     continue;

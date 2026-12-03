@@ -99,6 +99,10 @@ pub enum GameTy {
     Enum(String),
     /// `const char *`: the game's text, read.
     Text,
+    /// The game's text in runs (`TextRuns`, by value or `const TextRuns &`; the form every text of the game takes): the
+    /// script's `text`, made into runs by the kernel where the game takes them (LumaCore.text_runs, kept while the mod
+    /// runs) and read back as a text where the game gives them (LumaCore.runs_text).
+    Runs,
     /// A record that is plain data, by value: the script's own copy (`GameStruct`; [`Game::by_value`]).
     Struct(String),
     /// A record in the game's memory: its fields are read and written in the game's object.
@@ -124,6 +128,9 @@ pub enum GameTy {
 /// The record of a `kept` and `nullable` parameter's view: no record of the game's has this name, so no script
 /// value is of its type and the parameter takes `none` alone, passed as null.
 pub const KEPT_NONE: &str = "kept pointer (LUMA_KEPT)";
+
+/// The game's record of a text in runs ([`GameTy::Runs`]).
+pub const RUNS_RECORD: &str = "TextRuns";
 
 /// Where a type text stands: it decides what a record by value or a reference is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -756,6 +763,7 @@ impl Game {
     fn record(&self, r: String, konst: bool, place: Place) -> Result<GameTy, NotCrossing> {
         match place {
             Place::Field | Place::Global => Ok(GameTy::View { record: r, konst }),
+            Place::Param | Place::HookParam | Place::Result if r == RUNS_RECORD => Ok(GameTy::Runs),
             Place::Param | Place::HookParam | Place::Result => {
                 self.by_value(&r)?;
                 Ok(GameTy::Struct(r))
@@ -834,6 +842,8 @@ impl Game {
         match to {
             CType::Named { name, konst, volatile: false, .. } => match self.named(name)? {
                 Named::Void => Err(NotCrossing::VoidValue),
+                // `const TextRuns &`: a text, as by value.
+                Named::Record(r) if *konst && r == RUNS_RECORD => Ok(GameTy::Runs),
                 Named::Record(r) => Ok(GameTy::View { record: r, konst: *konst }),
                 Named::Scalar(s) => Ok(GameTy::Place { of: Box::new(GameTy::Scalar(s)), konst: *konst }),
                 Named::Value(v) => Ok(GameTy::Place { of: Box::new(GameTy::Value(v)), konst: *konst }),
