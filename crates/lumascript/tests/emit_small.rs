@@ -2467,17 +2467,35 @@ const LumaCore* luma_rt_core = &core;
 const LumaMod* luma_rt_self = 0;
 static void show(lumart_text t) { printf("%.*s\n", (int)lumart_text_n(t), lumart_text_p(t)); }
 /* The game's messages as the runtime finds them: the holder's message holder and its game data, both null until the
-   game has read its message files; one message, "Mod_Hi". */
+   game has read its message files; one message, "Mod_Hi", as runs (TextRuns): the fake's runs point at the words
+   LumaCore.runs_text writes for them, and none (no runs) is a missing message. */
 static const uint16_t hello[] = { 'H', 'e', 'l', 'l', 'o', ' ', 0x1A, 0x0508, 0, 0, 0 };
+static const char hello_text[] = "Hello [player]";
+static uint64_t runs_text(const void* runs, char* out, uint64_t room) {
+    const char* w = (const char*)((const lumart_runs*)runs)->runs;
+    const uint64_t n = w != 0 ? strlen(w) : 0;
+    if (room != 0) {
+        const uint64_t c = n < room ? n : room - 1;
+        memcpy(out, w != 0 ? w : "", (size_t)c);
+        out[c] = 0;
+    }
+    return n;
+}
 static struct { void* messages; } holder;
 static struct { void* data; } messages;
 static int data;
 static void holder_of(void** args, void* result) { (void)args; *(void**)result = &holder; }
 static void message_of(void** args, void* result) {
     const char* k = *(const char* const*)args[1];
-    *(const uint16_t**)result = strcmp(k, "Mod_Hi") == 0 ? hello : 0;
+    lumart_runs r;
+    memset(&r, 0, sizeof(r));
+    if (strcmp(k, "Mod_Hi") == 0) {
+        r.runs = hello_text;
+        r.run_num = 1;
+    }
+    memcpy(result, &r, sizeof(r));
 }
-static const LumaFunction message_fn = { "MR::getGameMessageDirect", "const char16_t *(const char *)", message_of, 0 };
+static const LumaFunction message_fn = { "MR::getGameMessageDirect", "TextRuns(const char *)", message_of, 0 };
 static const LumaFunction holder_fn = { "MR::getGameSystemObjHolder", "GameSystemObjHolder *()", holder_of, 0 };
 static const LumaFunction* function(const char* name, const char* signature) {
     (void)signature;
@@ -2492,8 +2510,9 @@ static int32_t field(const char* c, const char* name, const char* type) {
     return -1;
 }
 int main(void) {
+    core.size = sizeof(core);
     core.alloc = a; core.free = f; core.report = rep; core.log = lg; core.game_thread = gt;
-    core.function = function; core.field = field;
+    core.function = function; core.field = field; core.runs_text = runs_text;
     const uint16_t s[] = { 'H', 'i', ' ', '[', 0x1A, 0x0108, 0, 30, 0x1A, 0x0506, 0, 0x1A, 0x0306, 7, 0xD83D, 0xDE00, 0xD800,
                            0x1A, 0x0508, 0, 0, '!', 0 };
     const uint16_t m[] = { '{', 'r', 'o', 'w', '}', ' ', '(', 'y', 'o', 'u', ')', ' ', '{', 'r', 'o', 'w', '}', '{', 'x', 0 };

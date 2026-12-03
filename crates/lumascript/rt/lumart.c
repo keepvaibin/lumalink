@@ -2604,8 +2604,8 @@ int32_t lumart_text_from_game16(lumart_text* out, const uint16_t* s, const char*
 }
 
 /* `text "Key"` reads the game's messages (the mod's lines are cooked into them) through names bound at run time: the
-   message by its key, and the holder of the messages, whose game data is null until the game has read its message
-   files. A runtime test names one that cannot bind with -D. */
+   message by its key (the game's runs, read into text by LumaCore.runs_text), and the holder of the messages, whose
+   game data is null until the game has read its message files. A runtime test names one that cannot bind with -D. */
 #ifndef LUMART_MESSAGE_FUNCTION
 #define LUMART_MESSAGE_FUNCTION "MR::getGameMessageDirect"
 #endif
@@ -2635,12 +2635,15 @@ static int32_t message_bind(void) {
     if (message_bound != 0) return message_bound > 0;
     if (luma_rt_core == 0) return 0;
     const char* missing = 0;
-    message_fn = luma_rt_core->function(LUMART_MESSAGE_FUNCTION, "const char16_t *(const char *)");
+    message_fn = luma_rt_core->function(LUMART_MESSAGE_FUNCTION, "TextRuns(const char *)");
     message_holder_fn = luma_rt_core->function(LUMART_MESSAGE_HOLDER_FUNCTION, 0);
     message_holder_at = luma_rt_core->field("GameSystemObjHolder", LUMART_MESSAGE_HOLDER_FIELD, 0);
     message_data_at = luma_rt_core->field("MessageHolder", LUMART_MESSAGE_DATA_FIELD, 0);
     if (message_fn == 0) {
         missing = "function " LUMART_MESSAGE_FUNCTION;
+    } else if (luma_rt_core->size < offsetof(LumaCore, runs_text) + sizeof(luma_rt_core->runs_text) ||
+               luma_rt_core->runs_text == 0) {
+        missing = "LumaCore.runs_text";
     } else if (message_holder_fn == 0) {
         missing = "function " LUMART_MESSAGE_HOLDER_FUNCTION;
     } else if (message_holder_at < 0) {
@@ -2674,14 +2677,14 @@ static int32_t messages_exist(void) {
     return *(void**)(messages + message_data_at) != 0;
 }
 
-/* The game's message of the NUL-ended key, or null; only once messages_exist(). */
-static const uint16_t* message_of(const char* key) {
+/* The game's message of the NUL-ended key in *out; 0 when it has none (runs none). Only once messages_exist(). */
+static int32_t message_of(const char* key, lumart_runs* out) {
     void* argv[2];
-    const uint16_t* s = 0;
+    __builtin_memset(out, 0, sizeof(*out));
     argv[0] = 0;
     argv[1] = (void*)&key;
-    message_fn->invoke(argv, &s);
-    return s;
+    message_fn->invoke(argv, out);
+    return out->runs != 0;
 }
 
 lumart_text lumart_text_row(lumart_text t) {
@@ -2708,21 +2711,21 @@ lumart_text lumart_text_row(lumart_text t) {
         }
         return t;
     }
-    const uint16_t* s = message_of(t->b);
-    if (s == 0) {
+    lumart_runs s;
+    if (!message_of(t->b, &s)) {
         t->reserved = LUMART_TEXT_ROW_KEY;
         return t;
     }
     lumart_text m = 0;
-    if (lumart_text_from_game16(&m, s, r->file, r->line) != 0) return t;
+    if (lumart_text_from_runs(&m, &s, r->file, r->line) != 0) return t;
     r->read = m != 0 ? m : (lumart_text)(void*)&empty_message;
     return r->read;
 }
 
 int32_t lumart_text_message(lumart_text* out, const char* key, uint64_t key_n, const char* file, uint32_t line) {
     if (messages_exist()) {
-        const uint16_t* s = message_of(key);
-        if (s != 0) return lumart_text_from_game16(out, s, file, line);
+        lumart_runs s;
+        if (message_of(key, &s)) return lumart_text_from_runs(out, &s, file, line);
         return lumart_text_make(out, key, key_n, file, line);
     }
     if (message_bound < 0) return lumart_text_make(out, key, key_n, file, line);
