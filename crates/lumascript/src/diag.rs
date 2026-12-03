@@ -624,6 +624,7 @@ pub fn args_of(code: u16) -> &'static [&'static str] {
         code::GO_NAME_MACHINE => &["what", "found", "machine"],
         code::STATE_PART_TWICE => &["found", "line"],
         code::TASK_VAR_PARAM => &["found"],
+        code::FIELD_TAKES_SOME => &["field", "expected"],
         _ => &[],
     }
 }
