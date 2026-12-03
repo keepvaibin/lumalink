@@ -1,7 +1,9 @@
 // The first-person tests' probe: the camera the game shows and the player, as facts. Written while a player is there
 // (the key is the fact's name after the mod's id):
 //   players         how many player actors there have been (a death or a new stage makes another)
-//   hidden_1, hidden_2   his body not drawn, every 15 frames, for the first and for a later actor
+//   hidden          his body not drawn, every 15 frames, whichever actor is the player now (the harness's setup
+//                   makes actors of its own before the test's first frame: a test of one actor reads this)
+//   hidden_1, hidden_2   the same for the first and for a later actor
 //   eye_1, eye_2    the distance from the camera to his feet, every 15 frames (first person: about his head's height)
 //   look_offset     degrees the view is turned right of his front, every 5 frames
 //   leaks           the number of frames in which his body was drawn with the camera in his head (it never is)
@@ -68,6 +70,7 @@ on frame {
         }
     }
     if frames % 15 == 0 {
+        log fact "hidden" hidden
         if players <= 1 {
             log fact "hidden_1" hidden
             log fact "eye_1" length(eye - feet)

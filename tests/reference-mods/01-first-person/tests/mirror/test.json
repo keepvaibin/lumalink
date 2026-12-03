@@ -29,7 +29,7 @@
     { "fact": "mod.ref-first-person-probe.stick_x", "near": -1, "within": 0.1, "frames": [100, 135] },
     { "fact": "mod.ref-first-person.mirror", "is": false, "when": "any", "frames": [140, 150] },
     { "fact": "mod.ref-first-person-probe.stick_x", "near": 1, "within": 0.1, "frames": [165, 195] },
-    { "fact": "mod.ref-first-person-probe.hidden_1", "is": true, "when": "all", "frames": [30, 200] },
+    { "fact": "mod.ref-first-person-probe.hidden", "is": true, "when": "all", "frames": [30, 200] },
     { "fact": "mod.ref-first-person-probe.leaks", "absent": true },
     { "no_log": "script error" }
   ]
