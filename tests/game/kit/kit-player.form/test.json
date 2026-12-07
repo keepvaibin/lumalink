@@ -1,7 +1,7 @@
 {
   "harness": 1,
   "name": "kit-player.form",
-  "about": "LumaKit player.form (lumakit.md 2.1, lumakit-modules.md row 5). by_code and timer_meter: a 120-step form given in code is current, on_start ran once, 30 steps later 90 are left, it ends by its timer and the player is Normal. on_spin_once: one shake, one call. by_item: the data form gold.json given by a kit item spawned on the player. scale_half_double: the player's sensor radius constant is 0.5 and 2 of its own and exactly back. game_form: the game's Bee from code, then Normal. two_mods: kit-player.form-b's form over this mod's for 60 steps, then this mod's holds again. damage_ends: the harness puts the player on the first Kuribo, the form ends by Damage. mod_off: the mod taken out while its form holds: the game says Normal. luigi_look is by person until a Luigi file is in the harness NAND. WAITING: the module cycle item <-> player/form (lumakit.md 2.4 allows it; K), content.model's handle, model/effect/sound types, *_named, kit_read binding, make (K). game_form_again: the game sets Bee over a kit form: the kit form ends (followed), Bee again holds. game_pickup_kept: a kit form, then the game gives Fire (setPlayerMode): the kit form ends as replaced, the player is Fire, no kit form is current.",
+  "about": "LumaKit player.form (lumakit.md 2.1, lumakit-modules.md row 5). by_code and timer_meter: a 120-step form given in code is current, on_start ran once, 30 steps later 90 are left, it ends by its timer and the player is Normal. on_spin_once: one shake, one call. by_item: the data form gold.json given by a kit item spawned on the player. scale_half_double: the player's sensor radius constant is 0.5 and 2 of its own and exactly back. game_form: the game's Bee from code, then Normal. two_mods: kit-player.form-b's form over this mod's for 60 steps, then this mod's holds again. damage_ends: the harness puts the player 200 units beside the first Kuribo (EggStarGalaxy's, asleep far from the start): it wakes, finds and charges the player, and the form ends by Damage. Put on the Kuribo itself, the player meets it in the step it wakes from its rest (NonActive, more than 3000 units from the player), where it pushes but cannot attack. mod_off: the mod taken out while its form holds: the game says Normal. luigi_look is by person until a Luigi file is in the harness NAND. WAITING: the module cycle item <-> player/form (lumakit.md 2.4 allows it; K), content.model's handle, model/effect/sound types, *_named, kit_read binding, make (K). game_form_again: the game sets Bee over a kit form: the kit form ends (followed), Bee again holds. game_pickup_kept: a kit form, then the game gives Fire (setPlayerMode): the kit form ends as replaced, the player is Fire, no kit form is current.",
   "proves": [
     "script.build",
     "script.library.call",
@@ -36,7 +36,11 @@
       "call": "MR::setPlayerPos",
       "signature": "void(const Vec3f &)",
       "args": [
-        "object:クリボー#0"
+        [
+          -24999.742,
+          -13510.598,
+          -30370.506
+        ]
       ],
       "timeout": 3000
     },

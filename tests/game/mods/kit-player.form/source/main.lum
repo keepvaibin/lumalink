@@ -4,7 +4,7 @@
 //                        down, it ends by Timer and on_end says so; the player is Normal again
 // by_item                kit/player.form/gold.json given by an item (item.Gives.Form): current after the pickup
 // luigi_look             the look attached for Luigi is look_luigi (by person until a Luigi file is in the harness)
-// damage_ends            a form with ends_on_damage ends when the player is hurt (the harness puts the player on a Kuribo)
+// damage_ends            a form with ends_on_damage ends when the player is hurt (the harness puts the player beside a Kuribo)
 // on_spin_once           on_spin is called once for one spin
 // scale_half_double      scale 0.5 then 2: the player's sensor radius constant follows (read by name)
 // game_form              the game's Bee given from code: the game says the player is a bee
@@ -137,7 +137,7 @@ task run() {
     log fact "mine_again" form.is_current_form(mine)
     form.end()
 
-    // damage_ends: the harness puts the player on a Kuribo while this form holds.
+    // damage_ends: the harness puts the player beside a Kuribo, which charges, while this form holds.
     let frail = form.define(form.Form { id: "frail", on_end: over })
     form.set(frail)
     log fact "damage_ready" true
