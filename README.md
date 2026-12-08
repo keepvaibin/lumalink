@@ -5,11 +5,13 @@
 Makes, checks, builds and packs mods for [Nebula](https://github.com/keepvaibin/nebula) (`.luma` files). It checks
 with the game's own validator, so a mod LumaLink packs is one the game accepts.
 
+Modding docs: [nebula.keepvaibin.com/modding/docs](https://nebula.keepvaibin.com/modding/docs/)
+
 ## Install
 
 LumaLink Setup installs the window, the command line, the compiler that builds mod code (clang and lld of LLVM
-22.1.6) and LumaKit, for your account only (no administrator password). LumaLink finds the installed game, its SDK
-and LumaKit by itself, so nothing else needs setting up.
+22.1.6), LumaKit and the mod SDK of Nebula 2.0, for your account only (no administrator password). LumaLink builds,
+checks and packs mods with no Nebula installed, and finds an installed Nebula by itself.
 
 **Windows.** Download `LumaLink-Setup.exe` (`LumaLink-Setup-windows-arm64.exe` on Windows on ARM) from the
 [latest release](https://github.com/keepvaibin/lumalink/releases/latest) and run it.
@@ -41,7 +43,8 @@ Setup's choices:
 | PATH | your user PATH | a line in each shell's startup file (`~/.profile`, `~/.bashrc`, `~/.zshenv`, fish's `conf.d`) that reads `env` in the folder | the same |
 | Removing it | **Settings > Apps > Installed apps** | `LumaLink-Setup --uninstall` in the folder | the same |
 
-Removing LumaLink leaves your mods where they are.
+Removing LumaLink leaves your mods where they are. It removes the targets you added and the game files you imported
+with LumaLink.
 
 For scripts: `LumaLink-Setup --silent`, with `--folder <folder>`, `--no-path`, `--no-menu`, `--desktop-shortcut` or
 `--no-update-check` as needed (`--no-start-menu` on Windows also works). `--uninstall --silent` removes LumaLink with no
@@ -74,7 +77,7 @@ installed some other way (a package manager, a copy of the programs) is told abo
 | `lumalink build <folder>` | Builds the mod's LumaScript and C for every platform |
 | `lumalink pack <folder>` | Writes the `.luma` once every rule passes and none is left unchecked |
 | `lumalink run <folder or .luma>` | Imports the mod into the installed game and starts it |
-| `lumalink test <folder>` | Builds the mod and runs each `tests/**/test.json` in the game, hidden and silent |
+| `lumalink test <folder>` | Builds the mod and runs its test blocks and each `tests/**/test.json` in the game, hidden and silent |
 | `lumalink convert <mod> <folder>` | Converts a Riivolution pack, disc-layout folder, loose files, texture pack or Gecko list to a mod folder |
 | `lumalink format <paths>` | Formats `.lum` files; `--check` writes nothing |
 | `lumalink list <.luma>` | What is inside |
@@ -85,10 +88,14 @@ installed some other way (a package manager, a copy of the programs) is told abo
 | `lumalink extract <path> --game game.pak -o <folder>` | Files out of your imported game |
 | `lumalink lsp` | The editor server (Language Server Protocol over stdin and stdout) |
 | `lumalink services` | Every service function of the game's SDK and whether scripts reach it |
+| `lumalink target [list \| use \| add]` | Lists the game targets (the Nebula releases a mod is made for), chooses one, or adds a release's mod SDK |
+| `lumalink import <disc image>` | Prepares the target's game files from your own disc, as Nebula's Setup does |
 | `lumalink update` | Installs a newer LumaLink; `--check` only says whether there is one |
 
-Every command that reads the game uses the installed one unless `--game <game.pak>` and `--names <folder>` name
-another; `--no-installed` leaves it out. Messages and help come in any of the game's 14 languages
+Every command that reads the game uses the target's files: the installed Nebula's when it is the target's release,
+else the SDK that comes with LumaLink and the game files `lumalink import` prepared. `--game <game.pak>` and
+`--names <folder>` name others, and `--no-installed` leaves the installed game out. `lumalink run` and `lumalink test`
+start Nebula only when the installed Nebula is the target's release. Messages and help come in any of the game's 14 languages
 (`--language EuGerman`, `lumalink help check --language JpJapanese`).
 
 ## Editors

@@ -1413,6 +1413,10 @@ def main() -> int:
     if not docs.is_dir() or not Path(args.lumalink).is_file():
         print("the docs folder or lumalink is missing", file=sys.stderr)
         return 2
+    if not (Path(args.names) / "luma_functions.json").is_file():
+        print(f"{args.names} is no self-description folder: give --names or LUMA_NAMES (a target's luma folder, as "
+              "installer/payload.py stage-target lays it out, or an installed Nebula's)", file=sys.stderr)
+        return 2
     work.mkdir(parents=True, exist_ok=True)
 
     cc = Compiler(args.lumalink, args.names, args.sdk, args.kit, work, args.platform)
