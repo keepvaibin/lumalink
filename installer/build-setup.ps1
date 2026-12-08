@@ -15,6 +15,10 @@ The installed files:
                                         other names (ld.lld.exe, lld-link.exe, ld64.lld.exe) as links
   toolchain\lib\clang\<major>\include   clang's own headers
   lumakit\                              LumaKit's source (Nebula ships it built, as lumakit.luma)
+  targets\<id>\                         the game target -TargetSdk (installer/export-target-sdk.py): the game's
+                                        self-description and SDK headers, which mods are checked, built and packed
+                                        against with no Nebula installed. None of the game: installer/payload.py
+                                        refuses a payload with a program, game module, shader or game files in it
   test\                                 the test kit `lumalink test` runs (the game ships no test parts): Nebula's
                                         runner, its test extension and the game half's source, built from nebula\ by
                                         its tools\test_driver\test_kit.py
@@ -28,14 +32,16 @@ Output: <OutputDirectory>\LumaLink-Setup.exe and LumaLink-Setup.exe.sig (LumaLin
 LumaLink-Setup-windows-arm64.exe on Windows on ARM (update::package_name), the Windows files a release carries. The release workflow builds the Linux and macOS Setups (installer/build-setup.sh);
 installer/sign-release.ps1 signs them.
 
-Requires Rust (stable, MSVC target), Visual Studio 2022 with the C++ tools, Python 3, LLVM -Llvm installed, and nebula\
-(the Nebula tree at nebula.commit).
+Requires Rust (stable, MSVC target), Visual Studio 2022 with the C++ tools, Python 3, LLVM -Llvm installed, nebula\
+(the Nebula tree at nebula.commit) and -TargetSdk, that release's mod SDK (Nebula-<version>-ModSDK.zip, or its folder).
 The programs keep no build machine's folders (their panic texts name sources as cargo\..., rustup\..., lumalink\...).
 #>
 [CmdletBinding()]
 param(
     [string]$Llvm = 'C:\Program Files\LLVM',
     [string]$OutputDirectory = '',
+    # The Nebula release's mod SDK: Nebula-<version>-ModSDK.zip or its folder (installer/export-target-sdk.py).
+    [Parameter(Mandatory = $true)][string]$TargetSdk,
     # The release key's private half (RSA XML). The default is its usual place; -SigningKey '' builds an unsigned
     # Setup, which updates refuse.
     [string]$SigningKey = (Join-Path $env:USERPROFILE '.nebula-release-key\nebula-release-private.xml')
@@ -92,6 +98,7 @@ try {
     New-Item -ItemType Directory -Force (Join-Path $stage "toolchain\lib\clang\$major") | Out-Null
     Copy-Item -LiteralPath $headers -Destination (Join-Path $stage "toolchain\lib\clang\$major\include") -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'lumakit') -Destination (Join-Path $stage 'lumakit') -Recurse
+    Invoke-Checked python @((Join-Path $installer 'payload.py'), 'stage-target', $TargetSdk, $stage)
     # The test kit; on x64 its extension is built with the C++ library and Windows SDK of Visual Studio's x64
     # environment (the runner drives Windows x64 and Linux x64 only: on ARM the kit is the runner alone).
     $kitScript = Join-Path $nebula 'tools\test_driver\test_kit.py'
@@ -103,6 +110,9 @@ try {
     Copy-Into (Join-Path $repo 'crates\lumalink-gui\assets\MPLUSRounded1c-OFL.txt') (Join-Path $stage 'licenses\M PLUS Rounded 1c.txt')
     foreach ($name in 'LICENSE', 'README.md') { Copy-Into (Join-Path $repo $name) (Join-Path $stage $name) }
     Invoke-Checked python @((Join-Path $installer 'rust_licenses.py'), $(if ($arm) { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }), (Join-Path $stage 'licenses\rust-crates.txt'), 'lumalink', 'lumalink-gui', 'lumalink-setup')
+
+    # LumaLink ships the target SDK and never the game.
+    Invoke-Checked python @((Join-Path $installer 'payload.py'), 'check', $stage)
 
     # The Setup, with the staged files packed in (Zstandard 19: a minute or two).
     $env:LUMALINK_SETUP_PAYLOAD = $stage

@@ -253,6 +253,33 @@ impl App {
         }
     }
 
+    /// The player's disc image chosen and prepared as the target's game files, on a thread of its own.
+    fn import_disc(&mut self) {
+        let disc = rfd::FileDialog::new()
+            .set_title(say!("LumaLink.Window.ImportDisc"))
+            .add_filter(say!("LumaLink.Window.Filter.Disc"), &["iso", "rvz", "wbfs", "wia", "gcz", "ciso", "nfs"])
+            .add_filter(say!("LumaLink.Window.Filter.All"), &["*"])
+            .pick_file();
+        if let Some(disc) = disc {
+            self.import = DiscImport::start(self.session.target.clone(), disc);
+        }
+    }
+
+    /// A target's SDK (a .zip of one) chosen and added; it becomes the chosen target.
+    fn add_target(&mut self) {
+        let Some(zip) = rfd::FileDialog::new().set_title(say!("LumaLink.Window.AddTarget")).add_filter(say!("LumaLink.Window.Filter.Sdk"), &["zip"]).pick_file() else {
+            return;
+        };
+        match targets::add(&zip) {
+            Ok(target) => {
+                let folder = target.folder.as_ref().map(|f| f.display().to_string()).unwrap_or_default();
+                self.target_said = Some((say!("LumaLink.Target.Added", name = target.name(), id = target.id(), folder = folder), GREEN));
+                self.choose_target(target);
+            }
+            Err(e) => self.target_said = Some((format!("{e:#}"), RED)),
+        }
+    }
+
     // ---- home ---------------------------------------------------------------------------------------------------
 
     fn home(&mut self, ui: &mut egui::Ui, m: &Measure) {
@@ -645,17 +672,72 @@ impl App {
     /// Settings' rows; the screen a row goes to.
     fn setting_rows(&mut self, ui: &mut egui::Ui, size: Vec2, gap: f32) -> Option<View> {
         let mut go = None;
-        let game = self.game.clone().or_else(|| self.installed.as_ref().map(|f| f.pak.clone()));
+        let note = |ui: &mut egui::Ui, text: String, color: Color32| {
+            ui.add_space(gap / 2.0);
+            ui.add_sized(vec2(size.x - 56.0, 0.0), Label::new(RichText::new(text).size(14.0).color(color)).wrap());
+        };
+        // The game target: the Nebula release mods are made for. Pressed, the next one there is.
+        let all = targets::all();
+        let many = all.len() > 1;
+        let name = self.session.target.name().to_string();
+        if chrome::row(ui, size, Id::new("target"), &say!("LumaLink.Window.Target"), None, End::Value(name, SOFT), many).clicked() && many {
+            let at = all.iter().position(|t| t.id() == self.session.target.id()).unwrap_or(0);
+            self.choose_target(all[(at + 1) % all.len()].clone());
+        }
+        let ready = self.session.link.ready().is_some();
+        note(ui, self.session.link.status(), if ready { GREEN } else { AMBER });
+        if let Some((text, color)) = self.target_said.clone() {
+            note(ui, text, color);
+        }
+
+        let game = self.game.clone().or_else(|| self.session.game());
         let (value, color) = match &game {
             Some(pak) => (pak.display().to_string(), SOFT),
             None => (String::new(), AMBER),
         };
+        ui.add_space(gap);
         if chrome::row(ui, size, Id::new("game"), &say!("LumaLink.Window.ChooseGame"), None, End::Value(value, color), true).clicked() {
             self.choose_game();
         }
         if game.is_none() {
-            ui.add_space(gap / 2.0);
-            ui.add_sized(vec2(size.x - 56.0, 0.0), Label::new(RichText::new(say!("LumaLink.Window.NoGame")).size(14.0).color(AMBER)).wrap());
+            note(ui, say!("LumaLink.Window.NoGame", name = self.session.target.name()), AMBER);
+        }
+
+        // The player's own disc, prepared as the target's game files where LumaLink keeps them (never Nebula's own).
+        let importing = matches!(self.import, DiscImport::Working(..));
+        if self.import.poll() {
+            ui.ctx().request_repaint();
+        }
+        ui.add_space(gap);
+        if chrome::row(ui, size, Id::new("import"), &say!("LumaLink.Window.ImportDisc"), None, End::Nothing, !importing).clicked() && !importing {
+            self.import_disc();
+        }
+        let said = match &self.import {
+            DiscImport::Idle => None,
+            DiscImport::Working(_, (done, whole)) => {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                let percent = if *whole == 0 { 0 } else { done * 100 / whole };
+                Some((say!("LumaLink.Import.Progress", percent = percent), SOFT))
+            }
+            DiscImport::Said(text, color) => Some((text.clone(), *color)),
+        };
+        if let Some((text, color)) = said {
+            note(ui, text, color);
+        }
+        if !importing && self.session.target.imported_game().is_some() {
+            ui.add_space(gap);
+            if chrome::row(ui, size, Id::new("remove-import"), &say!("LumaLink.Window.RemoveImport"), None, End::Nothing, true).clicked() {
+                let name = self.session.target.name().to_string();
+                self.import = match targets::remove_imported(&self.session.target) {
+                    Ok(true) => DiscImport::Said(say!("LumaLink.Import.Removed", name = name), SOFT),
+                    Ok(false) => DiscImport::Said(say!("LumaLink.Import.NoneToRemove", name = name), SOFT),
+                    Err(e) => DiscImport::Said(format!("{e:#}"), RED),
+                };
+            }
+        }
+        ui.add_space(gap);
+        if chrome::row(ui, size, Id::new("add-target"), &say!("LumaLink.Window.AddTarget"), None, End::Nothing, true).clicked() {
+            self.add_target();
         }
         let language = words::name(text::language()).to_string();
         ui.add_space(gap);
@@ -722,6 +804,19 @@ impl App {
         let mut remove = false;
         let mut open_item: Option<PathBuf> = None;
 
+        // A Nebula installed while the window is open is found within a few seconds.
+        let ready = self.session.link.ready().is_some();
+        if !ready {
+            let now = ui.input(|i| i.time);
+            let looked = Id::new("looked-for-nebula");
+            if now - ui.ctx().data(|d| d.get_temp::<f64>(looked)).unwrap_or(f64::MIN) > 3.0 {
+                ui.ctx().data_mut(|d| d.insert_temp(looked, now));
+                self.look_again();
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
+        }
+        let ready = self.session.link.ready().is_some();
+        let refusal = self.session.link.refusal().filter(|_| matches!(kind, Kind::Folder | Kind::Luma));
         let mut outer = ui.new_child(UiBuilder::new().max_rect(content));
         egui::ScrollArea::vertical().id_salt(("screen", id)).auto_shrink([false, false]).show(&mut outer, |inner| {
             // The cards' shadows show past the sides (only up and down scroll).
@@ -760,6 +855,7 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                                 let button = |ui: &mut egui::Ui, row: &str| ui.button(text::say(row, &[])).clicked();
+                                let install = |ui: &mut egui::Ui| ui.add_enabled(ready, egui::Button::new(say!("LumaLink.Window.Install"))).clicked();
                                 match kind {
                                     Kind::Folder => {
                                         if button(ui, "LumaLink.Window.Check") {
@@ -771,7 +867,7 @@ impl App {
                                         if button(ui, "LumaLink.Window.Pack") {
                                             job = Some((id, Job::Pack { to: None }));
                                         }
-                                        if button(ui, "LumaLink.Window.Install") {
+                                        if install(ui) {
                                             job = Some((id, Job::Install { play: false }));
                                         }
                                         if button(ui, "LumaLink.Window.Verify") {
@@ -784,7 +880,7 @@ impl App {
                                         if button(ui, "LumaLink.Window.Check") {
                                             job = Some((id, Job::Check));
                                         }
-                                        if button(ui, "LumaLink.Window.Install") {
+                                        if install(ui) {
                                             job = Some((id, Job::Install { play: false }));
                                         }
                                         if button(ui, "LumaLink.Window.List") {
@@ -827,6 +923,10 @@ impl App {
                                 }
                             });
                         });
+                        if let Some(why) = &refusal {
+                            ui.add_space(4.0);
+                            ui.add(Label::new(RichText::new(why).size(14.0).color(AMBER)).wrap());
+                        }
                         if narrow {
                             ui.add_space(4.0);
                             let button = egui::Button::new(RichText::new(remove_words.clone()).size(14.0).color(SOFT)).frame(false);
@@ -891,7 +991,8 @@ impl App {
             Kind::Model => say!("LumaLink.Window.CharacterMod"),
             Kind::Other => say!("LumaLink.Window.MakeLuma"),
         };
-        if chrome::primary_button(ui, main, Id::new("main"), &main_words, !busy, false).clicked() {
+        let main_on = !busy && (ready || !matches!(kind, Kind::Folder | Kind::Luma));
+        if chrome::primary_button(ui, main, Id::new("main"), &main_words, main_on, false).clicked() {
             match kind {
                 Kind::Folder | Kind::Luma => job = Some((id, Job::Install { play: true })),
                 Kind::Model => job = Some((id, Job::CharacterMod { replaces: self.replaces.clone() })),

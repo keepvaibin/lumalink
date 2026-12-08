@@ -255,7 +255,9 @@ mod tests {
         text.match_indices(word).any(|(at, _)| {
             let before = text[..at].chars().next_back();
             let after = text[at + word.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+            // An environment variable's name (LUMALINK_TARGET) is one word, not TARGET.
+            let in_word = |c: char| c.is_alphanumeric() || c == '_';
+            !before.is_some_and(in_word) && !after.is_some_and(in_word)
         })
     }
 

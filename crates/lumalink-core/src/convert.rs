@@ -558,6 +558,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         ("summary", summary.into()),
         ("authors", authors.into()),
         ("game", json!({ "id": "RMG" })),
+        ("nebula", format!(">={}", crate::jobs::NEBULA).into()),
     ];
     if let Some(home) = pack.map(|p| p.homepage.clone()).filter(|h| h.starts_with("https://")) {
         fields.push(("links", json!({ "home": home })));
@@ -624,6 +625,7 @@ mod tests {
         let manifest: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(manifest["format"], "1.0", "{text}");
         assert_eq!(manifest["authors"], json!(["Someone"]));
+        assert_eq!(manifest["nebula"], json!(format!(">={}", crate::jobs::NEBULA)));
         assert_eq!(manifest["options"][0]["kind"], "choice", "{text}");
         let report = luma_validate::validate(&luma_validate::Input {
             source: luma_validate::Source::Folder(&folder),

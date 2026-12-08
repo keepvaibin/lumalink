@@ -81,6 +81,16 @@ jobs:
         run: |
           git clone --filter=blob:none https://github.com/keepvaibin/nebula.git nebula
           git -C nebula checkout "$(cat nebula.commit)"
+      # The game target LumaLink comes with: that Nebula release's mod SDK, made from its release build by
+      # installer/export-target-sdk.py and published with it. installer/payload.py checks it is of the pinned tree.
+      - name: The Nebula release's mod SDK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=$(tr -d '\r' < nebula/CMakeLists.txt | sed -n 's/^project(Nebula VERSION \([0-9.]*\).*/\1/p')
+          gh release download "v$release" --repo keepvaibin/nebula --pattern "Nebula-$release-ModSDK.zip" --dir "$RUNNER_TEMP"
+          echo "TARGET_SDK=$RUNNER_TEMP/Nebula-$release-ModSDK.zip" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
         with:
@@ -127,11 +137,11 @@ jobs:
       - name: Build the Setup (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./installer/build-setup.ps1 -Llvm "$env:RUNNER_TEMP\llvm" -OutputDirectory "$env:RUNNER_TEMP\dist" -SigningKey ''
+        run: ./installer/build-setup.ps1 -Llvm "$env:RUNNER_TEMP\llvm" -TargetSdk "$env:TARGET_SDK" -OutputDirectory "$env:RUNNER_TEMP\dist" -SigningKey ''
       - name: Build the Setup
         if: runner.os != 'Windows'
         shell: bash
-        run: sh installer/build-setup.sh --llvm "$RUNNER_TEMP/llvm" --output "$RUNNER_TEMP/dist"
+        run: sh installer/build-setup.sh --llvm "$RUNNER_TEMP/llvm" --target-sdk "$TARGET_SDK" --output "$RUNNER_TEMP/dist"
       - name: Keep it (dry run)
         if: ${{ inputs.dry_run }}
         uses: actions/upload-artifact@v4

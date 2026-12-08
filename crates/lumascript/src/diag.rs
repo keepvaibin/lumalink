@@ -886,7 +886,6 @@ pub const NOT_YET: &[(&str, &[&str])] = &[
     ("Script.NotYet.Number", &[]),
     ("Script.NotYet.NumberType", &[]),
     ("Script.NotYet.OnEvent", &["event"]),
-    ("Script.NotYet.OnLayers", &[]),
     ("Script.NotYet.Operator", &[]),
     ("Script.NotYet.Optional", &[]),
     ("Script.NotYet.OptChain", &[]),

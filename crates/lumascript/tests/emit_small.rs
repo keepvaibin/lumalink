@@ -2138,18 +2138,10 @@ fn options_load_draw_and_layers_are_the_mods() {
     assert!(omodc.contains(&format!("if ({slot} != 0 && {slot}->at(mod, (LumaDrawPoint)4, lm_draw_4, 0) != 0) return 1;")), "{omodc}");
     assert!(omodc.contains(&format!("if ({slot} != 0) (void){slot}->at(luma_rt_self, (LumaDrawPoint)4, 0, 0);")), "{omodc}");
     assert!(!modc.contains("!= 0 && lm_svc_"), "a needed draw is called as before:\n{modc}");
-    // luma.h with the `layers` field (D's line) over the SDK's until the SDK has it.
+    // Compiled against the SDK's luma.h, whose LumaModInfo has the `layers` field (D's line).
     let mut files = files.clone();
     for f in ["luma_mods.h", "luma_input.h", "luma_draw.h"] {
         files.push((format!("lum/{f}"), headers[f].clone()));
-    }
-    if let Some(sdk) = common::sdk() {
-        let luma_h = std::fs::read_to_string(std::path::Path::new(&sdk).join("luma.h")).unwrap();
-        if !luma_h.contains("(*layers)(") {
-            let gone = "void (*dependent_gone)(const LumaMod* dependent);";
-            assert!(luma_h.contains(gone));
-            files.push(("lum/luma.h".into(), luma_h.replace(gone, &format!("{gone} int64_t (*layers)(const LumaCore* core, const LumaMod* mod, char* buf, uint64_t size);"))));
-        }
     }
     compiles(&files);
 
@@ -2157,6 +2149,8 @@ fn options_load_draw_and_layers_are_the_mods() {
     assert_eq!(run("on draw draw.Point.Overlay { }\n"), Err(vec![code::NO_MEMBER]));
     assert_eq!(run("on draw seen { }\n\nvar seen: f32 = 0.0\n"), Err(vec![code::TYPE_MISMATCH]));
     assert_eq!(run("on layers -> list<int> {\n    return []\n}\n"), Err(vec![code::TYPE_MISMATCH]));
+    // A mod has one layers handler: the kernel asks it once.
+    assert_eq!(run("on layers -> list<text> {\n    return []\n}\non layers -> list<text> {\n    return [\"xmas\"]\n}\n"), Err(vec![code::ON_TWICE]));
 }
 
 /// `on stage "<name>"` (section 10): run on the stage's first PLAY frame after a load once its opening is over (the

@@ -1279,10 +1279,8 @@ impl<'a> Gen<'a> {
                     // its names the `when.code` layers it turns on. Never a task.
                     ast::OnEvent::Layers(_) => {
                         let t = Ty::List(Box::new(Ty::Text));
-                        let Some(ct) = self.c_type(&t) else {
-                            self.say(m, on.at, ny!("OnLayers"));
-                            continue;
-                        };
+                        // A list is always `lumart_list` in C.
+                        let ct = self.c_type(&t).expect("a list has a C type");
                         let name = format!("lm_on_layers_{m}");
                         let mut fx = Fx::new(&file, m);
                         fx.ret = Some((ct.clone(), t));

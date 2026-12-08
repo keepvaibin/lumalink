@@ -330,7 +330,7 @@ fn own_files(folder: &Path) -> Vec<PathBuf> {
         Err(_) => [CLI, GUI, SETUP_NAME, "LICENSE", "README.md"]
             .iter()
             .map(|n| folder.join(n))
-            .chain(["toolchain", "lumakit", "licenses"].iter().flat_map(|d| files_under(&folder.join(d))))
+            .chain(["toolchain", "lumakit", "licenses", "targets"].iter().flat_map(|d| files_under(&folder.join(d))))
             .collect(),
     };
     out.extend(files_under(folder).into_iter().filter(|f| f.to_string_lossy().ends_with(ASIDE)));
@@ -351,8 +351,9 @@ pub fn in_use(found: &Found) -> Vec<PathBuf> {
     system::in_use(own_files(&found.folder))
 }
 
-/// Removes LumaLink: its files (and its folder when nothing else is in it), its records in the system, and its own
-/// files in its data folder (`update::remove_own_data`; the folder goes only when nothing else is in it).
+/// Removes LumaLink: its files (and its folder when nothing else is in it), its records in the system, its added
+/// targets and imported game files (`targets::remove_own`), and its own files in its data folder
+/// (`update::remove_own_data`); a folder goes only when nothing else is in it.
 pub fn uninstall(found: &Found) -> Result<()> {
     let busy = in_use(found);
     if let Some(first) = busy.first() {
@@ -370,6 +371,10 @@ pub fn uninstall(found: &Found) -> Result<()> {
     }
     remove_own_empty_folders(&found.folder, &own);
     let _ = std::fs::remove_dir(&found.folder);
+    // On Windows and Apple's systems the targets are in the data folder, so they go first.
+    if let Some(targets) = lumalink_core::targets::targets_folder() {
+        lumalink_core::targets::remove_own(&targets);
+    }
     if let Some(data) = update::data_folder() {
         update::remove_own_data(&data);
     }

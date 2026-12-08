@@ -1,7 +1,8 @@
 //! The LumaLink window: every job the command line does, on what is dropped on it or opened. The mods, published
 //! mods and models dropped are tiles; a tile opens its own screen with its jobs and what came of the last, each finding
-//! with its file and line (`screen`). The game mods are checked against is the installed one, found as the command
-//! line finds it, or a game.pak chosen. The jobs are the library's (`lumalink_core::jobs`); the window only shows them,
+//! with its file and line (`screen`). The game mods are checked against is the chosen target's (`lumalink_core::targets`):
+//! the installed Nebula's when it is the one the target is for, else the disc imported for the target, or a game.pak
+//! chosen. Playing needs the installed Nebula the target is for. The jobs are the library's (`lumalink_core::jobs`); the window only shows them,
 //! each on a thread of its own so the window never waits.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -10,7 +11,7 @@ use lumalink_gui::chrome::Mark;
 use lumalink_gui::{look, sky, words};
 use updates::Update;
 use luma_validate::{Finding, Level, Report};
-use lumalink_core::installed::Installed;
+use lumalink_core::targets::{self, Session};
 use lumalink_core::jobs::{self, Convert, Difference, Inputs, Install, LumaList, NewMod, PackOutcome};
 use lumalink_core::{say, text};
 mod screen;
@@ -165,19 +166,19 @@ struct Done {
 }
 
 /// Runs a job on `path` and says what came of it; every word is the library's or a row's.
-fn run(job: Job, path: &Path, inputs: &Inputs, installed: Option<&Installed>, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<(Vec<Line>, Option<PathBuf>)> {
+fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<(Vec<Line>, Option<PathBuf>)> {
     let root = path.is_dir().then_some(path);
     Ok(match job {
         Job::Check => (report(&jobs::validate(path, inputs)?, root), None),
         Job::Build => {
-            let (mut lines, ok) = build_lines(path, installed)?;
+            let (mut lines, ok) = build_lines(path, session)?;
             if ok {
                 lines.push(Line::words(say!("LumaLink.Window.Built"), GREEN));
             }
             (lines, None)
         }
         Job::Pack { to } => {
-            let (mut lines, ok) = build_if_changed(path, installed)?;
+            let (mut lines, ok) = build_if_changed(path, session)?;
             if !ok {
                 return Ok((lines, None));
             }
@@ -187,8 +188,11 @@ fn run(job: Job, path: &Path, inputs: &Inputs, installed: Option<&Installed>, mo
             (lines, made)
         }
         Job::Install { play } => {
-            let Some(found) = installed else { return Ok((vec![Line::words(say!("LumaLink.NoInstalled"), RED)], None)) };
-            let (mut lines, ok) = build_if_changed(path, Some(found))?;
+            // Installing and playing need the installed Nebula the target is for; checking, building and packing do not.
+            let Some(found) = session.installed() else {
+                return Ok((vec![Line::words(session.link.refusal().unwrap_or_else(|| session.no_game()), RED)], None));
+            };
+            let (mut lines, ok) = build_if_changed(path, session)?;
             if !ok {
                 return Ok((lines, None));
             }
@@ -219,7 +223,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, installed: Option<&Installed>, mo
                 if let Some(id) = dev {
                     lines.push(Line::words(say!("LumaLink.Run.DevMode", id = id), SOFT));
                     more(std::mem::take(&mut lines));
-                    watch(path, &id, &mods, game, inputs, found, more)?;
+                    watch(path, &id, &mods, game, inputs, session, more)?;
                 }
             }
             (lines, None)
@@ -278,7 +282,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, installed: Option<&Installed>, mo
             }
         }
         Job::CharacterMod { replaces } => {
-            let Some(pak) = inputs.game.clone() else { return Ok((vec![Line::words(say!("LumaLink.NoInstalled"), RED)], None)) };
+            let Some(pak) = inputs.game.clone() else { return Ok((vec![Line::words(session.no_game(), RED)], None)) };
             let stem = path.file_stem().map_or_else(|| "character".into(), |s| s.to_string_lossy().into_owned());
             let parent = path.parent().unwrap_or(Path::new("."));
             let folder = character_folder(parent, &stem);
@@ -297,7 +301,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, installed: Option<&Installed>, mo
             }
         }
         Job::AddCharacter { folder, replaces } => {
-            let Some(pak) = inputs.game.clone() else { return Ok((vec![Line::words(say!("LumaLink.NoInstalled"), RED)], None)) };
+            let Some(pak) = inputs.game.clone() else { return Ok((vec![Line::words(session.no_game(), RED)], None)) };
             let made = jobs::add_character(path, &folder, &replaces, None, &[], &pak, inputs)?;
             let mut lines: Vec<Line> = made.lines.iter().map(|l| Line::words(l.clone(), INK)).collect();
             lines.push(Line::words(say!("LumaLink.Character.Written", file = made.file.display(), report = made.report_file.display()), GREEN));
@@ -381,10 +385,10 @@ fn mod_id(name: &str) -> String {
     id_from("character.", name)
 }
 
-/// A mod folder's code built (`lumalink build`, every platform) with the installed game's names; its lines and whether
-/// it built.
-fn build_lines(folder: &Path, installed: Option<&Installed>) -> anyhow::Result<(Vec<Line>, bool)> {
-    let Some(names) = installed.and_then(Installed::self_description) else { return Ok((vec![Line::words(say!("LumaLink.NoNames"), RED)], false)) };
+/// A mod folder's code built (`lumalink build`, every platform) with the target's names; its lines and whether it
+/// built.
+fn build_lines(folder: &Path, session: &Session) -> anyhow::Result<(Vec<Line>, bool)> {
+    let Some(names) = session.names() else { return Ok((vec![Line::words(session.no_names(), RED)], false)) };
     let built = jobs::build_mod(folder, &names, jobs::sdk_folder(None, Some(&names)), None, None, &[], &jobs::NeedsFrom::default())?;
     let mut lines: Vec<Line> = built.lines.iter().map(|l| Line::words(l.text.trim_end().to_string(), if l.error { RED } else { SOFT })).collect();
     if let Some(jobs::BuildFailed::Platforms(why)) = &built.failed {
@@ -394,13 +398,14 @@ fn build_lines(folder: &Path, installed: Option<&Installed>) -> anyhow::Result<(
 }
 
 /// Dev mode in the window: the folder watched until the game is closed, each thing seen sent as lines.
-fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, inputs: &Inputs, found: &Installed, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<()> {
+fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<()> {
     use lumalink_core::dev::{Event, Watch};
     let root = Some(path);
+    let Some(found) = session.installed() else { return Ok(()) };
     let mut watch = Watch::new(path, id, mods, game);
     let mut build = |folder: &Path| -> anyhow::Result<(Vec<jobs::BuildLine>, bool)> {
-        let Some(names) = found.self_description() else {
-            return Ok((vec![jobs::BuildLine { text: say!("LumaLink.NoNames"), error: true, to_stderr: true }], false));
+        let Some(names) = session.names() else {
+            return Ok((vec![jobs::BuildLine { text: session.no_names(), error: true, to_stderr: true }], false));
         };
         let built = jobs::build_mod(folder, &names, jobs::sdk_folder(None, Some(&names)), None, None, &[], &jobs::NeedsFrom::default())?;
         let mut lines = built.lines;
@@ -452,18 +457,18 @@ fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, inputs: &Inputs, 
 }
 
 /// Builds a mod folder's code when its last build was made from anything else (`jobs::code_out_of_date`: its source,
-/// LumaLink, the installed game's self-description); nothing for a .luma or a mod without code. Its lines and whether
-/// the mod can go on.
-fn build_if_changed(path: &Path, installed: Option<&Installed>) -> anyhow::Result<(Vec<Line>, bool)> {
+/// LumaLink, the target's self-description); nothing for a .luma or a mod without code. Its lines and whether the mod
+/// can go on.
+fn build_if_changed(path: &Path, session: &Session) -> anyhow::Result<(Vec<Line>, bool)> {
     if !path.is_dir() || !jobs::has_source(path) {
         return Ok((vec![], true));
     }
     // With no self-description, build_lines says so.
-    let names = installed.and_then(Installed::self_description);
+    let names = session.names();
     if names.as_deref().is_some_and(|n| !jobs::code_out_of_date(path, n, jobs::sdk_folder(None, Some(n)).as_deref(), &jobs::NeedsFrom::default())) {
         return Ok((vec![], true));
     }
-    build_lines(path, installed)
+    build_lines(path, session)
 }
 
 struct Item {
@@ -523,13 +528,75 @@ impl VsCode {
     }
 }
 
+/// Settings' Import disc: the player's disc prepared as the target's game files, on a thread of its own (minutes).
+enum DiscImport {
+    Idle,
+    /// The bytes done and the whole as they come, then the answer.
+    Working(Receiver<ImportNews>, (u64, u64)),
+    /// What came of it, and its colour.
+    Said(String, Color32),
+}
+
+enum ImportNews {
+    Progress(u64, u64),
+    Done(Result<String, String>),
+}
+
+impl DiscImport {
+    fn start(target: targets::Target, disc: PathBuf) -> DiscImport {
+        let (sender, news) = channel();
+        std::thread::spawn(move || {
+            let progress = sender.clone();
+            let mut told = std::time::Instant::now();
+            let done = targets::import_disc(&target, &disc, &mut |done, whole| {
+                if told.elapsed().as_millis() >= 200 {
+                    told = std::time::Instant::now();
+                    let _ = progress.send(ImportNews::Progress(done, whole));
+                }
+                true
+            });
+            let said = done.map(|made| say!("LumaLink.Import.Done", name = target.name(), game = made.game_id, path = made.pak.display()));
+            let _ = sender.send(ImportNews::Done(said.map_err(|e| format!("{e:#}"))));
+        });
+        DiscImport::Working(news, (0, 0))
+    }
+
+    /// The news since the last frame; true when the import ended.
+    fn poll(&mut self) -> bool {
+        let DiscImport::Working(news, at) = self else { return false };
+        loop {
+            match news.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Ok(ImportNews::Progress(done, whole)) => *at = (done, whole),
+                Ok(ImportNews::Done(Ok(said))) => {
+                    *self = DiscImport::Said(said, GREEN);
+                    return true;
+                }
+                Ok(ImportNews::Done(Err(why))) => {
+                    *self = DiscImport::Said(why, RED);
+                    return true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    *self = DiscImport::Said(say!("LumaLink.Window.Crashed"), RED);
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 struct App {
     items: Vec<Item>,
     next_id: u64,
     chosen: Option<u64>,
-    installed: Option<Installed>,
-    /// A game.pak chosen in place of the installed one.
+    /// The chosen target with the installed game against it.
+    session: Session,
+    /// A game.pak chosen in place of the target's.
     game: Option<PathBuf>,
+    /// Settings' Import disc, while it runs and what came of it.
+    import: DiscImport,
+    /// What came of Settings' Add target SDK, and its colour.
+    target_said: Option<(String, Color32)>,
     replaces: String,
     accept_losses: bool,
     new_form: Option<NewForm>,
@@ -555,15 +622,17 @@ struct App {
 }
 
 impl App {
-    /// The window on the installed game found (none: a game.pak is chosen), the paths given added.
-    fn with(installed: Option<Installed>, paths: impl Iterator<Item = PathBuf>) -> Self {
+    /// The window on a target with the installed game against it, the paths given added.
+    fn with(session: Session, paths: impl Iterator<Item = PathBuf>) -> Self {
         let (sender, receiver) = channel();
         let mut app = App {
             items: vec![],
             next_id: 0,
             chosen: None,
-            installed,
+            session,
             game: None,
+            import: DiscImport::Idle,
+            target_said: None,
             replaces: "mario".into(),
             accept_losses: false,
             new_form: None,
@@ -587,9 +656,22 @@ impl App {
         app
     }
 
-    /// The validator's inputs: the game.pak chosen, else the installed game's, with its self-description.
+    /// The validator's inputs: the game.pak chosen, else the target's, with its self-description.
     fn inputs(&self) -> Inputs {
-        Inputs { names: None, platforms: vec![], game: self.game.clone(), no_installed: false, mods: None }.resolved(self.installed.as_ref())
+        Inputs { names: None, platforms: vec![], game: self.game.clone(), no_installed: false, mods: None }.resolved(&self.session)
+    }
+
+    /// `target` chosen, saved in the settings, with the installed game found again against it.
+    fn choose_target(&mut self, target: targets::Target) {
+        match targets::use_target(target.id()) {
+            Ok(target) => self.session = Session::of(target, lumalink_core::installed::Installed::find()),
+            Err(e) => self.target_said = Some((format!("{e:#}"), RED)),
+        }
+    }
+
+    /// The installed game looked for again (a Nebula installed or updated while the window is open).
+    fn look_again(&mut self) {
+        self.session = Session::of(self.session.target.clone(), lumalink_core::installed::Installed::find());
     }
 
     /// The mods of jobs the last LumaLink did not finish (the system ended it: lumalink_core::running), each added
@@ -622,7 +704,7 @@ impl App {
         }
         item.busy = true;
         item.lines = vec![Line::words(say!("LumaLink.Window.Working"), SOFT)];
-        let (path, installed, sender) = (item.path.clone(), self.installed.clone(), self.sender.clone());
+        let (path, session, sender) = (item.path.clone(), self.session.clone(), self.sender.clone());
         std::thread::spawn(move || {
             // A job that panics is said as one, never silently lost; one the system ends with LumaLink (memory ran
             // out) is said at the next start, from its job file.
@@ -630,7 +712,7 @@ impl App {
             let more = |lines: Vec<Line>| {
                 let _ = sender.send(Done { item: id, more: true, lines, made: None });
             };
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job, &path, &inputs, installed.as_ref(), &more)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job, &path, &inputs, &session, &more)));
             let (lines, made) = match result {
                 Ok(Ok(done)) => done,
                 Ok(Err(error)) => (vec![Line::words(format!("{error:#}"), RED)], None),
@@ -729,7 +811,9 @@ fn main() -> eframe::Result<()> {
         Box::new(|creation| {
             look::setup(&creation.egui_ctx);
             // Paths given to the program (a file dropped on its icon, "Open with") are added as dropped ones are.
-            let mut app = App::with(Installed::find(), std::env::args_os().skip(1).map(PathBuf::from));
+            // The chosen target, else the newest (a LUMALINK_TARGET that names none is the command line's to refuse).
+            let session = Session::find(None).unwrap_or_else(|_| Session::of(targets::all().remove(0), lumalink_core::installed::Installed::find()));
+            let mut app = App::with(session, std::env::args_os().skip(1).map(PathBuf::from));
             app.add_stopped(lumalink_core::running::left_over(lumalink_core::update::data_folder().as_deref()));
             app.update = Update::at_start();
             Ok(Box::new(Window {
@@ -851,7 +935,7 @@ mod tests {
         let running = dir.path().join(lumalink_core::running::RUNNING_FOLDER);
         std::fs::create_dir_all(&running).unwrap();
         std::fs::write(running.join("4242-0.txt"), format!("pack\n{}", folder.display())).unwrap();
-        let mut app = App::with(None, std::iter::empty());
+        let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
         app.add_stopped(lumalink_core::running::left_over(Some(dir.path())));
         let mut s = Screen::new(app);
         s.drop_on(&folder);
@@ -864,7 +948,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("round");
         assert!(matches!(jobs::new_mod(&folder, "test.round", "Round", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
-        let mut s = Screen::new(App::with(None, std::iter::empty()));
+        let mut s = Screen::new(App::with(Session::of(targets::Target::own(), None), std::iter::empty()));
         // Nothing yet: the home screen says what to do, with Settings and Add mods on its bar.
         assert!(s.shows(&say!("LumaLink.Window.Drop")), "{:?}", s.words());
         assert!(s.shows(&say!("LumaLink.Window.Settings")) && s.shows(&say!("LumaLink.Window.Add")), "{:?}", s.words());
@@ -887,9 +971,9 @@ mod tests {
         let luma = std::fs::read_dir(dir.path()).unwrap().filter_map(|e| e.ok().map(|e| e.path())).find(|p| p.extension().is_some_and(|x| x == "luma")).expect("a .luma beside the folder");
         assert!(s.shows(&luma.display().to_string()), "{:?}", s.words());
 
-        // Install with no game found: refused by name.
-        s.button("LumaLink.Window.Install");
-        s.wait_for(&say!("LumaLink.NoInstalled"));
+        // No Nebula installed: Install and Play cannot be pressed, and the screen says why and what to do.
+        let why = s.app.session.link.refusal().expect("no Nebula in the test");
+        assert!(s.shows(&why), "{:?}", s.words());
 
         // Menu: home, the folder's tile there by its name.
         s.button("LumaLink.Window.Menu");

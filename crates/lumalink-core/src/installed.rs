@@ -16,6 +16,7 @@
 //! its self-description folder `luma` (the function rows, `luma_types.json`, `luma_functions.json` and the placement
 //! facts), which the rules on a mod's code read.
 
+use crate::say;
 use std::path::{Path, PathBuf};
 
 /// Where the installed game is. Each part is there when found; [`Installed::find`] gives one only with its game.pak.
@@ -74,9 +75,114 @@ impl Installed {
         exe.is_file().then_some(exe)
     }
 
+    /// The version that runs, by its name in current.json (`2.0.0`, `2.0.0-beta.1`).
+    pub fn version_name(&self) -> Option<String> {
+        Some(self.version.as_ref()?.file_name()?.to_string_lossy().into_owned())
+    }
+
     /// The player's saves (NebulaPaths.Saves).
     pub fn saves(&self) -> PathBuf {
         self.data.join("saves")
+    }
+}
+
+/// The installed game against the chosen target: one state for every front end (the command line, the window, the
+/// editor server, dev mode). Converting, building, checking and packing work in each, from the target's SDK and game
+/// files; playing, reloading live and the in-game tests need [`GameLink::Ready`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GameLink {
+    /// A Nebula the target is for is installed, with game files of the target's store version.
+    Ready { installed: Installed, nebula_version: Option<String> },
+    /// A Nebula is installed, of another version than the target is for, or with game files of another store version.
+    VersionMismatch { installed_version: Option<String>, target_name: String, required_nebula: String, found_store: Option<u32>, wanted_store: u32 },
+    /// No Nebula is installed on this computer.
+    NotInstalled { target_name: String, required_nebula: String },
+}
+
+impl GameLink {
+    /// The installed game found where the launcher keeps it, against `target`.
+    pub fn find(target: &crate::targets::Target) -> GameLink {
+        Self::of(target, Installed::find())
+    }
+
+    /// `found` against `target`: ready when its version is one the target is for (or names no version) and its
+    /// game.pak is of the target's store version.
+    pub fn of(target: &crate::targets::Target, found: Option<Installed>) -> GameLink {
+        let m = &target.manifest;
+        let Some(installed) = found else {
+            return GameLink::NotInstalled { target_name: m.name.clone(), required_nebula: m.min_nebula.clone() };
+        };
+        let version = installed.version_name();
+        let store = crate::targets::store_version(&installed.pak);
+        if store == Some(m.store_version) && version.as_deref().is_none_or(|v| m.holds(v)) {
+            return GameLink::Ready { installed, nebula_version: version };
+        }
+        GameLink::VersionMismatch { installed_version: version, target_name: m.name.clone(), required_nebula: m.min_nebula.clone(), found_store: store, wanted_store: m.store_version }
+    }
+
+    /// The installed game, when it is ready.
+    pub fn ready(&self) -> Option<&Installed> {
+        match self {
+            GameLink::Ready { installed, .. } => Some(installed),
+            _ => None,
+        }
+    }
+
+    /// The state in one short line (the window's Settings, `lumalink target list`).
+    pub fn status(&self) -> String {
+        match self {
+            GameLink::Ready { nebula_version: Some(v), .. } => say!("LumaLink.Link.Status.Ready", version = v),
+            GameLink::Ready { nebula_version: None, .. } => say!("LumaLink.Link.Status.ReadyBuild"),
+            GameLink::VersionMismatch { installed_version: Some(found), .. } if self.newer_than_target() => say!("LumaLink.Link.Status.Newer", found = found),
+            GameLink::VersionMismatch { installed_version: Some(found), required_nebula, .. } if !self.same_release() => {
+                say!("LumaLink.Link.Status.Other", found = found, needed = required_nebula)
+            }
+            GameLink::VersionMismatch { .. } => say!("LumaLink.Link.Status.OtherFiles"),
+            GameLink::NotInstalled { required_nebula, .. } => say!("LumaLink.Link.Status.None", needed = required_nebula),
+        }
+    }
+
+    /// Why playing, reloading live and the in-game tests do not run, with what still does and what to do; none when
+    /// ready.
+    pub fn refusal(&self) -> Option<String> {
+        Some(match self {
+            GameLink::Ready { .. } => return None,
+            GameLink::VersionMismatch { installed_version: Some(found), target_name, required_nebula, .. } if !self.same_release() => {
+                if self.newer_than_target() {
+                    say!("LumaLink.Link.Newer", found = found, target = target_name)
+                } else {
+                    say!("LumaLink.Link.Older", found = found, needed = required_nebula)
+                }
+            }
+            GameLink::VersionMismatch { required_nebula, .. } => say!("LumaLink.Link.OtherFiles", needed = required_nebula),
+            GameLink::NotInstalled { required_nebula, .. } => say!("LumaLink.Link.None", needed = required_nebula),
+        })
+    }
+
+    /// A mismatch of store version alone: the installed version is one the target is for, or names no version.
+    fn same_release(&self) -> bool {
+        match self {
+            GameLink::VersionMismatch { installed_version: Some(v), required_nebula, .. } => {
+                let ok = luma_validate::semver::Version::parse(v);
+                let first = luma_validate::semver::Version::parse(required_nebula);
+                match (ok, first) {
+                    (Some(v), Some(first)) => v >= first && !self.newer_than_target(),
+                    _ => true,
+                }
+            }
+            _ => true,
+        }
+    }
+
+    /// The installed version is past the target's release (another major version).
+    fn newer_than_target(&self) -> bool {
+        match self {
+            GameLink::VersionMismatch { installed_version: Some(v), required_nebula, .. } => {
+                let (Some(v), Some(first)) = (luma_validate::semver::Version::parse(v), luma_validate::semver::Version::parse(required_nebula)) else { return false };
+                v.major > first.major
+            }
+            _ => false,
+        }
     }
 }
 

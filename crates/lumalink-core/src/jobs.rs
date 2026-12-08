@@ -37,18 +37,18 @@ impl Inputs {
         Self { names: None, platforms: vec![], game: None, no_installed: true, mods: None }
     }
 
-    /// These inputs with the installed game's game.pak and self-description folder in place of the ones not named.
-    pub fn resolved(&self, installed: Option<&Installed>) -> Inputs {
+    /// These inputs with the session's game files and self-description folder (the installed game's when it is ready
+    /// for the target, else the target's own) in place of the ones not named.
+    pub fn resolved(&self, session: &crate::targets::Session) -> Inputs {
         let mut out = self.clone();
         if self.no_installed || (self.game.is_some() && self.names.is_some()) {
             return out;
         }
-        let Some(found) = installed else { return out };
         if out.game.is_none() {
-            out.game = Some(found.pak.clone());
+            out.game = session.game();
         }
         if out.names.is_none() {
-            out.names = found.self_description();
+            out.names = session.names();
         }
         out
     }
@@ -144,7 +144,10 @@ fn validate_as(path: &Path, mod_path: &Path, inputs: &Inputs) -> Result<Report> 
         }
         None => None,
     };
-    let game = (names.is_some() || store.is_some()).then(|| luma_validate::Game {
+    // The Nebula release is always known (the one this LumaLink is made for), so a mod's `nebula` range (L803) is
+    // checked with no game files; every other rule reads the self-description, the store or the region, each absent
+    // until given.
+    let game = Some(luma_validate::Game {
         nebula: luma_validate::semver::Version::parse(NEBULA).expect("a version"),
         // The game the mod is checked against: its program, when the store says it.
         region: store.as_ref().map(PakStore::game_id),
@@ -295,8 +298,9 @@ pub fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[St
     if folder.exists() {
         bail!(say!("LumaLink.AlreadyThere", path = folder.display()));
     }
-    // In the order of docs/modding/format/luma.md, section 4, so the file reads as the page shows it.
-    let fields: [(&str, serde_json::Value); 7] = [
+    // In the order of docs/modding/reference/luma-json.md, so the file reads as the page shows it. The mod is for the
+    // Nebula release this LumaLink is made for and those after it.
+    let fields: [(&str, serde_json::Value); 8] = [
         ("format", format!("{}.{}", luma_validate::FORMAT.0, luma_validate::FORMAT.1).into()),
         ("id", id.into()),
         ("version", "0.1.0".into()),
@@ -304,6 +308,7 @@ pub fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[St
         ("summary", summary.into()),
         ("authors", authors.into()),
         ("game", serde_json::json!({ "id": "RMG", "regions": luma_validate::REGIONS })),
+        ("nebula", format!(">={NEBULA}").into()),
     ];
     let lines: Vec<String> = fields.iter().map(|(k, v)| format!("  \"{k}\": {}", serde_json::to_string(v).expect("JSON"))).collect();
     let text = format!("{{\n{}\n}}\n", lines.join(",\n"));
@@ -1679,6 +1684,25 @@ out.mkdir(parents=True)
         assert_eq!(std::fs::read_dir(dir.path().join("mods/more")).unwrap().count(), 1, "nothing left beside it");
     }
 
+    /// A new mod is for this Nebula release and those after it, and the range is checked with no game files: one for a
+    /// later release is refused (L803), never left unchecked.
+    #[test]
+    fn a_new_mod_names_its_nebula_release_and_the_range_is_checked_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("m");
+        assert!(matches!(new_mod(&folder, "test.range", "Range", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("luma.json")).unwrap()).unwrap();
+        assert_eq!(manifest["nebula"], format!(">={NEBULA}"));
+        let report = validate(&folder, &Inputs::none()).unwrap();
+        assert!(report.passed() && !report.not_checked.iter().any(|n| n.code == 803), "{:?} {:?}", report.findings, report.not_checked);
+
+        let later = std::fs::read_to_string(folder.join("luma.json")).unwrap().replace(&format!(">={NEBULA}"), ">=3.0.0");
+        std::fs::write(folder.join("luma.json"), later).unwrap();
+        let (report, outcome) = pack(&folder, None, &Inputs::none()).unwrap();
+        assert!(matches!(outcome, PackOutcome::Errors), "{:?}", report.findings);
+        assert!(report.findings.iter().any(|f| f.code == 803), "{:?}", report.findings);
+    }
+
     #[test]
     fn a_packed_mod_lists_extracts_and_verifies_against_its_folder() {
         let dir = tempfile::tempdir().unwrap();
@@ -1820,11 +1844,18 @@ out.mkdir(parents=True)
 
     #[test]
     fn the_installed_game_fills_only_the_inputs_not_named() {
+        use crate::installed::GameLink;
+        use crate::targets::{Session, Target};
         let found = Installed { pak: "a/game.pak".into(), data: "d".into(), root: None, version: None };
+        let ready = Session { target: Target::own(), link: GameLink::Ready { installed: found, nebula_version: None } };
         let named = Inputs { game: Some("mine.pak".into()), ..Inputs::default() };
-        assert_eq!(named.resolved(Some(&found)).game, Some(PathBuf::from("mine.pak")));
-        assert_eq!(Inputs::default().resolved(Some(&found)).game, Some(PathBuf::from("a/game.pak")));
-        assert_eq!(Inputs::none().resolved(Some(&found)).game, None);
+        assert_eq!(named.resolved(&ready).game, Some(PathBuf::from("mine.pak")));
+        assert_eq!(Inputs::default().resolved(&ready).game, Some(PathBuf::from("a/game.pak")));
+        assert_eq!(Inputs::none().resolved(&ready).game, None);
+        // A Nebula of another version gives nothing: not its game files, not its self-description.
+        let other = Session { link: GameLink::VersionMismatch { installed_version: Some("2.0.0-beta.1".into()), target_name: "Nebula 2.0".into(), required_nebula: "2.0.0".into(), found_store: Some(40), wanted_store: 61 }, ..ready };
+        let resolved = Inputs::default().resolved(&other);
+        assert_eq!((resolved.game.is_some(), resolved.names), (other.target.imported_game().is_some(), None));
     }
 
     /// `add character --as`: a path that is no mod path is refused by name before the game or the model is read, and

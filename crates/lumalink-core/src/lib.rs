@@ -29,6 +29,7 @@ pub mod messages;
 pub mod numbers_code;
 pub mod plan;
 pub mod table_patch;
+pub mod targets;
 pub mod text;
 pub mod update;
 pub mod vscode;

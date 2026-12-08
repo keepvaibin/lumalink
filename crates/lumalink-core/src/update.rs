@@ -209,6 +209,10 @@ pub struct Settings {
     /// When the command line last told of a newer version (seconds since 1970).
     #[serde(default)]
     pub last_notice: u64,
+    /// The chosen game target's id (`lumalink target use`, the window's Settings); none: the newest
+    /// (crate::targets::chosen).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
 }
 
 fn yes() -> bool {
@@ -217,7 +221,7 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { check_for_updates: true, skipped_version: None, last_notice: 0 }
+        Settings { check_for_updates: true, skipped_version: None, last_notice: 0, target: None }
     }
 }
 

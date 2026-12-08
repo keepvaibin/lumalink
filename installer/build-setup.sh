@@ -2,16 +2,21 @@
 # Builds the Linux or macOS LumaLink Setup on that system: LumaLink's command line and window, the C compiler mods are
 # built with, and LumaKit, in one program (LumaLink-Setup-<platform>, LumaLink-Beta-Setup-<platform> for a beta).
 #
-#   installer/build-setup.sh --llvm <folder> [--output <folder>]
+#   installer/build-setup.sh --llvm <folder> --target-sdk <zip or folder> [--output <folder>]
 #
 # --llvm is LLVM's release archive for this system, unpacked (the version lumalink-core's build::LLVM names): its
-# clang, lld and clang's own headers are installed with LumaLink. --output defaults to dist/.
+# clang, lld and clang's own headers are installed with LumaLink. --target-sdk is the Nebula release's mod SDK
+# (Nebula-<version>-ModSDK.zip or its folder, installer/export-target-sdk.py). --output defaults to dist/.
 #
 # The installed files (crates/lumalink-setup/build.rs packs them from LUMALINK_SETUP_PAYLOAD):
 #   lumalink, lumalink-gui
 #   toolchain/bin/clang, lld             Setup adds lld's other names (ld.lld, ld64.lld, lld-link) as links
 #   toolchain/lib/clang/<major>/include  clang's own headers
 #   lumakit/                             LumaKit's source (Nebula ships it built, as lumakit.luma)
+#   targets/<id>/                        the game target --target-sdk: the game's self-description and SDK headers,
+#                                        which mods are checked, built and packed against with no Nebula installed.
+#                                        None of the game: installer/payload.py refuses a payload with a program, game
+#                                        module, shader or game files in it
 #   test/                                the test kit `lumalink test` runs (the game ships no test parts): Nebula's
 #                                        runner, and on Linux x64 its test extension and the game half's source, built
 #                                        from nebula/ by its tools/test_driver/test_kit.py
@@ -29,14 +34,17 @@ set -eu
 
 llvm=
 output=
+sdk=
 while [ $# -gt 0 ]; do
     case $1 in
         --llvm) llvm=${2:?--llvm needs a folder}; shift 2 ;;
+        --target-sdk) sdk=${2:?--target-sdk needs a .zip or a folder}; shift 2 ;;
         --output) output=${2:?--output needs a folder}; shift 2 ;;
         *) echo "build-setup.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
 [ -n "$llvm" ] || { echo "build-setup.sh: --llvm <folder> is required" >&2; exit 2; }
+[ -n "$sdk" ] || { echo "build-setup.sh: --target-sdk <zip or folder> is required" >&2; exit 2; }
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 llvm=$(cd "$llvm" && pwd)
@@ -96,12 +104,16 @@ cp "$clang" "$stage/toolchain/bin/clang"
 cp "$llvm/bin/lld" "$stage/toolchain/bin/lld"
 cp -R "$llvm/lib/clang/$major/include" "$stage/toolchain/lib/clang/$major/include"
 cp -R "$repo/lumakit" "$stage/lumakit"
+python3 "$repo/installer/payload.py" stage-target "$sdk" "$stage"
 python3 "$nebula/tools/test_driver/test_kit.py" --out "$stage/test" --cxx "$llvm/bin/clang++"
 python3 "$repo/installer/vsix.py" "$stage/editors/lumascript.vsix"
 cp "$repo/installer/licenses/LLVM.txt" "$stage/licenses/LLVM.txt"
 cp "$repo/crates/lumalink-gui/assets/MPLUSRounded1c-OFL.txt" "$stage/licenses/M PLUS Rounded 1c.txt"
 python3 "$repo/installer/rust_licenses.py" "$target" "$stage/licenses/rust-crates.txt" lumalink lumalink-gui lumalink-setup
 chmod 755 "$stage/lumalink" "$stage/lumalink-gui" "$stage/toolchain/bin/clang" "$stage/toolchain/bin/lld"
+
+# LumaLink ships the target SDK and never the game.
+python3 "$repo/installer/payload.py" check "$stage"
 
 # The Setup, with the staged files packed in (Zstandard 19: a minute or two).
 LUMALINK_SETUP_PAYLOAD=$stage cargo build --release --locked -p lumalink-setup
