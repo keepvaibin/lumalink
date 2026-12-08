@@ -81,12 +81,15 @@ from typing import Dict, List, Optional, Set, Tuple
 
 HERE = Path(__file__).resolve().parent
 
-DEFAULT_DOCS = r"C:\Users\vaibh\Documents\MarioGalaxyRecomp\Nebula\docs\modding"
-DEFAULT_LUMALINK = r"D:\NebulaWork\lumalink-work\lumalink-e\target\debug\lumalink.exe"
-DEFAULT_NAMES = "D:/NebulaWork/build/a1d/bins/luma"
-DEFAULT_SDK = "D:/NebulaWork/lumalink-work/nebula-lw-7f30b7c2f/native/include"
-DEFAULT_KIT = r"D:\NebulaWork\lumalink-work\lumalink-e\lumakit"
-DEFAULT_WORK = r"D:\NebulaWork\lumalink-work\e-scratch\doc"
+# The defaults are this repository's: the Nebula tree at nebula/, a debug lumalink, LumaKit's source. The game's
+# self-description is LUMA_NAMES, else the target LumaLink comes with (target/debug/targets, as a Setup lays it out).
+REPO = Path(__file__).resolve().parent.parent.parent
+DEFAULT_DOCS = str(REPO / "nebula" / "docs" / "modding")
+DEFAULT_LUMALINK = str(REPO / "target" / "debug" / ("lumalink.exe" if os.name == "nt" else "lumalink"))
+DEFAULT_NAMES = os.environ.get("LUMA_NAMES") or str(REPO / "target" / "debug" / "targets" / "nebula-2.0" / "luma")
+DEFAULT_SDK = str(REPO / "nebula" / "native" / "include")
+DEFAULT_KIT = str(REPO / "lumakit")
+DEFAULT_WORK = str(REPO / "target" / "doc-check")
 DEFAULT_PLATFORM = "windows-x64"
 AUDIT_FILE = Path("docs") / "audit-2026-11-17" / "A-findings-mods.md"   # under the docs' repository root
 LEDGER_FILE = Path("docs") / "plan" / "ledger.tsv"
@@ -1078,9 +1081,15 @@ def check_service_pages(docs: Path, sdk: Path, functions: Dict[str, Set[str]]) -
         minor = re.search(rf"#define\s+{macro}_MINOR\s+(\d+)", h)
         if major and minor:
             real = f"{major.group(1)}.{minor.group(1)}"
+            own = functions.get(service, set())
             for n, line in enumerate(lines, 1):
                 for v in re.findall(rf"LUMA_SERVICE\(slot,\s*\"{re.escape(service)}\",\s*\"([\d.]+)\"\)", line):
-                    if v != real:
+                    # An earlier minor version is right where the line names what needs it ("Import 1.1 for
+                    # main_rig"): a C mod may import the version its calls need. The page's own import (the table's
+                    # line) is always the header's.
+                    earlier = v.split(".")[0] == major.group(1) and v.count(".") == 1 and int(v.split(".")[1]) < int(minor.group(1))
+                    names_its_call = not line.startswith("|") and any(re.search(rf"\b{re.escape(f)}\b", line) for f in own)
+                    if v != real and not (earlier and names_its_call):
                         findings.append(Finding("M-176", f"{rel}:{n}", f"gives version {v}; {header.name} is {real}"))
                 t = re.match(rf"^\|\s*`{re.escape(service)}`\s*\|\s*([\d.]+)\s*\|", line)
                 if t and t.group(1) != real:
