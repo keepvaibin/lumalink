@@ -25,6 +25,7 @@ The SDK is laid out as an installed Nebula's version folder is, so LumaLink read
 
 import argparse
 import json
+import os
 import re
 import shutil
 import sys
@@ -108,15 +109,27 @@ def luma_api_of(nebula: Path) -> int:
     return int(found.group(1))
 
 
+def self_description_file(name: str) -> bool:
+    """A file of the self-description an SDK keeps (targets.rs, is_target_file; payload.py checks it): the function
+    rows and the JSON descriptions. The game's build inputs beside the rows (sources and their side files) stay out."""
+    return name.lower().endswith((".rows", ".json"))
+
+
+def rows_and_descriptions(folder, names):
+    """copytree's ignore: every file that is not one of the self-description's."""
+    return [n for n in names if not os.path.isdir(os.path.join(folder, n)) and not self_description_file(n)]
+
+
 def copy_self_description(names: Path, luma: Path):
     """The self-description in the installed layout: as is from an install, else laid out as build-native-setup.ps1
-    lays out a build's."""
+    lays out a build's. Only its rows and JSON files: the headers and LumaKit are the SDK's own."""
     if (names / "luma_types.json").is_file():
-        shutil.copytree(names, luma, ignore=shutil.ignore_patterns("sdk", "mods"))
+        skip = shutil.ignore_patterns("sdk", "mods")
+        shutil.copytree(names, luma, ignore=lambda d, n: sorted(set(skip(d, n)) | set(rows_and_descriptions(d, n))))
         return
     if not (names / "luma_types" / "luma_types.json").is_file():
         fail(f"{names} is no self-description: it has neither luma_types.json nor luma_types/luma_types.json")
-    shutil.copytree(names / "luma", luma)
+    shutil.copytree(names / "luma", luma, ignore=rows_and_descriptions)
     for name in SELF_FILES:
         source = names / "luma_types" / name if name.startswith("luma_") else names / name
         shutil.copy2(source, luma / name)

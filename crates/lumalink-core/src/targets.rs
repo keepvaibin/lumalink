@@ -463,7 +463,7 @@ pub fn add_into(from: &Path, root: &Path) -> Result<Target> {
     let work = tempfile::Builder::new().prefix(".adding-").tempdir_in(root).with_context(|| root.display().to_string())?;
     let unpacked = work.path().join("sdk");
     if from.is_dir() {
-        copy_folder(from, &unpacked)?;
+        copy_folder(from, &unpacked, &|_| true)?;
     } else {
         unzip(from, &unpacked)?;
     }
@@ -538,7 +538,7 @@ pub fn sync_from(luma: &Path, root: &Path) -> Result<Target> {
         root
     })?;
     let names = staged.path().join(&manifest.names_dir);
-    copy_folder(luma, &names)?;
+    copy_folder(luma, &names, &is_target_file)?;
     std::fs::remove_file(names.join(MANIFEST))?;
     std::fs::write(staged.path().join(MANIFEST), manifest.to_json())?;
     add_into(staged.path(), root)
@@ -566,7 +566,17 @@ pub fn is_game_file(name: &str) -> bool {
     (game_stem && program) || [".pak", ".cso", ".dxil", ".spv", ".metallib", ".apk", ".ipa", ".appimage"].iter().any(|e| name.ends_with(e))
 }
 
-fn copy_folder(from: &Path, to: &Path) -> Result<()> {
+/// Whether a file of a self-description folder (its path inside it) is one a target keeps: the function rows, the
+/// JSON descriptions, the bundled mods and the SDK headers. An install's folder also holds the game's build inputs
+/// beside the rows (sources and their side files); LumaLink reads none of them, and a target never holds them.
+pub fn is_target_file(relative: &Path) -> bool {
+    let name = relative.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let in_sdk = relative.components().next().is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("sdk"));
+    in_sdk || [".rows", ".json", ".luma"].iter().any(|e| name.ends_with(e))
+}
+
+/// `from` into `to`, the files `keep` takes (by their path inside `from`); a link anywhere is refused.
+fn copy_folder(from: &Path, to: &Path, keep: &dyn Fn(&Path) -> bool) -> Result<()> {
     for entry in walkdir::WalkDir::new(from).follow_links(false) {
         let entry = entry.with_context(|| say!("LumaLink.CannotRead", path = from.display()))?;
         let relative = entry.path().strip_prefix(from).unwrap_or(entry.path());
@@ -576,7 +586,7 @@ fn copy_folder(from: &Path, to: &Path) -> Result<()> {
         let out = to.join(relative);
         if entry.file_type().is_dir() {
             std::fs::create_dir_all(&out).with_context(|| out.display().to_string())?;
-        } else {
+        } else if keep(relative) {
             std::fs::copy(entry.path(), &out).with_context(|| out.display().to_string())?;
         }
     }
@@ -983,6 +993,10 @@ mod tests {
         std::fs::create_dir_all(luma.join("Game")).unwrap();
         std::fs::create_dir_all(luma.join("sdk")).unwrap();
         std::fs::create_dir_all(luma.join("mods")).unwrap();
+        for left in ["a.cpp", "a.cpp.d", "a.cpp.types", "a.cpp.functions"] {
+            std::fs::write(luma.join("Game").join(left), "x").unwrap();
+        }
+        std::fs::write(luma.join("mods").join("lumakit.luma"), "x").unwrap();
         std::fs::write(luma.join("Game").join("a.rows"), "x
 ").unwrap();
         std::fs::write(luma.join("sdk").join("luma.h"), "/* */
@@ -1011,6 +1025,10 @@ mod tests {
         assert_eq!((synced.manifest.names_dir.as_str(), synced.manifest.capabilities_file.as_deref()), ("luma", Some("luma/capabilities.json")));
         assert_eq!(synced.self_description(), Some(folder.join("luma")));
         assert!(folder.join("luma").join("sdk").join("luma.h").is_file() && folder.join("luma").join("capabilities.json").is_file());
+        assert!(folder.join("luma").join("Game").join("a.rows").is_file() && folder.join("luma").join("mods").join("lumakit.luma").is_file());
+        for left in ["a.cpp", "a.cpp.d", "a.cpp.types", "a.cpp.functions"] {
+            assert!(!folder.join("luma").join("Game").join(left).exists(), "the game's build input {left} is no part of a target");
+        }
         assert!(!folder.join("luma").join(MANIFEST).exists(), "one target.json, the SDK's");
         let again = Manifest::read(&folder.join(MANIFEST)).unwrap();
         assert_eq!(again, synced.manifest);

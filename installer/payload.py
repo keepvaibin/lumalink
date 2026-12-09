@@ -120,6 +120,12 @@ def stage_target(sdk: Path, payload: Path):
         print(f"{manifest['name']} ({manifest['id']}, store {manifest['store_version']}, LUMA_API {manifest['luma_api']}): {place}")
 
 
+def target_file(relative: Path) -> bool:
+    """A file a target's self-description folder may hold (targets.rs, is_target_file): rows, JSON descriptions,
+    bundled mods, and the SDK headers under sdk/."""
+    return relative.parts[:1] == ("sdk",) or relative.name.lower().endswith((".rows", ".json", ".luma"))
+
+
 def check(payload: Path):
     targets = sorted(p for p in (payload / "targets").glob("*/target.json")) if (payload / "targets").is_dir() else []
     if not targets:
@@ -128,6 +134,11 @@ def check(payload: Path):
         manifest = read_manifest(t.parent)
         if manifest["id"] != t.parent.name:
             fail(f"{t} names {manifest['id']}, in a folder named {t.parent.name}")
+        names = t.parent / manifest["names_dir"]
+        stray = sorted(p.relative_to(names) for p in names.rglob("*") if p.is_file() and not target_file(p.relative_to(names)))
+        if stray:
+            fail(f"{names} holds {len(stray)} files that are no part of a target, such as {stray[0]}: "
+                 "export the SDK again (installer/export-target-sdk.py keeps the rows and descriptions only)")
     game = game_files_in(payload)
     if game:
         fail("the payload holds the game: " + ", ".join(str(p.relative_to(payload)) for p in game))
