@@ -459,6 +459,12 @@ pub fn add(from: &Path) -> Result<Target> {
 
 /// [`add`] into a targets folder given (tests give a private one).
 pub fn add_into(from: &Path, root: &Path) -> Result<Target> {
+    add_keeping(from, root, bundled_folder().as_deref())
+}
+
+/// [`add_into`] with the bundled targets' folder given. An SDK without a dev toolkit (a Nebula's own `luma` folder has
+/// none) keeps the one Dev Mode had for its id: the replaced target's, else the bundled target's.
+pub fn add_keeping(from: &Path, root: &Path, bundled: Option<&Path>) -> Result<Target> {
     std::fs::create_dir_all(root).with_context(|| root.display().to_string())?;
     let work = tempfile::Builder::new().prefix(".adding-").tempdir_in(root).with_context(|| root.display().to_string())?;
     let unpacked = work.path().join("sdk");
@@ -490,6 +496,16 @@ pub fn add_into(from: &Path, root: &Path) -> Result<Target> {
         bail!(say!("LumaLink.Target.Bad.GameFile", path = from.display(), entry = game));
     }
     let place = root.join(&manifest.id);
+    // A dev toolkit the SDK lacks: the replaced target's, else the bundled one of the id, copied before the old folder
+    // goes.
+    if crate::dev::toolkit(&top).is_none() {
+        let had = crate::dev::toolkit(&place).or_else(|| crate::dev::toolkit(&bundled?.join(&manifest.id)));
+        if let Some(file) = had {
+            let into = top.join(crate::dev::TOOLKIT);
+            std::fs::create_dir_all(&into)?;
+            std::fs::copy(&file, into.join(file.file_name().unwrap_or_default()))?;
+        }
+    }
     // The target's game files stay: only its SDK is replaced.
     let kept = place.join("game.pak");
     let kept_pak = work.path().join("game.pak");
@@ -1065,6 +1081,30 @@ mod tests {
         let none = all_in(Some(&dir.path().join("nothing")), None);
         assert_eq!(none, vec![Target::own()]);
         assert_eq!(none[0].self_description(), None);
+    }
+
+    /// An SDK without a dev toolkit keeps the one Dev Mode had: the bundled target's first, then the replaced one's; an
+    /// SDK with its own brings it.
+    #[test]
+    fn an_added_target_keeps_the_dev_toolkit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, bundled, source) = (dir.path().join("targets"), dir.path().join("bundled"), dir.path().join("source"));
+        let shipped = put(&bundled, &manifest("nebula-2.0", "2.0.0"));
+        std::fs::create_dir_all(shipped.join(crate::dev::TOOLKIT)).unwrap();
+        std::fs::write(shipped.join(crate::dev::TOOLKIT).join("kit-1.luma"), b"bundled").unwrap();
+        let sdk = put(&source, &manifest("nebula-2.0", "2.0.0"));
+        let kit = |t: &Target| crate::dev::toolkit(t.folder.as_deref().unwrap()).map(|f| std::fs::read(f).unwrap());
+        let added = add_keeping(&sdk, &root, Some(&bundled)).unwrap();
+        assert_eq!(kit(&added).as_deref(), Some(&b"bundled"[..]), "the bundled target's");
+        std::fs::write(crate::dev::toolkit(&root.join("nebula-2.0")).unwrap(), b"replaced").unwrap();
+        let added = add_keeping(&sdk, &root, None).unwrap();
+        assert_eq!(kit(&added).as_deref(), Some(&b"replaced"[..]), "the replaced target's");
+        std::fs::create_dir_all(sdk.join(crate::dev::TOOLKIT)).unwrap();
+        std::fs::write(sdk.join(crate::dev::TOOLKIT).join("kit-2.luma"), b"own").unwrap();
+        let added = add_keeping(&sdk, &root, Some(&bundled)).unwrap();
+        assert_eq!(kit(&added).as_deref(), Some(&b"own"[..]), "the SDK's own");
+        let other = put(&source, &manifest("nebula-2.1", "2.1.0"));
+        assert_eq!(kit(&add_keeping(&other, &root, Some(&bundled)).unwrap()), None, "no toolkit of another id");
     }
 
     /// `target add`: a folder or a zip (at its top or in one folder), checked whole before anything changes; links,

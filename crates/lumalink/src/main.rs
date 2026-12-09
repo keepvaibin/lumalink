@@ -1608,6 +1608,11 @@ fn target(action: &str, value: Option<&str>, asked: bool) -> Result<ExitCode> {
         ("add", Some(from)) => {
             let t = targets::add(Path::new(from))?;
             println!("{}", say!("LumaLink.Target.Added", name = t.name(), id = t.id(), folder = t.folder.as_deref().unwrap_or(Path::new("")).display()));
+            let toolkit = match t.folder.as_deref().and_then(lumalink_core::dev::toolkit) {
+                Some(file) => say!("LumaLink.Target.Toolkit", file = file.file_name().unwrap_or_default().to_string_lossy()),
+                None => say!("LumaLink.Target.Toolkit.None"),
+            };
+            println!("{toolkit}");
             Ok(ExitCode::SUCCESS)
         }
         ("sync", None) => {
