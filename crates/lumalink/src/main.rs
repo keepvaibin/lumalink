@@ -319,6 +319,10 @@ enum Command {
         /// Dev Mode without the dev toolkit.
         #[arg(long)]
         no_toolkit: bool,
+        /// A Nebula folder to play in place of the installed one: a portable copy (its data stays in its own data
+        /// folder) or an install. Default: LUMALINK_NEBULA, then the installed Nebula.
+        #[arg(long, value_name = "FOLDER")]
+        bin: Option<PathBuf>,
         #[command(flatten)]
         inputs: Inputs,
         /// Arguments for the game after --, as its command line takes them (--seconds, --settings, --data...).
@@ -603,6 +607,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
     if !text::set_language(&cli.language) {
         bail!(say!("LumaLink.UnknownLanguage", value = cli.language, list = luma_validate::LANGUAGES.join(", ")));
     }
+    // `run --bin`: the Nebula folder named is the installed game for this command, chosen before the session reads it.
+    if let Command::Run { bin: Some(bin), inputs, .. } = &cli.command {
+        let bin = std::path::absolute(bin).unwrap_or_else(|_| bin.clone());
+        if lumalink_core::installed::Installed::at(&bin, inputs.game.as_deref()).is_none() {
+            eprintln!("{}", say!("LumaLink.Run.BinNoGame", folder = bin.display()));
+            return Ok(ExitCode::from(1));
+        }
+        lumalink_core::installed::Installed::choose(&bin, inputs.game.as_deref());
+    }
     if let Err(why) = choose_session(cli.target.as_deref()) {
         eprintln!("lumalink: {why:#}");
         return Ok(ExitCode::from(1));
@@ -661,7 +674,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let names = if no_installed { names.with_context(|| session().no_names())? } else { names_or_installed(names)? };
             build(&folder, &names, sdk, clang, work, &platforms, &jobs::NeedsFrom { mods, no_installed })
         }
-        Command::Run { path, dev_save, no_toolkit, inputs, args } => {
+        Command::Run { path, dev_save, no_toolkit, bin: _, inputs, args } => {
             let saves = dev_save.as_deref().and_then(lumalink_core::dev::Saves::named).unwrap_or_default();
             run_game(&path, saves, no_toolkit, &inputs, &args)
         }

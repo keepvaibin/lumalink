@@ -45,8 +45,15 @@ pub const IMPORTER: &str = "nebula-import.exe";
 pub const IMPORTER: &str = "nebula-import";
 
 impl Installed {
-    /// The installed game; none when no game.pak is found where the launcher looks.
+    /// The installed game; none when no game.pak is found where the launcher looks. LUMALINK_NEBULA names a Nebula
+    /// folder to use in its place ([`at`](Self::at)): a portable copy, such as a test drop.
     pub fn find() -> Option<Installed> {
+        if let Some((folder, game)) = CHOSEN.get() {
+            return Self::at(folder, game.as_deref());
+        }
+        if let Some(folder) = std::env::var_os("LUMALINK_NEBULA").map(PathBuf::from).filter(|p| p.is_absolute()) {
+            return Self::at(&folder, None);
+        }
         let data = data_folder()?;
         // NEBULA_INSTALL_ROOT names the install root in place of the registered and default ones (a test's private
         // install, beside its NEBULA_DATA).
@@ -54,6 +61,43 @@ impl Installed {
             return Self::find_in(&data, None, &root);
         }
         Self::find_in(&data, registered_root().as_deref(), &default_root(&data))
+    }
+
+    /// The Nebula in `folder`, read as its launcher and game read it: an install root (current.json), or a folder with
+    /// the program in it (a version folder, or a portable copy's). A portable copy (portable.txt in the folder or two
+    /// above it, as the game looks) keeps its data in `<copy>/data`; any other has the usual data folder. The game.pak
+    /// is `game` when given, else the one its settings chose, else the install's content folder's; none when the copy
+    /// has no game imported and none is given.
+    pub fn at(folder: &Path, game: Option<&Path>) -> Option<Installed> {
+        let folder = std::fs::canonicalize(folder).ok().map(|p| plain_path(&p)).unwrap_or_else(|| folder.to_path_buf());
+        let (root, version) = if folder.join("current.json").is_file() {
+            (Some(folder.clone()), current_version(&folder))
+        } else if folder.join(PROGRAM).is_file() {
+            let install = folder.parent().filter(|v| v.file_name().is_some_and(|n| n == "versions")).and_then(Path::parent).map(Path::to_path_buf);
+            (install, Some(folder.clone()))
+        } else {
+            return None;
+        };
+        let program = version.clone().unwrap_or_else(|| folder.clone());
+        let portable = [Some(program.as_path()), program.parent().and_then(Path::parent)].into_iter().flatten().find(|r| r.join("portable.txt").is_file()).map(Path::to_path_buf);
+        let data = match &portable {
+            Some(copy) => copy.join("data"),
+            None => data_folder()?,
+        };
+        let content = |r: &Path| Some(r.join("content").join("game.pak")).filter(|p| p.is_file());
+        let pak = game
+            .map(Path::to_path_buf)
+            .or_else(|| chosen_content(&data).map(|c| c.join("game.pak")))
+            .or_else(|| root.as_deref().and_then(content))
+            .or_else(|| portable.as_deref().and_then(content))
+            .or_else(|| content(&data))?;
+        Some(Installed { pak, data, root: root.or(portable), version })
+    }
+
+    /// The Nebula folder [`find`](Self::find) gives for the rest of this process (`run --bin`), with the game.pak to
+    /// play when one is named. False when one was chosen before.
+    pub fn choose(folder: &Path, game: Option<&Path>) -> bool {
+        CHOSEN.set((folder.to_path_buf(), game.map(Path::to_path_buf))).is_ok()
     }
 
     /// [`find`](Self::find) with its places given (tests give private ones).
@@ -121,7 +165,13 @@ impl Installed {
 
     /// The version that runs, by its name in current.json (`2.0.0`, `2.0.0-beta.1`).
     pub fn version_name(&self) -> Option<String> {
-        Some(self.version.as_ref()?.file_name()?.to_string_lossy().into_owned())
+        let version = self.version.as_ref()?;
+        // A program folder outside an install's versions (a portable copy, a test drop): the release its own
+        // target.json says it is.
+        if !version.parent().is_some_and(|p| p.file_name().is_some_and(|n| n == "versions")) {
+            return self.target()?.bundled_nebula;
+        }
+        Some(version.file_name()?.to_string_lossy().into_owned())
     }
 
     /// The player's saves (NebulaPaths.Saves).
@@ -267,6 +317,18 @@ fn chosen_content(data: &Path) -> Option<PathBuf> {
     content.join("game.pak").is_file().then_some(content)
 }
 
+/// The Nebula folder chosen for this process ([`Installed::choose`]).
+static CHOSEN: std::sync::OnceLock<(PathBuf, Option<PathBuf>)> = std::sync::OnceLock::new();
+
+/// A canonical path without Windows' `\\?\` prefix, when it has one.
+fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// `versions/<version>` of current.json's version, when that folder is there.
 fn current_version(root: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(root.join("current.json")).ok()?;
@@ -339,6 +401,51 @@ mod tests {
         // A chosen folder without game.pak is passed over, as the launcher passes it over.
         std::fs::remove_file(chosen.join("game.pak")).unwrap();
         assert_eq!(Installed::find_in(&data, Some(&registered), &default).unwrap().pak, registered.join("content").join("game.pak"));
+    }
+
+    #[test]
+    fn a_nebula_folder_is_read_as_its_launcher_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("drop");
+        std::fs::create_dir_all(copy.join("luma")).unwrap();
+        std::fs::write(copy.join(PROGRAM), b"").unwrap();
+        // No game imported, none given.
+        assert_eq!(Installed::at(&copy, None), None);
+        let given = dir.path().join("game.pak");
+        std::fs::write(&given, b"").unwrap();
+        let found = Installed::at(&copy, Some(&given)).unwrap();
+        assert_eq!(found.pak, given, "a game given");
+        assert_eq!(found.version.as_deref().map(|v| v.join("luma")), found.self_description());
+        assert!(found.self_description().is_some());
+        assert_eq!(found.version_name(), None, "a copy without its target.json says no release");
+        std::fs::write(copy.join("luma/target.json"), br#"{"schema":2,"id":"nebula-2.0","display_name":"Nebula 2.0","nebula_range":">=2.0.0 <3.0.0","min_nebula":"2.0.0","bundled_nebula":"2.0.1","store_schema":{"major":61,"minor":0},"lumacore_api":"1.5","sdk_dir":"sdk","names_dir":".","capabilities_file":"capabilities.json"}"#).unwrap();
+        assert_eq!(Installed::at(&copy, Some(&given)).unwrap().version_name().as_deref(), Some("2.0.1"), "the release its target.json says");
+        // A portable copy keeps its data beside portable.txt, and the content its settings chose.
+        std::fs::write(copy.join("portable.txt"), b"").unwrap();
+        let content = dir.path().join("content");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::write(content.join("game.pak"), b"").unwrap();
+        std::fs::create_dir_all(copy.join("data")).unwrap();
+        std::fs::write(copy.join("data/settings.json"), serde_json::json!({ "content": content }).to_string()).unwrap();
+        let found = Installed::at(&copy, None).unwrap();
+        assert_eq!(found.data, std::fs::canonicalize(&copy).map(|p| plain_path(&p)).unwrap().join("data"));
+        assert_eq!(found.pak, content.join("game.pak"));
+        // An install root: current.json's version, its content folder, portable.txt at the root.
+        let root = dir.path().join("install");
+        let version = root.join("versions/2.0.0");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(version.join(PROGRAM), b"").unwrap();
+        std::fs::write(root.join("current.json"), br#"{"version":"2.0.0"}"#).unwrap();
+        std::fs::write(root.join("portable.txt"), b"").unwrap();
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        std::fs::write(root.join("content/game.pak"), b"").unwrap();
+        for at in [&root, &version] {
+            let found = Installed::at(at, None).unwrap();
+            assert!(found.pak.ends_with(Path::new("install").join("content").join("game.pak")), "{:?}", found.pak);
+            assert!(found.data.ends_with("data") && found.data.parent().unwrap().ends_with("install"));
+            assert!(found.version.unwrap().ends_with("2.0.0"));
+        }
+        assert_eq!(Installed::at(dir.path(), Some(&given)), None, "no Nebula there");
     }
 
     #[test]
