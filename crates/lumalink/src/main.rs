@@ -1363,9 +1363,10 @@ fn profile_command(action: &str, profile: Option<&str>, output: Option<PathBuf>,
         "export" => {
             let about = about.with_context(|| say!("LumaLink.Profile.NeedsAbout"))?;
             let output = output.unwrap_or_else(|| PathBuf::from(format!("{}-{}.{}", about.id, about.version, modpack::ENDING)));
-            let (report, packed) = modpack::export_profile(&data, profile, &about, &output, &inputs.resolved())?;
-            modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
-            match packed {
+            let exported = modpack::export_profile(&data, profile, &about, &output, &inputs.resolved())?;
+            exported.left_out.iter().for_each(|id| println!("{}", say!("LumaLink.Profile.LeftOut", id = id)));
+            modpack::report_lines(&exported.report).iter().for_each(|l| println!("{l}"));
+            match exported.packed {
                 Some(p) => {
                     println!("{}", say!("LumaLink.Modpack.Packed", file = p.file.display(), members = p.members, bytes = p.bytes));
                     Ok(ExitCode::SUCCESS)
