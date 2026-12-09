@@ -10,6 +10,7 @@ use svc.draw
 use svc.mods
 use svc.audio
 use svc.time
+use svc.inspect
 use ./progress
 use ./gravity
 use ./item
@@ -272,11 +273,39 @@ pub fn current() -> StageNow? {
     return StageNow { name: name, title: MR::getGalaxyNameOnCurrentLanguage(name), scenario: if s < 0 { 0 } else { s as u32 } }
 }
 
-// The stage the player is on started again at its scenario, as through a launch star; nothing where none is (current()).
-pub fn reload() {
-    if let now = current() {
-        go_to(now.name, now.scenario)
+// The stage the player is on started again at its scenario from the next frame, as the game's own restart does (no
+// save written); false where there is none (current()).
+pub fn reload() -> bool {
+    return inspect.stage_reload()
+}
+
+// A galaxy of the game's or a mod's, as the game's stage list has it.
+pub struct StageEntry {
+    // Its file name, such as "CosmosGardenGalaxy".
+    name: text
+    // Its name in the player's language.
+    title: text
+    // Its scenarios, 1 to 8.
+    scenarios: u32
+    // A running mod adds or changes it.
+    modded: bool
+    // Each scenario's star name in the player's language.
+    stars: list<text>
+}
+
+// Every galaxy: the game's in its order, then the ones mods add.
+pub fn list_all() -> list<StageEntry> {
+    var out: list<StageEntry> = []
+    for s in inspect.stage_list() {
+        var stars: list<text> = []
+        for i in 0..s.stars.len() {
+            if (i as u32) < s.scenarios {
+                stars.push(s.stars[i])
+            }
+        }
+        out.push(StageEntry { name: s.name, title: s.display, scenarios: s.scenarios, modded: s.modded != 0, stars: stars })
     }
+    return out
 }
 
 // The game moves to `galaxy`'s scenario `scenario` as it does through a launch star (MR::requestChangeStageInGameMoving).

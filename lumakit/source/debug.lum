@@ -1,0 +1,302 @@
+// kit.debug: what the game holds, read for tools (svc.inspect 1.0): the scene's actors, the actor a ray meets or the
+// pointer points at, collision triangles and gravity fields near a point; and wire shapes drawn in the world for one
+// frame (lines, spheres, boxes, arrows, triangles) over svc.draw's line3, at the point after the world
+// (draw.Point.WorldAfter), depth tested. Reading needs no permission; outside a stage (the title, the file select, a
+// loading screen) the reads give nothing. A shape asked for in a frame is drawn in that frame only: call it each frame
+// from `on frame` to keep it. Shapes of a mod that stopped are drawn no more.
+
+use svc.inspect
+use svc.draw
+
+// The most actors one scene_actors gives, and the most collision triangles one collision_near gives (the service's).
+pub let most_actors: u32 = 1024
+pub let most_tris: u32 = 4096
+// The most lines drawn in one frame; shapes past it wait for no frame (they are left out).
+pub let most_lines: i32 = 16384
+
+// An actor of the scene.
+pub struct Actor {
+    // Stable while the actor lives: for pick_actor's answer and a tool's own bookkeeping.
+    handle: u64
+    // Its placement name (the object's name in the stage's tables).
+    name: text
+    // The kind of actor it is, as the game names it.
+    kind: text
+    // Its nerve: the state it is in now, as the game names it ("" when it has none).
+    nerve: text
+    pos: vec3
+    // Degrees.
+    rot: vec3
+    scale: vec3
+    // World units a step.
+    velocity: vec3
+    alive: bool
+    // Not drawn this frame: out of view or out of range.
+    clipped: bool
+    // Its body sensor's radius; 0 without one.
+    radius: f32
+}
+
+// What a collision triangle is.
+pub enum Surface { Floor, Wall, Ceiling, Water, Hazard, Ice, Sand, Lava }
+
+// A collision triangle.
+pub struct Tri {
+    a: vec3
+    b: vec3
+    c: vec3
+    normal: vec3
+    surface: Surface
+    // The collision file's own attribute bits.
+    attribute: u32
+}
+
+// The shape of a gravity field.
+pub enum Shape { Parallel, Sphere, Cube, Disk, Cone, Cylinder, Wire, Other }
+
+// A gravity field.
+pub struct Gravity {
+    shape: Shape
+    // The kind of field as the game names it.
+    kind: text
+    pos: vec3
+    // Its reach around pos; 0: everywhere.
+    range: f32
+    // The higher wins where fields overlap.
+    priority: i32
+    // The pull it gives at the point asked about (a unit vector), zero when it does not reach it.
+    pull: vec3
+}
+
+fn actor_of(a: inspect.Actor) -> Actor {
+    return Actor {
+        handle: a.handle, name: a.name, kind: a.klass, nerve: a.nerve, pos: a.pos, rot: a.rot, scale: a.scale,
+        velocity: a.velocity, alive: a.alive != 0, clipped: a.clipped != 0, radius: a.sensor_radius
+    }
+}
+
+fn surface_of(s: inspect.Surface) -> Surface {
+    return match s {
+        inspect.Surface.Wall => Surface.Wall,
+        inspect.Surface.Ceiling => Surface.Ceiling,
+        inspect.Surface.Water => Surface.Water,
+        inspect.Surface.Hazard => Surface.Hazard,
+        inspect.Surface.Ice => Surface.Ice,
+        inspect.Surface.Sand => Surface.Sand,
+        inspect.Surface.Lava => Surface.Lava,
+        else => Surface.Floor,
+    }
+}
+
+fn shape_of(kind: u32) -> Shape {
+    return match kind {
+        0 => Shape.Parallel,
+        1 => Shape.Sphere,
+        2 => Shape.Cube,
+        3 => Shape.Disk,
+        4 => Shape.Cone,
+        5 => Shape.Cylinder,
+        6 => Shape.Wire,
+        else => Shape.Other,
+    }
+}
+
+// The scene's actors in the scene's order, the first `most` of them; empty outside a stage.
+pub fn scene_actors(most: u32 = 256) -> list<Actor> {
+    var out: list<Actor> = []
+    guard let all = inspect.scene_actors() else { return out }
+    for a in all {
+        if out.len() as u32 >= most {
+            break
+        }
+        out.push(actor_of(a))
+    }
+    return out
+}
+
+// The first actor whose body the ray from `origin` along `dir` meets within `max_dist`; none when it meets none, outside
+// a stage, or for a `dir` of length 0.
+pub fn pick_actor(origin: vec3, dir: vec3, max_dist: f32 = 100000.0) -> Actor? {
+    if length(dir) < 0.000001 or max_dist <= 0.0 {
+        return none
+    }
+    guard let a = inspect.pick_actor(origin, dir, max_dist) else { return none }
+    return actor_of(a)
+}
+
+// The actor under the star pointer, along the camera's look through it; none when the pointer is off screen or meets
+// no actor.
+pub fn pick_at_pointer() -> Actor? {
+    if not MR::isStarPointerInScreen(0) {
+        return none
+    }
+    guard let s = MR::getStarPointerScreenPosition(0) else { return none }
+    var look = vec3(0.0, 0.0, 0.0)
+    if not MR::calcWorldRayDirectionFromScreen(var look, s) {
+        return none
+    }
+    return pick_actor(MR::getCamPos(), look)
+}
+
+// The collision triangles touching the sphere at `center` of `radius` (above 0, at most 100000), nearest first, the
+// first `most` of them (at most most_tris); empty outside a stage.
+pub fn collision_near(center: vec3, radius: f32, most: u32 = 1024) -> list<Tri> {
+    var out: list<Tri> = []
+    if radius <= 0.0 or radius > 100000.0 {
+        return out
+    }
+    guard let all = inspect.collision_near(center, radius) else { return out }
+    for t in all {
+        if out.len() as u32 >= most {
+            break
+        }
+        if t.v.len() == 3 {
+            out.push(Tri { a: t.v[0], b: t.v[1], c: t.v[2], normal: t.normal, surface: surface_of(t.surface), attribute: t.attribute })
+        }
+    }
+    return out
+}
+
+// The gravity fields whose reach meets the sphere at `center` of `radius`, highest priority first; empty outside a
+// stage.
+pub fn gravity_fields(center: vec3, radius: f32 = 1.0) -> list<Gravity> {
+    var out: list<Gravity> = []
+    if radius <= 0.0 or radius > 100000.0 {
+        return out
+    }
+    guard let all = inspect.gravity_fields(center, radius) else { return out }
+    for g in all {
+        out.push(Gravity { shape: shape_of(g.kind), kind: g.klass, pos: g.pos, range: g.range, priority: g.priority, pull: g.sample })
+    }
+    return out
+}
+
+// The colour a tool shows a surface in: floors green, walls blue, ceilings grey, water cyan, hazards red, ice white,
+// sand yellow, lava orange.
+pub fn surface_colour(s: Surface) -> color {
+    return match s {
+        Surface.Floor => #4CD964,
+        Surface.Wall => #3B82F6,
+        Surface.Ceiling => #9CA3AF,
+        Surface.Water => #22D3EE,
+        Surface.Hazard => #EF4444,
+        Surface.Ice => #F8FAFC,
+        Surface.Sand => #FACC15,
+        Surface.Lava => #F97316,
+    }
+}
+
+// ---- Shapes drawn for one frame ----
+
+struct Line {
+    a: vec3
+    b: vec3
+    thickness: f32
+    colour: color
+}
+
+var lines: list<Line> = []
+var drawing = false
+
+fn dv(v: vec3) -> draw.Vec3 {
+    return draw.Vec3 { x: v.x, y: v.y, z: v.z }
+}
+
+fn paint(s: draw.Screen) {
+    for l in lines {
+        draw.line3(dv(l.a), dv(l.b), l.thickness, l.colour)
+    }
+    lines = []
+}
+
+fn add(a: vec3, b: vec3, thickness: f32, colour: color) {
+    if lines.len() as i32 >= most_lines or thickness <= 0.0 {
+        return
+    }
+    lines.push(Line { a: a, b: b, thickness: thickness, colour: colour })
+    if not drawing {
+        draw.at(draw.Point.WorldAfter, paint)
+        drawing = true
+    }
+}
+
+// A line from `a` to `b`, `thickness` world units wide, this frame.
+pub fn line(a: vec3, b: vec3, colour: color, thickness: f32 = 2.0) {
+    add(a, b, thickness, colour)
+}
+
+// A sphere at `center` of `radius` as three rings (one around each axis) of `sides` lines each, this frame.
+pub fn wire_sphere(center: vec3, radius: f32, colour: color, thickness: f32 = 2.0, sides: u32 = 24) {
+    let n: u32 = if sides < 6 { 6 } else if sides > 96 { 96 } else { sides }
+    let step = 6.2831853 / n as f32
+    for i in 0..n {
+        let t0 = step * i as f32
+        let t1 = step * (i + 1) as f32
+        let (c0, s0, c1, s1) = (cos(t0) * radius, sin(t0) * radius, cos(t1) * radius, sin(t1) * radius)
+        add(center + vec3(c0, s0, 0.0), center + vec3(c1, s1, 0.0), thickness, colour)
+        add(center + vec3(c0, 0.0, s0), center + vec3(c1, 0.0, s1), thickness, colour)
+        add(center + vec3(0.0, c0, s0), center + vec3(0.0, c1, s1), thickness, colour)
+    }
+}
+
+// A box at `center` reaching `half` along each axis (its 12 edges), this frame.
+pub fn wire_box(center: vec3, half: vec3, colour: color, thickness: f32 = 2.0) {
+    let lo = center - half
+    let hi = center + half
+    let corner = fn(x: bool, y: bool, z: bool) -> vec3 {
+        return vec3(if x { hi.x } else { lo.x }, if y { hi.y } else { lo.y }, if z { hi.z } else { lo.z })
+    }
+    for i in 0..4 {
+        let (p, q) = (i % 2 == 1, i / 2 == 1)
+        add(corner(false, p, q), corner(true, p, q), thickness, colour)
+        add(corner(p, false, q), corner(p, true, q), thickness, colour)
+        add(corner(p, q, false), corner(p, q, true), thickness, colour)
+    }
+}
+
+// An arrow from `from` to `to` with a head a fifth of its length (at most `head`), this frame.
+pub fn arrow(from: vec3, to: vec3, colour: color, thickness: f32 = 2.0, head: f32 = 60.0) {
+    add(from, to, thickness, colour)
+    let along = to - from
+    let len = length(along)
+    if len < 0.0001 {
+        return
+    }
+    let d = along / len
+    // A side at right angles to the arrow: across the world's up, or across x when the arrow points up or down.
+    var side = cross(d, vec3(0.0, 1.0, 0.0))
+    if length(side) < 0.001 {
+        side = cross(d, vec3(1.0, 0.0, 0.0))
+    }
+    side = normal(side)
+    let up = normal(cross(side, d))
+    let size = if len * 0.2 < head { len * 0.2 } else { head }
+    let back = to - d * size
+    add(to, back + side * (size * 0.5), thickness, colour)
+    add(to, back - side * (size * 0.5), thickness, colour)
+    add(to, back + up * (size * 0.5), thickness, colour)
+    add(to, back - up * (size * 0.5), thickness, colour)
+}
+
+// A collision triangle's three edges in its surface's colour (surface_colour), this frame.
+pub fn wire_tri(t: Tri, thickness: f32 = 1.5) {
+    let c = surface_colour(t.surface)
+    add(t.a, t.b, thickness, c)
+    add(t.b, t.c, thickness, c)
+    add(t.c, t.a, thickness, c)
+}
+
+// An actor's body as a sphere of its sensor's radius (a small cross when it has none), and its velocity as an arrow
+// eight steps long, this frame.
+pub fn wire_actor(a: Actor, colour: color, thickness: f32 = 2.0) {
+    if a.radius > 0.0 {
+        wire_sphere(a.pos, a.radius, colour, thickness, 16)
+    } else {
+        add(a.pos - vec3(20.0, 0.0, 0.0), a.pos + vec3(20.0, 0.0, 0.0), thickness, colour)
+        add(a.pos - vec3(0.0, 20.0, 0.0), a.pos + vec3(0.0, 20.0, 0.0), thickness, colour)
+        add(a.pos - vec3(0.0, 0.0, 20.0), a.pos + vec3(0.0, 0.0, 20.0), thickness, colour)
+    }
+    if length(a.velocity) > 0.01 {
+        arrow(a.pos, a.pos + a.velocity * 8.0, colour, thickness, 30.0)
+    }
+}
