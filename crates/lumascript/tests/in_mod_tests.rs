@@ -202,6 +202,22 @@ fn plain_tests_run_in_order_and_say_each_failure() {
     assert!(!lines.iter().any(|l| l.contains("waits a frame") || l.contains("at once")), "game tests never run here: {lines:#?}");
 }
 
+/// MODQA-023: LumaKit's panels name the asking mod in each "action:" keycap, as the game reads them
+/// ("action:<mod id>/<option key>"); its named_keys, taken from the kit's source, run here with no game.
+#[test]
+fn lumakit_names_the_mod_in_a_panels_action_keys() {
+    let kit = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../lumakit/source/ui/panel.lum")).unwrap().replace("\r\n", "\n");
+    let start = kit.find("fn named_keys(").expect("kit.ui.panel has named_keys");
+    let end = start + kit[start..].find("\n}\n").unwrap() + 3;
+    let text = format!(
+        "{}\ntest \"named\" {{\n    expect named_keys(\"action:fc_forward\", \"lumakit-dev-toolkit\") == \"action:lumakit-dev-toolkit/fc_forward\"\n    expect named_keys(\"key:w,action:fc_back,mouse:middle\", \"pack+member\") == \"key:w,action:pack+member/fc_back,mouse:middle\"\n}}\n\ntest \"left as written\" {{\n    expect named_keys(\"action:other.mod/warp\", \"me\") == \"action:other.mod/warp\"\n    expect named_keys(\"key:f5\", \"me\") == \"key:f5\"\n    expect named_keys(\"action:warp\", \"\") == \"action:warp\"\n}}\n",
+        &kit[start..end]
+    );
+    let Some((code, lines)) = run("panel-keys", &text, PLAIN_HOST) else { return };
+    assert_eq!(code, 0, "{lines:?}");
+    assert!(lines.iter().any(|l| l == "fact tests {\"kind\": \"plain\", \"count\": 2, \"passed\": 2}"), "{lines:#?}");
+}
+
 /// A plain test that reaches the game stops there, the name said; so does one that reaches a service. An option is
 /// its default as the runner gives it.
 #[test]

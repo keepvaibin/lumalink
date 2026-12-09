@@ -55,7 +55,7 @@ pub fn separator() -> Row {
 }
 
 // Keys and what they do: `keys` as "key:f5", "key:w", "mouse:middle", or "action:<option key>" for one of the mod's own
-// key options, drawn as the player bound it.
+// key options, drawn as the player bound it (the kit names the mod for the game: "action:<mod id>/<option key>").
 pub fn keys(keys: list<text>, hint: text) -> Row {
     var joined = ""
     for k in keys {
@@ -87,6 +87,8 @@ var claims = owned.OwnedStack {}
 var corner_of: map<u64, int> = {}
 var rows_of: map<u64, list<Row>> = {}
 var shown_of: map<u64, bool> = {}
+// The id of the mod that asked for each panel ("" when it can't be named): its "action:" keycaps are its own options.
+var owner_of: map<u64, text> = {}
 // The game's panel in each corner while one of ours shows there, and which one it shows.
 var open_panels: map<int, ui.Panel> = {}
 var showing: map<int, u64> = {}
@@ -127,13 +129,35 @@ fn top_of(corner: int) -> u64 {
     return 0
 }
 
-fn game_rows(rows: list<Row>) -> list<ui.PanelRow> {
+// A keys text with each "action:<option key>" named as `owner`'s ("action:<owner>/<option key>"): the game draws every
+// panel from the kit's frame, so an action not named would be looked up among the kit's options. "" leaves it as it is.
+fn named_keys(keys: text, owner: text) -> text {
+    if owner.len() == 0 or keys.find("action:") == none {
+        return keys
+    }
+    var out = ""
+    for item in keys.split(",") {
+        var named = item
+        if item.starts_with("action:") and item.find("/") == none {
+            named = "action:{owner}/{item.slice(7, item.len())}"
+        }
+        if out.len() > 0 {
+            out = "{out},{named}"
+        } else {
+            out = named
+        }
+    }
+    return out
+}
+
+fn game_rows(rows: list<Row>, owner: text) -> list<ui.PanelRow> {
     var out: list<ui.PanelRow> = []
     for r in rows {
         if out.len() >= most_rows {
             break
         }
-        out.push(ui.PanelRow { kind: r.kind, label: r.label, value: r.value, fill: r.fill, accent: r.accent, keys: r.keys })
+        out.push(ui.PanelRow { kind: r.kind, label: r.label, value: r.value, fill: r.fill, accent: r.accent,
+                               keys: named_keys(r.keys, owner) })
     }
     return out
 }
@@ -152,15 +176,19 @@ fn refresh(corner: int) {
         open_panels[corner] = ui.panel_open(ui_corner(corner))
     }
     if let p = open_panels.get(corner) {
-        ui.panel_rows(p, game_rows(rows_of.get(id) ?? []))
+        ui.panel_rows(p, game_rows(rows_of.get(id) ?? [], owner_of.get(id) ?? ""))
         showing[corner] = id
     }
 }
 
 // A panel in `corner` with `rows`, shown: it is the corner's newest, so it shows over any other there.
 pub fn open(corner: Corner, rows: list<Row> = []) -> Panel {
-    let id = claims.add(caller())
+    let asking = caller()
+    let id = claims.add(asking)
     let c = index(corner)
+    if let info = mods.of_mod(asking) {
+        owner_of[id] = info.id
+    }
     corner_of[id] = c
     rows_of[id] = rows
     shown_of[id] = true
@@ -195,6 +223,7 @@ pub fn close(p: Panel) {
     }
     claims.end(p.id)
     let c = corner_of.remove(p.id) ?? 0
+    owner_of.remove(p.id)
     rows_of.remove(p.id)
     shown_of.remove(p.id)
     refresh(c)
@@ -216,6 +245,7 @@ on mods.stopped(gone) {
         }
         rows_of.remove(id)
         shown_of.remove(id)
+        owner_of.remove(id)
     }
     for c in corners {
         refresh(c)
