@@ -258,6 +258,27 @@ pub fn find(name: text) -> GalaxyId? {
     return none
 }
 
+// Where the player is: the stage's name, its title in the player's language, and the scenario (0 where a stage has none,
+// as in the Observatory).
+pub struct StageNow { name: text, title: text, scenario: u32 }
+
+// The stage the player is on now; none on the title screen and the file select.
+pub fn current() -> StageNow? {
+    let name = MR::getCurrentStageName() ?? ""
+    if name.len() == 0 or MR::isStageFileSelect() {
+        return none
+    }
+    let s = MR::getCurrentScenarioNo()
+    return StageNow { name: name, title: MR::getGalaxyNameOnCurrentLanguage(name), scenario: if s < 0 { 0 } else { s as u32 } }
+}
+
+// The stage the player is on started again at its scenario, as through a launch star; nothing where none is (current()).
+pub fn reload() {
+    if let now = current() {
+        go_to(now.name, now.scenario)
+    }
+}
+
 // The game moves to `galaxy`'s scenario `scenario` as it does through a launch star (MR::requestChangeStageInGameMoving).
 pub fn go_to(galaxy: text, scenario: u32) {
     MR::requestChangeStageInGameMoving(galaxy, scenario as i32)

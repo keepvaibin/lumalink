@@ -291,6 +291,38 @@ pub fn loading(t: list<text>, picture: draw.Texture? = none) {
     }
 }
 
+// The title screen's version badge of each mod that set one, by claim; the newest shows.
+struct Badge {
+    suffix: text
+    colour: color
+}
+var badge_claims = owned.OwnedStack {}
+var badges: map<u64, Badge> = {}
+
+// The title screen's version line reads "v<Nebula's version> <suffix>" in `colour` (color(0.0, 0.0, 0.0, 0.0): the
+// line's own) while this mod's badge is the newest; "" takes this mod's away, and the badge of the mod that set one
+// before shows again. At most 64 characters, on one line.
+pub fn set_title_badge(suffix: text, colour: color = color(0.0, 0.0, 0.0, 0.0)) {
+    if suffix.len() == 0 {
+        for id in badge_claims.end_owner(caller()) {
+            badges.remove(id)
+        }
+    } else {
+        let id = badge_claims.set(caller())
+        badges[id] = Badge { suffix: suffix, colour: colour }
+    }
+    settle_badge()
+}
+
+// The newest claim's badge on the title screen, or none.
+fn settle_badge() {
+    if let b = badges.get(badge_claims.top()) {
+        ui.set_title_badge(b.suffix, b.colour)
+    } else {
+        ui.set_title_badge("", color(0.0, 0.0, 0.0, 0.0))
+    }
+}
+
 // The newest claim's tips and picture as the ones shown, from the first tip.
 fn settle_tips() {
     if let set = tip_sets.get(tip_claims.top()) {
@@ -399,6 +431,13 @@ on mods.stopped(gone) {
             layout_owners.remove(i)
             layout_pauses.remove(i)
         }
+    }
+    let gone_badges = badge_claims.end_owner(gone)
+    if gone_badges.len() > 0 {
+        for id in gone_badges {
+            badges.remove(id)
+        }
+        settle_badge()
     }
     let gone_tips = tip_claims.end_owner(gone)
     if gone_tips.len() > 0 {

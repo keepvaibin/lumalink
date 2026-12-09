@@ -1,0 +1,76 @@
+// kit.player: the player as a sandbox or a practice tool reads and moves them: where they are, how fast they go, and
+// their coins, star bits, health and air given as the game gives them. Built on the game's own player functions by
+// name (MR::getPlayerPos, MR::setPlayerPos, MR::incCoin...), so the HUD, sounds and counters follow as they do in play.
+// Moves, forms and characters are kit.player.state, kit.player.form and kit.player.character.
+
+// Where the player is; none while no stage with a player is loaded.
+pub fn pos() -> vec3? {
+    if MR::isStageFileSelect() {
+        return none
+    }
+    if let p = MR::getPlayerPos() {
+        return vec3(p.x, p.y, p.z)
+    }
+    return none
+}
+
+// The player put at `at` at once, as the game puts them at a start point.
+pub fn set_pos(at: vec3) {
+    if MR::isStageFileSelect() {
+        return
+    }
+    MR::setPlayerPos(at)
+}
+
+// How fast the player moves, per frame at 60 frames a second; none while no stage with a player is loaded.
+pub fn velocity() -> vec3? {
+    if MR::isStageFileSelect() {
+        return none
+    }
+    if let v = MR::getPlayerVelocity() {
+        return vec3(v.x, v.y, v.z)
+    }
+    return none
+}
+
+pub fn coins() -> u32 {
+    let n = MR::getCoinNum()
+    return if n < 0 { 0 } else { n as u32 }
+}
+
+pub fn star_bits() -> u32 {
+    let n = MR::getStarPieceNum()
+    return if n < 0 { 0 } else { n as u32 }
+}
+
+// Coins given as picking them up gives them (a life at every 50, as in play).
+pub fn give_coins(n: u32) {
+    if n > 0 {
+        MR::incCoin(n as i32)
+    }
+}
+
+// Star bits given as picking them up gives them.
+pub fn give_star_bits(n: u32) {
+    if n > 0 {
+        MR::addStarPiece(n as i32)
+    }
+}
+
+// Health given back, up to the player's most.
+pub fn heal(n: u32) {
+    if n > 0 {
+        MR::incPlayerLife(n)
+    }
+}
+
+// Air given back under water, up to the most.
+pub fn give_air(n: u32) {
+    if n > 0 {
+        MR::incPlayerOxygen(n)
+    }
+}
+
+pub fn is_dead() -> bool {
+    return MR::isPlayerDead()
+}

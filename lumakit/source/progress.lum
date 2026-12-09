@@ -88,6 +88,34 @@ pub fn has_star(galaxy: text, scenario: u32) -> bool {
     return GameDataFunction::hasPowerStar(galaxy, scenario as i32)
 }
 
+// The Grand Stars this file has (the game's own count: the Comet Observatory's domes and power go by them).
+pub fn grand_stars() -> u32 {
+    var n: u32 = 0
+    for i in 1..8 {
+        if MR::hasGrandStar(i) {
+            n += 1
+        }
+    }
+    return n
+}
+
+// Whether this file has Grand Star `number` (1 to 7).
+pub fn has_grand_star(number: u32) -> bool {
+    if number < 1 or number > 7 {
+        return false
+    }
+    return MR::hasGrandStar(number as i32)
+}
+
+// Grand Star `number` (1 to 7) recorded as got on this file, as the game records it: the Observatory shows it from the
+// next time it loads. It stays on the file; the game has no way to take one back.
+pub fn give_grand_star(number: u32) {
+    if number < 1 or number > 7 {
+        return
+    }
+    GameDataFunction::onGameEventFlag("SpecialStarGrand{number}")
+}
+
 // The star recorded as got on this file, as the game records its own (so on_star functions are asked for it too).
 pub fn give_star(galaxy: text, scenario: u32) {
     GameDataFunction::setGameFlagPowerStarSuccess(galaxy, scenario as i32, true)

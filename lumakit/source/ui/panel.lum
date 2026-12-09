@@ -1,0 +1,223 @@
+// kit.ui.panel: Nebula's own corner panels (ui 1.4): a rounded dark frame in a corner of the window, inside its safe
+// area and over the HUD, drawn by the game at the window's full resolution and hidden while Settings or the HOME menu
+// is open. A panel's rows are a title (with an accent value at its right), values, bars, thin lines, key hints (drawn
+// as keycaps on a keyboard, as the pad's buttons on a pad) and plain lines; it sizes itself to them.
+//
+// Each corner shows one panel at a time: the newest one shown there. When it is hidden, closed or its mod stops, the
+// one before it shows again. A mod that wants its own frame beside the others' opens it with svc.ui itself
+// (ui.panel_open): the game stacks the panels of several mods in one corner.
+
+use svc.ui
+use svc.mods
+use ./owned
+
+pub enum Corner { TopLeft, TopRight, BottomLeft, BottomRight }
+
+// One row. Make rows with title(), value(), bar(), separator(), keys() and line().
+pub struct Row {
+    kind: ui.RowKind
+    label: text = ""
+    value: text = ""
+    fill: f32 = 0.0
+    // color(0.0, 0.0, 0.0, 0.0): the panel's own (gold for a title's value, cyan for a bar).
+    accent: color = color(0.0, 0.0, 0.0, 0.0)
+    keys: text = ""
+}
+
+// The most rows a panel shows; rows past it are left out.
+pub let most_rows: int = 24
+
+// The panel's title, with an accent value at its right ("" for none).
+pub fn title(label: text, value: text = "", accent: color = color(0.0, 0.0, 0.0, 0.0)) -> Row {
+    return Row { kind: ui.RowKind.Title, label: label, value: value, accent: accent }
+}
+
+// A label at the left and its value at the right.
+pub fn value(label: text, value: text) -> Row {
+    return Row { kind: ui.RowKind.Value, label: label, value: value }
+}
+
+// A label and a bar filled from 0 to 1 (outside that, the nearest end), with a value at its right ("" for none).
+pub fn bar(label: text, fill: f32, value: text = "", accent: color = color(0.0, 0.0, 0.0, 0.0)) -> Row {
+    var f = fill
+    if not (f >= 0.0) {
+        f = 0.0
+    }
+    if f > 1.0 {
+        f = 1.0
+    }
+    return Row { kind: ui.RowKind.Bar, label: label, value: value, fill: f, accent: accent }
+}
+
+// A thin line between groups of rows.
+pub fn separator() -> Row {
+    return Row { kind: ui.RowKind.Separator }
+}
+
+// Keys and what they do: `keys` as "key:f5", "key:w", "mouse:middle", or "action:<option key>" for one of the mod's own
+// key options, drawn as the player bound it.
+pub fn keys(keys: list<text>, hint: text) -> Row {
+    var joined = ""
+    for k in keys {
+        if joined.len() > 0 {
+            joined = "{joined},{k}"
+        } else {
+            joined = k
+        }
+    }
+    return Row { kind: ui.RowKind.Keys, label: hint, keys: joined }
+}
+
+// One line of plain text.
+pub fn line(t: text) -> Row {
+    return Row { kind: ui.RowKind.Text, label: t }
+}
+
+// A panel's handle. Its functions are also module functions (`panel.set_rows(p, rows)`).
+pub struct Panel {
+    id: u64
+    fn set_rows(self, rows: list<Row>) { set_rows(self, rows) }
+    fn show(self, shown: bool) { show(self, shown) }
+    fn close(self) { close(self) }
+    fn alive(self) -> bool { return alive(self) }
+}
+
+// Every panel asked for, oldest first, and the mod that asked; its corner, rows and whether it is shown.
+var claims = owned.OwnedStack {}
+var corner_of: map<u64, int> = {}
+var rows_of: map<u64, list<Row>> = {}
+var shown_of: map<u64, bool> = {}
+// The game's panel in each corner while one of ours shows there, and which one it shows.
+var open_panels: map<int, ui.Panel> = {}
+var showing: map<int, u64> = {}
+
+fn index(c: Corner) -> int {
+    match c {
+        Corner.TopLeft => return 0
+        Corner.TopRight => return 1
+        Corner.BottomLeft => return 2
+        Corner.BottomRight => return 3
+    }
+}
+
+fn ui_corner(i: int) -> ui.Corner {
+    if i == 1 {
+        return ui.Corner.TopRight
+    }
+    if i == 2 {
+        return ui.Corner.BottomLeft
+    }
+    if i == 3 {
+        return ui.Corner.BottomRight
+    }
+    return ui.Corner.TopLeft
+}
+
+// The newest shown panel in a corner; 0 with none.
+fn top_of(corner: int) -> u64 {
+    let all = claims.all()
+    var i = all.len()
+    while i > 0 {
+        i -= 1
+        let id = all[i]
+        if (corner_of.get(id) ?? -1) == corner and (shown_of.get(id) ?? false) {
+            return id
+        }
+    }
+    return 0
+}
+
+fn game_rows(rows: list<Row>) -> list<ui.PanelRow> {
+    var out: list<ui.PanelRow> = []
+    for r in rows {
+        if out.len() >= most_rows {
+            break
+        }
+        out.push(ui.PanelRow { kind: r.kind, label: r.label, value: r.value, fill: r.fill, accent: r.accent, keys: r.keys })
+    }
+    return out
+}
+
+// The corner's game panel made to show its newest shown panel, opened or closed as it needs.
+fn refresh(corner: int) {
+    let id = top_of(corner)
+    if id == 0 {
+        if let p = open_panels.remove(corner) {
+            ui.panel_close(p)
+        }
+        showing.remove(corner)
+        return
+    }
+    if open_panels.get(corner) == none {
+        open_panels[corner] = ui.panel_open(ui_corner(corner))
+    }
+    if let p = open_panels.get(corner) {
+        ui.panel_rows(p, game_rows(rows_of.get(id) ?? []))
+        showing[corner] = id
+    }
+}
+
+// A panel in `corner` with `rows`, shown: it is the corner's newest, so it shows over any other there.
+pub fn open(corner: Corner, rows: list<Row> = []) -> Panel {
+    let id = claims.add(caller())
+    let c = index(corner)
+    corner_of[id] = c
+    rows_of[id] = rows
+    shown_of[id] = true
+    refresh(c)
+    return Panel { id: id }
+}
+
+// The panel's rows, top first, from the next frame.
+pub fn set_rows(p: Panel, rows: list<Row>) {
+    if not claims.held_by(p.id, caller()) {
+        return
+    }
+    rows_of[p.id] = rows
+    let c = corner_of.get(p.id) ?? 0
+    if (showing.get(c) ?? 0) == p.id {
+        refresh(c)
+    }
+}
+
+// The panel shown or hidden; hidden, the corner's panel before it shows (or none).
+pub fn show(p: Panel, shown: bool) {
+    if not claims.held_by(p.id, caller()) {
+        return
+    }
+    shown_of[p.id] = shown
+    refresh(corner_of.get(p.id) ?? 0)
+}
+
+pub fn close(p: Panel) {
+    if not claims.held_by(p.id, caller()) {
+        return
+    }
+    claims.end(p.id)
+    let c = corner_of.remove(p.id) ?? 0
+    rows_of.remove(p.id)
+    shown_of.remove(p.id)
+    refresh(c)
+}
+
+// Whether the panel is still open (not closed, its mod running).
+pub fn alive(p: Panel) -> bool {
+    return claims.held_by(p.id, caller())
+}
+
+// A mod that opened panels stopped: they go, and each corner shows the panel before them.
+on mods.stopped(gone) {
+    var corners: list<int> = []
+    for id in claims.end_owner(gone) {
+        if let c = corner_of.remove(id) {
+            if not corners.contains(c) {
+                corners.push(c)
+            }
+        }
+        rows_of.remove(id)
+        shown_of.remove(id)
+    }
+    for c in corners {
+        refresh(c)
+    }
+}
