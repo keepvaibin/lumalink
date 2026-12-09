@@ -98,6 +98,9 @@ try {
     New-Item -ItemType Directory -Force (Join-Path $stage "toolchain\lib\clang\$major") | Out-Null
     Copy-Item -LiteralPath $headers -Destination (Join-Path $stage "toolchain\lib\clang\$major\include") -Recurse
     Copy-Item -LiteralPath (Join-Path $repo 'lumakit') -Destination (Join-Path $stage 'lumakit') -Recurse
+    # LumaKit's source only: its kit schemas (code/lumakit.kit) stay, a library an earlier build left does not.
+    Get-ChildItem -LiteralPath (Join-Path $stage 'lumakit\code') -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -ne 'lumakit.kit' } | Remove-Item -Recurse -Force
     Invoke-Checked python @((Join-Path $installer 'payload.py'), 'stage-target', $TargetSdk, $stage)
     # The test kit; on x64 its extension is built with the C++ library and Windows SDK of Visual Studio's x64
     # environment (the runner drives Windows x64 and Linux x64 only: on ARM the kit is the runner alone).

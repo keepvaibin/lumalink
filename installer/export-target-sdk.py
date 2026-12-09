@@ -86,6 +86,14 @@ def lumacore_api_of(services: Path, api: int) -> str:
     return f"{api}.{max(minors, default=0)}"
 
 
+def source_only(folder, names):
+    """What copytree leaves out of LumaKit's source: under its code/, everything but the kit schemas (lumakit.kit), so
+    no library an earlier build left ships."""
+    if Path(folder).name == "code" and Path(folder).parent.name == "lumakit":
+        return [n for n in names if n != "lumakit.kit"]
+    return []
+
+
 def lumakit_version_of(luma_file: Path):
     """The version in lumakit.luma's own luma.json, or None when it has none."""
     try:
@@ -176,7 +184,7 @@ def export(names: Path, nebula: Path, out: Path, kit: Path | None = None, toolki
     mods = luma / "mods"
     mods.mkdir()
     shutil.copy2(kit or nebula / "installer/lumakit/lumakit.luma", mods / "lumakit.luma")
-    shutil.copytree(REPO / "lumakit", out / "lumakit", ignore=shutil.ignore_patterns("code"))
+    shutil.copytree(REPO / "lumakit", out / "lumakit", ignore=source_only)
     built = lumakit_version_of(mods / "lumakit.luma")
     source = json.loads((out / "lumakit" / "luma.json").read_text(encoding="utf-8")).get("version")
     if built != source:
