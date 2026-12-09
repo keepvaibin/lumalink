@@ -419,9 +419,9 @@ fn every_sdk_header_reads() {
         assert!(matches!(&assets.function("cook").unwrap().shape, Shape::Callable { gives: Gives::Request { kind, .. }, .. } if kind == "cooked"), "{:?}", assets.function("cook").unwrap().shape);
     }
     assert!(errors.is_empty(), "{}", errors.iter().map(|e| e.0.clone()).collect::<Vec<_>>().join("\n"));
-    // 34 with player (luma_player.h) and events (luma_events.h).
-    assert_eq!(s.faces.len(), 34, "{:?}", s.faces.keys().collect::<Vec<_>>());
-    assert!(s.faces.contains_key("player") && s.faces.contains_key("events"), "{:?}", s.faces.keys().collect::<Vec<_>>());
+    // 35 with player (luma_player.h), events (luma_events.h) and inspect (luma_inspect.h).
+    assert_eq!(s.faces.len(), 35, "{:?}", s.faces.keys().collect::<Vec<_>>());
+    assert!(["player", "events", "inspect"].iter().all(|f| s.faces.contains_key(*f)), "{:?}", s.faces.keys().collect::<Vec<_>>());
     // Each table grows only at its end, and each member names the minor that added it (`1.<minor>.`, none for 1.0):
     // a mod is imported at the minor of the newest function it calls (M-116), never above the header's own.
     for (name, face) in &s.faces {
