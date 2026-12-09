@@ -238,8 +238,117 @@ fn layer_numbers(switches: &BTreeMap<u32, u32>) -> Vec<(&'static str, f64)> {
 /// A layer as written: its form name, its `when`, its files and the previous engine's rows.
 type OutLayer<'a> = (String, Option<Value>, &'a BTreeMap<String, PlannedFile>, &'a Layer);
 
+/// Files left out: (game path, why).
+type LeftOut = Vec<(String, String)>;
+
 fn changes(files: &BTreeMap<String, PlannedFile>) -> Vec<Change> {
-    files.values().map(|f| Change { path: f.disc.trim_start_matches('/').to_string(), source: f.host.clone(), merge: false }).collect()
+    files
+        .values()
+        .filter(|f| stream_file(f.disc.trim_start_matches('/')).is_none())
+        .map(|f| Change { path: f.disc.trim_start_matches('/').to_string(), source: f.host.clone(), merge: false })
+        .collect()
+}
+
+/// A Wii mod's music: `AudioRes/Stream/<name>.<ending>`, a WAV, FLAC, Ogg Vorbis, BRSTM, BCSTM or BFSTM file (name,
+/// ending). The game plays only its own stream form from that folder; a stream sound in the mod's assets plays the file,
+/// with its loop, and with `replace` takes the place of the game's track of that name.
+fn stream_file(relative: &str) -> Option<(&str, &str)> {
+    let folder = "audiores/stream/";
+    let rest = relative.get(folder.len()..).filter(|_| relative.get(..folder.len()).is_some_and(|f| f.eq_ignore_ascii_case(folder)))?;
+    let (name, ending) = rest.rsplit_once('.')?;
+    let sound = nebula_import::cook::modern_audio::is_stream_source(rest) || ending.eq_ignore_ascii_case("flac");
+    (sound && !name.is_empty() && !rest.contains('/')).then_some((name, ending))
+}
+
+/// A Wii mod's music as a stream sound: its layer, the game path it came from, the file and its description in
+/// `assets/`, and what the cook made of it (channels, rate, frames, loop).
+struct StreamSound {
+    layer: String,
+    path: String,
+    host: std::path::PathBuf,
+    file: String,
+    name: String,
+    json: Value,
+    channels: u32,
+    rate: u32,
+    frames: u32,
+    loop_points: Option<(u32, u32)>,
+}
+
+/// The layers' music files as stream sounds, each cooked as the game will cook it; and the ones the cook refuses, as
+/// (file, why) pairs, left out as files the cook refuses are.
+fn stream_sounds(layers: &[OutLayer], store: Option<&GameStore>) -> Result<(Vec<StreamSound>, LeftOut)> {
+    use nebula_import::cook::{budget, sound_effect, store as game_store};
+    let (mut made, mut losses) = (Vec::new(), Vec::new());
+    let game_stream = |name: &str| store.map(|s| game_store::has_file(&s.path, &format!("AudioRes/Stream/{name}.ast")).unwrap_or(false));
+    for (layer, _, files, _) in layers {
+        for file in files.values() {
+            let relative = file.disc.trim_start_matches('/');
+            let Some((name, ending)) = stream_file(relative) else { continue };
+            let file_name = format!("{name}.{}", ending.to_ascii_lowercase());
+            if crate::source::safe_relative(&file_name).is_none() {
+                bail!(say!("LumaLink.Convert.NotAPlace", path = relative));
+            }
+            let bytes = fs::read(&file.host).with_context(|| say!("LumaLink.CannotRead", path = file.host.display()))?;
+            let mut json = json!({ "kind": "stream", "file": file_name });
+            if game_stream(name) == Some(true) {
+                json["replace"] = Value::from(name);
+            }
+            let source = |wanted: &str| (wanted == file_name).then(|| bytes.clone());
+            let none = |_: &str| None;
+            let around = sound_effect::Around { file: &source, game_sound: &none, game_stream: &game_stream, game_sequence: &none };
+            let cooked = {
+                let _scope = budget::scope(budget::MOD_FILE);
+                let _reading = refuse::reading();
+                let cooked = sound_effect::cook_sound(&serde_json::to_vec(&json)?, &around);
+                refuse::take_notes();
+                cooked
+            };
+            match cooked {
+                Ok((files_made, facts)) => {
+                    // The stream's header (sound_stream::nstr): channels, rate, frames, looped, loop start, loop end.
+                    let header = files_made.first().map(|(_, b)| b.as_slice()).unwrap_or_default();
+                    let at = |i: usize| header.get(i * 4..i * 4 + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                    made.push(StreamSound {
+                        layer: layer.clone(),
+                        path: relative.to_string(),
+                        host: file.host.clone(),
+                        file: file_name,
+                        name: name.to_string(),
+                        json,
+                        channels: facts.channels,
+                        rate: at(2),
+                        frames: at(3),
+                        loop_points: facts.looped.then(|| (at(5), at(6))),
+                    });
+                }
+                Err(error) => losses.push((relative.to_string(), format!("{error:#}"))),
+            }
+        }
+    }
+    Ok((made, losses))
+}
+
+/// Writes a stream sound into its layer's assets, and says what it is.
+fn write_stream(stream: &StreamSound, building: &Path, notes: &mut Vec<Note>) -> Result<()> {
+    let assets = building.join("layers").join(&stream.layer).join("assets");
+    fs::create_dir_all(&assets)?;
+    let target = assets.join(&stream.file);
+    fs::copy(&stream.host, &target).with_context(|| say!("LumaLink.CannotMake", path = target.display()))?;
+    let description = assets.join(format!("{}.sound.json", stream.name));
+    fs::write(&description, serde_json::to_vec_pretty(&stream.json)?).with_context(|| say!("LumaLink.CannotMake", path = description.display()))?;
+    let looping = match stream.loop_points {
+        Some((start, end)) => say!("LumaLink.Convert.StreamLoop", start = start, end = end),
+        None => say!("LumaLink.Convert.StreamOnce"),
+    };
+    let (path, name, channels, rate, frames) = (&stream.path, &stream.name, stream.channels, stream.rate, stream.frames);
+    let text = if stream.json.get("replace").is_some() {
+        say!("LumaLink.Convert.StreamReplaces", path = path, name = name, channels = channels, rate = rate, frames = frames, looping = looping)
+    } else {
+        say!("LumaLink.Convert.StreamOwn", path = path, name = name, channels = channels, rate = rate, frames = frames, looping = looping)
+    };
+    notes.push(Note { level: Level::Info, text });
+    Ok(())
 }
 
 /// Cooks every layer as the game will, to find the files it cannot use: (file, why) pairs.
@@ -431,7 +540,7 @@ fn message_merges(files: &BTreeMap<String, PlannedFile>, failed: &BTreeSet<Strin
 
 /// The layers' message archives with no ids (no messageid.tbl): in the game such a file stands for all of its
 /// language's lines, of which it could find none. (file, why) pairs, left out as files the cook refuses are.
-fn message_losses(layers: &[OutLayer]) -> Result<Vec<(String, String)>> {
+fn message_losses(layers: &[OutLayer]) -> Result<LeftOut> {
     let mut out = Vec::new();
     for (_, _, files, _) in layers {
         for file in files.values() {
@@ -611,7 +720,8 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     // The files the game cannot use, found by cooking each layer as it will.
     let jobs: Vec<(String, Vec<Change>)> = layers.iter().map(|(n, _, files, _)| (n.clone(), changes(files))).collect();
     let mut failed = cook_check(&jobs, game_id, store, &building.join(".checking"))?;
-    for loss in message_losses(&layers)? {
+    let (streams, stream_losses) = stream_sounds(&layers, store)?;
+    for loss in message_losses(&layers)?.into_iter().chain(stream_losses) {
         if !failed.iter().any(|(path, _)| *path == loss.0) {
             failed.push(loss);
         }
@@ -627,7 +737,11 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
             skip.extend(table_patches(files, &failed_paths, store, &building.join("layers").join(name).join("patches"), &mut out.notes)?);
             skip.extend(message_merges(files, &failed_paths, store, &building.join("layers").join(name).join("merge"), &mut out.notes)?);
         }
+        skip.extend(streams.iter().filter(|s| s.layer == *name).map(|s| s.path.clone()));
         out.files += copy_files(files, &skip, building, name)?;
+        for stream in streams.iter().filter(|s| s.layer == *name) {
+            write_stream(stream, building, &mut out.notes)?;
+        }
     }
 
     // A texture pack: its textures under the game's names, in the base layer (decision 3).
@@ -788,6 +902,71 @@ mod tests {
         let path = root.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    /// A 16-bit mono WAV at 32000 Hz of `frames` frames, with a `smpl` loop from `start` to `last` (inclusive).
+    fn wav(frames: u32, start: u32, last: u32) -> Vec<u8> {
+        let mut fmt = Vec::new();
+        for (value, width) in [(1u32, 2), (1, 2), (32000, 4), (64000, 4), (2, 2), (16, 2)] {
+            fmt.extend(&value.to_le_bytes()[..width]);
+        }
+        let data: Vec<u8> = (0..frames).flat_map(|i| (((i % 64) as i16 - 32) * 400).to_le_bytes()).collect();
+        let mut smpl = vec![0u8; 36];
+        smpl[28..32].copy_from_slice(&1u32.to_le_bytes());
+        for value in [0u32, 0, start, last, 0, 0] {
+            smpl.extend(value.to_le_bytes());
+        }
+        let mut body = b"WAVE".to_vec();
+        for (kind, chunk) in [(b"fmt ", fmt), (b"data", data), (b"smpl", smpl)] {
+            body.extend(kind);
+            body.extend((chunk.len() as u32).to_le_bytes());
+            body.extend(chunk);
+        }
+        let mut out = b"RIFF".to_vec();
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
+        out
+    }
+
+    /// A Wii mod's music in the game's stream folder becomes a stream sound in the mod's assets, its loop kept to the
+    /// frame; one the cook can't read is a loss like any other.
+    #[test]
+    fn a_wii_mods_music_becomes_a_stream_sound_with_its_loop() {
+        assert_eq!(stream_file("AudioRes/Stream/Song.brstm"), Some(("Song", "brstm")));
+        assert_eq!(stream_file("audiores/stream/Song.FLAC"), Some(("Song", "FLAC")));
+        assert_eq!(stream_file("AudioRes/Stream/Song.ast"), None, "the game's own form stays a file");
+        assert_eq!(stream_file("AudioRes/Stream/more/Song.wav"), None);
+        assert_eq!(stream_file("AudioRes/Seqs/Song.wav"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Music");
+        put(&source, "files/AudioRes/Stream/QaLoop.wav", &wav(4000, 1000, 2999));
+        let folder = dir.path().join("out");
+        let given = Given { authors: vec!["Someone".into()], ..Given::default() };
+        let done = convert(&source, &folder, None, &given).unwrap();
+        let assets = folder.join("layers/base/assets");
+        assert_eq!(fs::read(assets.join("QaLoop.wav")).unwrap(), wav(4000, 1000, 2999));
+        let description: Value = serde_json::from_slice(&fs::read(assets.join("QaLoop.sound.json")).unwrap()).unwrap();
+        assert_eq!(description, json!({ "kind": "stream", "file": "QaLoop.wav" }));
+        assert!(!folder.join("layers/base/files/AudioRes").exists(), "not also a file the game can't use");
+        let said: Vec<&str> = done.notes.iter().map(|n| n.text.as_str()).collect();
+        let loop_note = say!("LumaLink.Convert.StreamLoop", start = 1000, end = 3000);
+        assert!(said.iter().any(|t| t.contains("AudioRes/Stream/QaLoop.wav") && t.contains(&loop_note)), "{said:?}");
+        let report = luma_validate::validate(&luma_validate::Input {
+            source: luma_validate::Source::Folder(&folder),
+            game: None,
+            installed: &[],
+            platforms: &luma_validate::PLATFORMS,
+            options: None,
+            position: None,
+        });
+        let errors: Vec<_> = report.findings.iter().filter(|f| f.level == luma_validate::Level::Error).collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        // A loop past the music's end: the cook refuses it, so convert names it and writes nothing.
+        put(&source, "files/AudioRes/Stream/Broken.wav", &wav(4000, 1000, 5000));
+        let error = convert(&source, &dir.path().join("out2"), None, &given).unwrap_err();
+        let Some(Losses(lost)) = error.downcast_ref::<Losses>() else { panic!("{error:#}") };
+        assert_eq!(lost.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["AudioRes/Stream/Broken.wav"]);
+        assert!(!dir.path().join("out2").exists());
     }
 
     #[test]

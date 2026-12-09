@@ -92,7 +92,9 @@ pub enum Archive {
 
 /// Reads a Wii mod's message archive. Err: a message.bmg or messageid.tbl that cannot be read.
 pub fn read_archive(bytes: &[u8]) -> Result<Archive> {
-    use nebula_import::cook::archive;
+    use nebula_import::cook::{archive, budget};
+    // The limits of one mod file, for this file alone.
+    let _scope = budget::scope(budget::MOD_FILE);
     let expanded = if archive::is_compressed(bytes) { archive::expand(bytes)? } else { bytes.to_vec() };
     if !archive::is_archive(&expanded) {
         return Ok(Archive::NotMessages);
