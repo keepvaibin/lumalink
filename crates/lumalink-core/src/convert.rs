@@ -196,6 +196,18 @@ impl Keys {
     }
 }
 
+/// The lowest form the manifest needs, so an older Nebula still takes a converted mod that needs nothing newer:
+/// "1.1" when it uses a key 1.1 adds or names the Korean disc (CONTRACT-M1-M2 3), else "1.0".
+fn format_needed(fields: &[(&str, Value)]) -> &'static str {
+    const KEYS_1_1: [&str; 6] = ["description", "banner", "credits", "categories", "tags", "saves"];
+    let korean = |v: &Value| v.to_string().contains("RMGK01");
+    if fields.iter().any(|(k, v)| KEYS_1_1.contains(k) || korean(v)) {
+        "1.1"
+    } else {
+        "1.0"
+    }
+}
+
 /// One line of 1 to 64 characters players read (manifest line_ok): the name, else the id it stands for.
 fn line(name: &str, fallback: &str) -> String {
     let one: String = name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(64).collect();
@@ -594,7 +606,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     }
     let version = pack.map(|p| p.version.trim().to_string()).filter(|v| luma_validate::semver::Version::parse(v).is_some()).unwrap_or_else(|| "1.0.0".to_string());
     let mut fields: Vec<(&str, Value)> = vec![
-        ("format", format!("{}.{}", luma_validate::FORMAT.0, luma_validate::FORMAT.1).into()),
+        ("format", "1.0".into()),
         ("id", out.id.clone().into()),
         ("version", version.into()),
         ("name", name.into()),
@@ -619,6 +631,8 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     if !pre.is_empty() {
         fields.push(("pre_standard", Value::Object(pre)));
     }
+    let format = format_needed(&fields);
+    fields[0].1 = format.into();
     fs::write(building.join("luma.json"), manifest_text(&fields))?;
     Ok(out)
 }
@@ -666,7 +680,9 @@ mod tests {
         let done = convert(&source, &folder, None, &given).unwrap();
         let text = fs::read_to_string(folder.join("luma.json")).unwrap();
         let manifest: Value = serde_json::from_str(&text).unwrap();
+        // Nothing 1.1 adds: the older form, which every Nebula 2 reads.
         assert_eq!(manifest["format"], "1.0", "{text}");
+        assert_eq!(format_needed(&[("format", "1.0".into()), ("layers", json!([{"name": "kr", "when": {"region": ["RMGK01"]}}]))]), "1.1");
         assert_eq!(manifest["authors"], json!(["Someone"]));
         assert_eq!(manifest["nebula"], json!(format!(">={}", crate::jobs::NEBULA)));
         assert_eq!(manifest["options"][0]["kind"], "choice", "{text}");
