@@ -428,6 +428,12 @@ fn apply(folder: &Path, part: &Part, c: &mut Change) -> Result<()> {
                     "false" => json!(false),
                     _ => bail!(say!("LumaLink.Add.BadDefault", value = o.default, kind = o.kind)),
                 },
+                // A key's default for each device, written as luma.json has it (MODQA-007):
+                // '{"keyboard": "key:q", "pad": "dpad_up"}', each value a control's name.
+                "key" if o.default.trim_start().starts_with('{') => match serde_json::from_str::<Value>(&o.default) {
+                    Ok(Value::Object(per)) if !per.is_empty() && per.values().all(Value::is_string) => Value::Object(per),
+                    _ => bail!(say!("LumaLink.Add.BadDefault", value = o.default, kind = o.kind)),
+                },
                 "choice" | "text" | "key" => json!(o.default),
                 _ => bail!(say!("LumaLink.Add.BadKind", value = o.kind)),
             };
@@ -620,6 +626,12 @@ mod tests {
         done(&folder, Part::Option(o));
         let look = OptionPart { key: "look".into(), kind: "choice".into(), default: "shiny".into(), name: "Look".into(), values: vec!["shiny=Shiny".into(), "matte=Matte".into()], ..Default::default() };
         done(&folder, Part::Option(look));
+        // A key's default per device is kept as the object luma.json has (MODQA-007), not as text.
+        let jump = OptionPart { key: "jump".into(), kind: "key".into(), default: r#"{"keyboard": "key:q", "pad": "dpad_up"}"#.into(), name: "Jump".into(), ..Default::default() };
+        done(&folder, Part::Option(jump));
+        let (_d2, other) = new_mod();
+        let bad = OptionPart { key: "jump".into(), kind: "key".into(), default: r#"{"keyboard": 1}"#.into(), name: "Jump".into(), ..Default::default() };
+        assert!(add(&other, &Part::Option(bad), &Inputs::none()).is_err(), "a value that isn't a control's name");
         let lines = done(&folder, Part::Layer(LayerPart { name: "matte".into(), options: vec!["look=matte".into()], ..Default::default() }));
         assert!(folder.join("layers/matte").is_dir(), "{lines:?}");
         let m = manifest(&folder);
@@ -627,6 +639,7 @@ mod tests {
         assert_eq!(m["load"], json!({ "after": ["lumakit"] }));
         assert_eq!(m["options"][0], json!({ "key": "balls", "kind": "number", "default": 3, "name": "Balls at once", "min": 1, "max": 10, "step": 1 }));
         assert_eq!(m["options"][1]["value_names"], json!({ "shiny": "Shiny", "matte": "Matte" }));
+        assert_eq!(m["options"][2]["default"], json!({ "keyboard": "key:q", "pad": "dpad_up" }));
         // base, the default before, stays first.
         assert_eq!(m["layers"], json!([{ "name": "base" }, { "name": "matte", "when": { "option": { "look": "matte" } } }]));
         let text = std::fs::read_to_string(folder.join("luma.json")).unwrap();

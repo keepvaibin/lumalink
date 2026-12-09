@@ -499,7 +499,7 @@ struct AddArgs {
     /// option: choice, number, toggle, text or key.
     #[arg(long, value_name = "KIND")]
     kind: Option<String>,
-    /// option: its value until the player sets one.
+    /// option: its value until the player sets one. A key's default for each device is written as luma.json has it: '{"keyboard":"key:q","pad":"dpad_up"}'.
     #[arg(long, value_name = "VALUE")]
     default: Option<String>,
     /// option: its name on the Mods screen; text: the mod's name in that language.
