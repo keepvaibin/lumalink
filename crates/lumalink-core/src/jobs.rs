@@ -346,6 +346,7 @@ pub fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[St
 /// `members/` (a member's source) instead.
 pub fn new_from(folder: &Path, template: &str, id: &str, name: &str, summary: &str, authors: &[String]) -> Result<NewMod> {
     use crate::templates;
+
     if folder.exists() {
         bail!(say!("LumaLink.AlreadyThere", path = folder.display()));
     }
@@ -506,6 +507,65 @@ pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsS
     let id = answer.as_ref().and_then(|a| a.pointer("/results/0/id")).and_then(|i| i.as_str()).filter(|i| !i.is_empty()).map(str::to_string);
     let mods = answer.as_ref().and_then(|a| a.get("folder")).and_then(|f| f.as_str()).map(PathBuf::from).unwrap_or_else(|| found.data.join("mods"));
     Ok(Install::Imported { luma: shown, id, mods })
+}
+
+/// `install` for a reload in Dev Mode (CONTRACT-M1-M2 8.3: LumaLink builds into the installed mod folder before it asks
+/// the game to reload). The game's import puts the update of a mod whose folder the running game holds open aside, in
+/// `<mods>/.update-<id>`, for the next start (M-107), and says it replaced it (MODQA-040: every reload then loaded the
+/// build from before). For a reload, that update goes into the mod's folder in place, file by file.
+pub fn install_for_reload(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
+    let done = install(path, inputs, found, game_args)?;
+    if let Install::Imported { luma, id: Some(id), mods } = &done {
+        let waiting = mods.join(format!(".update-{id}"));
+        if waiting.is_dir() {
+            if let Err(error) = put_in_place(&waiting, &mods.join(id)) {
+                return Ok(Install::NotImported { luma: luma.clone(), why: say!("LumaLink.Run.NotInPlace", id = id, why = format!("{error:#}")) });
+            }
+        }
+    }
+    Ok(done)
+}
+
+/// The mod folder `from` (an update the game's import left waiting) written over the installed folder `to`: each file
+/// that differs, in place (a file of the folder the game holds open keeps its place); then the package's files the
+/// update no longer has, under `layers/` and `code/`, are removed. What the game keeps in the folder (names starting with
+/// a dot, such as `.cooked`) stays. `from` is removed once all of it is in place.
+fn put_in_place(from: &Path, to: &Path) -> Result<()> {
+    fn files(root: &Path) -> Result<Vec<PathBuf>> {
+        let mut out = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(folder) = stack.pop() {
+            for (path, is_folder) in entries_of(&folder).with_context(|| folder.display().to_string())? {
+                if is_folder {
+                    stack.push(path);
+                } else if let Ok(relative) = path.strip_prefix(root) {
+                    out.push(relative.to_path_buf());
+                }
+            }
+        }
+        Ok(out)
+    }
+    let wanted = files(from)?;
+    for relative in &wanted {
+        let (source, target) = (from.join(relative), to.join(relative));
+        let bytes = std::fs::read(&source).with_context(|| source.display().to_string())?;
+        if std::fs::read(&target).is_ok_and(|now| now == bytes) {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent).with_context(|| parent.display().to_string())?;
+        }
+        std::fs::write(&target, &bytes).with_context(|| target.display().to_string())?;
+    }
+    for relative in files(to)? {
+        let first = relative.components().next().map(|c| c.as_os_str().to_string_lossy().to_string()).unwrap_or_default();
+        if (first == "layers" || first == "code") && !wanted.contains(&relative) {
+            let stale = to.join(&relative);
+            std::fs::remove_file(&stale).with_context(|| stale.display().to_string())?;
+        }
+    }
+    std::fs::remove_dir_all(from).with_context(|| from.display().to_string())?;
+    Ok(())
 }
 
 /// The installed game started on `pak` with its own data folder and saves, then `game_args` (its command line,
@@ -1330,6 +1390,31 @@ fn test_name(test: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_waiting_update_is_put_in_the_mod_folder_in_place() {
+        // MODQA-040: the game's import left the new build in .update-<id>; a reload needs it in the mod's folder.
+        let dir = tempfile::tempdir().unwrap();
+        let (waiting, live) = (dir.path().join(".update-qa.rel"), dir.path().join("qa.rel"));
+        let put = |root: &Path, path: &str, bytes: &[u8]| {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), bytes).unwrap();
+        };
+        put(&waiting, "luma.json", b"{\"v\": 2}");
+        put(&waiting, "code/windows-x64/mod.dll", b"new build");
+        put(&waiting, "layers/base/textures/Coin/Env2.png", b"same");
+        put(&live, "luma.json", b"{\"v\": 1}");
+        put(&live, "code/windows-x64/mod.dll", b"old build");
+        put(&live, "layers/base/textures/Coin/Env2.png", b"same");
+        put(&live, "layers/base/files/Gone.arc", b"stale");
+        put(&live, ".cooked/code/1-0", b"the game's own");
+        super::put_in_place(&waiting, &live).unwrap();
+        assert_eq!(std::fs::read(live.join("code/windows-x64/mod.dll")).unwrap(), b"new build");
+        assert_eq!(std::fs::read(live.join("luma.json")).unwrap(), b"{\"v\": 2}");
+        assert!(!live.join("layers/base/files/Gone.arc").exists(), "a file the update no longer has");
+        assert!(live.join(".cooked/code/1-0").is_file(), "the game's own files stay");
+        assert!(!waiting.exists(), "nothing waits for the next start");
+    }
+
 
     /// An id `build` refuses is said as check says it (L206), naming the mod's folder and the id.
     #[test]

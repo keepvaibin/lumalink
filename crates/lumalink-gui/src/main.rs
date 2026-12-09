@@ -505,7 +505,7 @@ fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, served: &std::col
     };
     let refused: std::cell::RefCell<Vec<Line>> = Default::default();
     let mut install = |folder: &Path| -> anyhow::Result<Option<String>> {
-        Ok(match jobs::install(folder, inputs, found, &[])? {
+        Ok(match jobs::install_for_reload(folder, inputs, found, &[])? {
             Install::Imported { .. } => None,
             Install::NotImported { why, .. } => Some(why),
             Install::NotPacked(r, outcome) => {

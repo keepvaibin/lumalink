@@ -119,11 +119,20 @@ fn installed() -> Option<lumalink_core::installed::Installed> {
     found
 }
 
+/// Why `run` and `test` can't use the installed game, as the command line says it: with no Nebula installed, it
+/// names --bin too, the way to a Nebula folder of the person's own (MODQA-043).
+fn link_refusal() -> Option<String> {
+    match &session().link {
+        lumalink_core::installed::GameLink::NotInstalled { required_nebula, .. } => Some(say!("LumaLink.Link.NoneBin", needed = required_nebula)),
+        link => link.refusal(),
+    }
+}
+
 /// The installed game for `run` and `test`; when it is not ready for the target, why, said on stderr (exit 1).
 fn installed_or_say() -> Option<lumalink_core::installed::Installed> {
     let found = installed();
     if found.is_none() {
-        if let Some(why) = session().link.refusal() {
+        if let Some(why) = link_refusal() {
             eprintln!("{why}");
         }
     }
@@ -844,7 +853,7 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
     println!("{}", dev::playing(&id, &served));
     let mut watch = dev::Watch::new(path, &id, &mods, game).serving(&served);
     let mut install = |folder: &Path| -> Result<Option<String>> {
-        Ok(match jobs::install(folder, &inputs, &found, game_args)? {
+        Ok(match jobs::install_for_reload(folder, &inputs, &found, game_args)? {
             Install::Imported { .. } => None,
             Install::NotImported { why, .. } => Some(why),
             Install::NotPacked(report, _) | Install::Refused(report) => {
@@ -1071,7 +1080,7 @@ fn test(folder: &Path, bin: Option<PathBuf>, runner: Option<PathBuf>, python: Op
             // Without a build folder the tests run in the installed Nebula: one of another version (or none) is never
             // started, and the refusal says what still works and what to do.
             None => {
-                eprintln!("{}", session().link.refusal().unwrap_or_else(|| say!("LumaLink.Test.NoBin")));
+                eprintln!("{}", link_refusal().unwrap_or_else(|| say!("LumaLink.Test.NoBin")));
                 return Ok(ExitCode::from(1));
             }
         },
