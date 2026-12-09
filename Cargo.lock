@@ -2252,6 +2252,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sevenz-rust2",
+ "sha2",
  "tempfile",
  "walkdir",
  "windows-sys 0.61.2",

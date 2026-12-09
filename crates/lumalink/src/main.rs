@@ -224,6 +224,46 @@ enum Command {
         #[arg(long = "self", value_name = "FILE")]
         self_description: Option<PathBuf>,
     },
+    /// Write a modpack folder (pack.json, its mods' .luma files under mods/, media/) as a .lumas, after the game's
+    /// pack check passes it as written.
+    PackModpack {
+        /// The modpack folder.
+        folder: PathBuf,
+        /// The .lumas to write. Default: `<id>-<version>.lumas` beside the folder.
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
+        #[command(flatten)]
+        inputs: Inputs,
+    },
+    /// The player's mod profiles in Nebula: `list` them (the default), or `export` one as a .lumas.
+    Profile {
+        /// list or export.
+        #[arg(value_name = "ACTION", value_parser = ["list", "export"])]
+        action: Option<String>,
+        /// export: the profile, by its name. Default: the active one.
+        #[arg(value_name = "NAME")]
+        profile: Option<String>,
+        /// export: the .lumas to write. Default: `<id>-<version>.lumas` here.
+        #[arg(long, short, value_name = "FILE")]
+        output: Option<PathBuf>,
+        /// export: the modpack's id.
+        #[arg(long)]
+        id: Option<String>,
+        /// export: the modpack's name. Default: the profile's.
+        #[arg(long)]
+        name: Option<String>,
+        /// export: one line on what the modpack holds.
+        #[arg(long, value_name = "TEXT")]
+        summary: Option<String>,
+        /// export: who made it (repeat for several).
+        #[arg(long = "author", value_name = "AUTHOR")]
+        authors: Vec<String>,
+        /// export: the modpack's version.
+        #[arg(long = "pack-version", value_name = "VERSION", default_value = "1.0.0")]
+        pack_version: String,
+        #[command(flatten)]
+        inputs: Inputs,
+    },
     /// Say what a validator code (L203, or 203) means, in a language.
     Explain { code: String },
     /// Check that a .luma is exactly what its folder packs to.
@@ -559,6 +599,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
     match cli.command {
         Command::New { folder, id, name, summary, authors } => new_mod(&folder, &id, &name, &summary, &authors),
+        Command::Check { path, inputs, json } if lumalink_core::modpack::is_modpack(&path) => {
+            let report = lumalink_core::modpack::check(&path, &inputs.resolved())?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&lumalink_core::modpack::report_json(&report))?);
+            } else {
+                lumalink_core::modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
+            }
+            Ok(if report.passed() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+        }
         Command::Check { path, inputs, json } => {
             let report = validate(&path, &inputs)?;
             // Code checked against one game and built against another fails in ways (L505) that do not say so.
@@ -579,6 +628,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::List { what, filter, game, self_description } => list(&what, game.as_deref(), self_description.as_deref(), filter.as_deref()),
         Command::Extract { from, names, output, game, self_description } => extract(&from, &names, &output, game.as_deref(), self_description.as_deref()),
         Command::Explain { code } => explain(&code),
+        Command::PackModpack { folder, output, inputs } => pack_modpack(&folder, output, &inputs),
+        Command::Profile { action, profile, output, id, name, summary, authors, pack_version, inputs } => {
+            let about = match (id, summary) {
+                (Some(id), Some(summary)) if !authors.is_empty() => Some(lumalink_core::modpack::About { id, name, version: pack_version, summary, authors }),
+                _ => None,
+            };
+            profile_command(action.as_deref().unwrap_or("list"), profile.as_deref(), output, about, &inputs)
+        }
+        Command::Verify { luma, source } if lumalink_core::modpack::is_modpack(&luma) => {
+            if lumalink_core::modpack::verify(&luma, &source)? {
+                let bytes = std::fs::metadata(&luma).map(|m| m.len()).unwrap_or(0);
+                println!("{}", say!("LumaLink.Verify.Same", luma = luma.display(), folder = source.display(), bytes = bytes));
+                Ok(ExitCode::SUCCESS)
+            } else {
+                println!("{}", say!("LumaLink.Verify.Not", luma = luma.display(), folder = source.display()));
+                Ok(ExitCode::from(1))
+            }
+        }
         Command::Verify { luma, source } => verify(&luma, &source),
         Command::Build { folder, names, sdk, clang, work, platforms, mods, no_installed } => {
             let names = if no_installed { names.with_context(|| session().no_names())? } else { names_or_installed(names)? };
@@ -1200,6 +1267,56 @@ fn pack(folder: &Path, output: Option<PathBuf>, inputs: &Inputs) -> Result<ExitC
     print_pack(&report, outcome)
 }
 
+/// `lumalink pack-modpack`: a modpack folder written as a .lumas once the pack check passes it.
+fn pack_modpack(folder: &Path, output: Option<PathBuf>, inputs: &Inputs) -> Result<ExitCode> {
+    let (report, packed) = lumalink_core::modpack::pack_modpack(folder, output, &inputs.resolved())?;
+    lumalink_core::modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
+    match packed {
+        Some(p) => {
+            println!("{}", say!("LumaLink.Modpack.Packed", file = p.file.display(), members = p.members, bytes = p.bytes));
+            Ok(ExitCode::SUCCESS)
+        }
+        None => {
+            println!("{}", say!("LumaLink.Modpack.NotPacked"));
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+/// `lumalink profile`: the player's mod profiles listed, or one exported as a .lumas.
+fn profile_command(action: &str, profile: Option<&str>, output: Option<PathBuf>, about: Option<lumalink_core::modpack::About>, inputs: &Inputs) -> Result<ExitCode> {
+    use lumalink_core::modpack;
+    let data = lumalink_core::installed::data_folder().with_context(|| say!("LumaLink.Update.NoFolder"))?;
+    match action {
+        "export" => {
+            let about = about.with_context(|| say!("LumaLink.Profile.NeedsAbout"))?;
+            let output = output.unwrap_or_else(|| PathBuf::from(format!("{}-{}.{}", about.id, about.version, modpack::ENDING)));
+            let (report, packed) = modpack::export_profile(&data, profile, &about, &output, &inputs.resolved())?;
+            modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
+            match packed {
+                Some(p) => {
+                    println!("{}", say!("LumaLink.Modpack.Packed", file = p.file.display(), members = p.members, bytes = p.bytes));
+                    Ok(ExitCode::SUCCESS)
+                }
+                None => {
+                    println!("{}", say!("LumaLink.Modpack.NotPacked"));
+                    Ok(ExitCode::from(1))
+                }
+            }
+        }
+        _ => {
+            if profile.is_some() {
+                bail!(say!("LumaLink.Target.NoValue"));
+            }
+            for row in modpack::profiles(&data)? {
+                let mark = if row.active { "*" } else { " " };
+                println!("{mark} {}", say!("LumaLink.Profile.Entry", name = row.name, on = row.on));
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
 /// A pack's report and what came of it, with the exit status.
 fn print_pack(report: &Report, outcome: PackOutcome) -> Result<ExitCode> {
     print_report(report);
@@ -1253,6 +1370,24 @@ fn list(what: &str, game: Option<&Path>, self_description: Option<&Path>, filter
     let Some(game) = game else {
         if filter.is_some() {
             bail!(say!("LumaLink.FilterForGame"));
+        }
+        // A modpack: its entries, then its members as its pack.json and the pack check read them.
+        if lumalink_core::modpack::is_modpack(Path::new(what)) && Path::new(what).is_file() {
+            let report = lumalink_core::modpack::check(Path::new(what), &jobs::Inputs::none())?;
+            let Ok(entries) = lumalink_core::luma_file::list(Path::new(what)) else {
+                lumalink_core::modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
+                return Ok(ExitCode::from(1));
+            };
+            let (stored, deflate) = (say!("LumaLink.Method.Stored"), say!("LumaLink.Method.Deflate"));
+            let width = stored.chars().count().max(deflate.chars().count());
+            for e in entries {
+                println!("{:>12} {:>12} {:<width$} {}", e.unpacked, e.packed, if e.stored { &stored } else { &deflate }, e.name);
+            }
+            for m in &report.members {
+                let place = m.file.clone().or_else(|| m.url.clone()).unwrap_or_default();
+                println!("{}", say!("LumaLink.Modpack.Member", id = m.id, version = m.version, place = place));
+            }
+            return Ok(if report.passed() { ExitCode::SUCCESS } else { ExitCode::from(1) });
         }
         let (entries, damaged) = match jobs::list_luma(Path::new(what))? {
             LumaList::Entries { entries, damaged } => (entries, damaged),

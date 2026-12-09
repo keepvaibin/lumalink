@@ -128,39 +128,69 @@ pub fn validate(path: &Path, inputs: &Inputs) -> Result<Report> {
 
 /// `validate` on `path` standing for the mod at `mod_path`: the written .luma of a folder is that folder's mod, so the
 /// folder, when it sits in the mod folder, is not another installed mod.
-fn validate_as(path: &Path, mod_path: &Path, inputs: &Inputs) -> Result<Report> {
-    for p in &inputs.platforms {
-        if !luma_validate::PLATFORMS.contains(&p.as_str()) {
-            bail!(say!("LumaLink.UnknownPlatform", value = p, list = luma_validate::PLATFORMS.join(", ")));
+/// What the validator checks a mod against, read from `inputs`: the self-description and the game files, each when
+/// given, the Nebula release always, and the platforms.
+pub(crate) struct Checked {
+    names: Option<Names>,
+    store: Option<PakStore>,
+    nebula: luma_validate::semver::Version,
+    platforms: Vec<&'static str>,
+}
+
+impl Checked {
+    pub(crate) fn read(inputs: &Inputs) -> Result<Checked> {
+        let mut platforms = Vec::new();
+        for p in &inputs.platforms {
+            match luma_validate::PLATFORMS.iter().find(|known| **known == p.as_str()) {
+                Some(known) => platforms.push(*known),
+                None => bail!(say!("LumaLink.UnknownPlatform", value = p, list = luma_validate::PLATFORMS.join(", "))),
+            }
+        }
+        if platforms.is_empty() {
+            platforms = luma_validate::PLATFORMS.to_vec();
+        }
+        let names = match &inputs.names {
+            Some(folder) => Some(Names::from_rows_folder(folder, 1).map_err(|e| rows_error(folder, e))?),
+            None => None,
+        };
+        let store = match &inputs.game {
+            Some(pak) => {
+                // Its header first, in the player's language: a store that is not one, or of another version, by name.
+                let mut file = std::fs::File::open(pak).with_context(|| say!("LumaLink.CannotRead", path = pak.display()))?;
+                crate::game_store::header(&mut file, pak)?;
+                Some(PakStore::open(pak).with_context(|| say!("LumaLink.Store.Not", path = pak.display()))?)
+            }
+            None => None,
+        };
+        // The Nebula release is always known (the chosen target's, else this LumaLink's own), so a mod's `nebula`
+        // range (L803) is checked with no game files; every other rule reads the self-description, the store or the
+        // region, each absent until given.
+        let nebula = luma_validate::semver::Version::parse(&inputs.nebula.clone().unwrap_or_else(|| crate::targets::RELEASE.to_string())).expect("a version");
+        Ok(Checked { names, store, nebula, platforms })
+    }
+
+    pub(crate) fn game(&self) -> luma_validate::Game<'_> {
+        luma_validate::Game {
+            nebula: self.nebula.clone(),
+            // The game the mod is checked against: its program, when the store says it.
+            region: self.store.as_ref().map(PakStore::game_id),
+            extra_languages: &[],
+            // LumaLink checks for every device: no device's features narrow it.
+            device_features: None,
+            names: self.names.as_ref(),
+            store: self.store.as_ref().map(|s| s as &dyn luma_validate::Store),
         }
     }
-    let names = match &inputs.names {
-        Some(folder) => Some(Names::from_rows_folder(folder, 1).map_err(|e| rows_error(folder, e))?),
-        None => None,
-    };
-    let store = match &inputs.game {
-        Some(pak) => {
-            // Its header first, in the player's language: a store that is not one, or of another version, by name.
-            let mut file = std::fs::File::open(pak).with_context(|| say!("LumaLink.CannotRead", path = pak.display()))?;
-            crate::game_store::header(&mut file, pak)?;
-            Some(PakStore::open(pak).with_context(|| say!("LumaLink.Store.Not", path = pak.display()))?)
-        }
-        None => None,
-    };
-    // The Nebula release is always known (the one this LumaLink is made for), so a mod's `nebula` range (L803) is
-    // checked with no game files; every other rule reads the self-description, the store or the region, each absent
-    // until given.
-    let game = Some(luma_validate::Game {
-        nebula: luma_validate::semver::Version::parse(&inputs.nebula.clone().unwrap_or_else(|| crate::targets::RELEASE.to_string())).expect("a version"),
-        // The game the mod is checked against: its program, when the store says it.
-        region: store.as_ref().map(PakStore::game_id),
-        extra_languages: &[],
-        // LumaLink checks for every device: no device's features narrow it.
-        device_features: None,
-        names: names.as_ref(),
-        store: store.as_ref().map(|s| s as &dyn luma_validate::Store),
-    });
-    let platforms: Vec<&str> = if inputs.platforms.is_empty() { luma_validate::PLATFORMS.to_vec() } else { inputs.platforms.iter().map(String::as_str).collect() };
+
+    pub(crate) fn platforms(&self) -> &[&'static str] {
+        &self.platforms
+    }
+}
+
+fn validate_as(path: &Path, mod_path: &Path, inputs: &Inputs) -> Result<Report> {
+    let checked = Checked::read(inputs)?;
+    let game = Some(checked.game());
+    let platforms = checked.platforms();
     let source = if path.is_dir() {
         luma_validate::Source::Folder(path)
     } else if path.is_file() {
@@ -172,7 +202,7 @@ fn validate_as(path: &Path, mod_path: &Path, inputs: &Inputs) -> Result<Report> 
         Some(folder) => mod_folder(folder, mod_path)?,
         None => needed_mods(mod_path, inputs),
     };
-    let mut report = luma_validate::validate(&luma_validate::Input { source, game: game.as_ref(), installed: &others, platforms: &platforms, options: None, position: None });
+    let mut report = luma_validate::validate(&luma_validate::Input { source, game: game.as_ref(), installed: &others, platforms, options: None, position: None });
     if inputs.mods.is_none() {
         // With no mod folder a need cannot be found: L800's "missing" is not checked, not an error of the mod.
         let missing = |f: &Finding| f.code == 800 && f.args.iter().any(|(name, value)| *name == "found" && matches!(value, luma_validate::Arg::Phrase(p) if *p == "Need.Missing"));

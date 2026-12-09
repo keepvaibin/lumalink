@@ -26,6 +26,7 @@ pub mod object_table;
 pub mod layout;
 pub mod lsp;
 pub mod luma_file;
+pub mod modpack;
 pub mod messages;
 pub mod numbers_code;
 pub mod plan;
