@@ -80,6 +80,17 @@ impl Installed {
         crate::targets::Manifest::read(&self.self_description()?.join(crate::targets::MANIFEST)).ok()
     }
 
+    /// The installed version serves Dev Mode (its luma/capabilities.json says `"dev_mode": true`, CONTRACT-M1-M2 2.2):
+    /// it takes a session (`dev::Session`). An older one ends its start on the session's options, so it is never given them.
+    pub fn dev_mode(&self) -> bool {
+        let Some(luma) = self.self_description() else { return false };
+        let file = self.target().and_then(|t| t.capabilities_file).unwrap_or_else(|| "capabilities.json".into());
+        std::fs::read_to_string(luma.join(file))
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .is_some_and(|v| v.get("dev_mode") == Some(&serde_json::Value::Bool(true)))
+    }
+
     /// The importer of the version that runs, when it is there.
     pub fn importer(&self) -> Option<PathBuf> {
         let exe = self.version.as_ref()?.join(IMPORTER);
@@ -363,6 +374,25 @@ mod tests {
         assert!(link(1).ready().is_some() && link(2).ready().is_some(), "the target's additions or more");
         assert!(link(3).ready().is_none(), "fewer additions than the target's");
         assert!(matches!(link(3), GameLink::VersionMismatch { .. }));
+    }
+
+    #[test]
+    fn dev_mode_is_what_the_installs_capabilities_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, root) = (dir.path().join("data"), dir.path().join("root"));
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        std::fs::write(root.join("content").join("game.pak"), nebula_import::cook::store::MAGIC).unwrap();
+        let luma = root.join("versions").join("2.0.0").join("luma");
+        std::fs::create_dir_all(&luma).unwrap();
+        std::fs::write(root.join("current.json"), r#"{"version":"2.0.0","previous":null}"#).unwrap();
+        let found = || Installed::find_in(&data, None, &root).unwrap();
+        assert!(!found().dev_mode(), "no capabilities.json: an older Nebula");
+        std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": false}"#).unwrap();
+        assert!(!found().dev_mode());
+        std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": "yes"}"#).unwrap();
+        assert!(!found().dev_mode());
+        std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": true}"#).unwrap();
+        assert!(found().dev_mode());
     }
 
     /// The registry read returns what the Nebula Setup records, or none.

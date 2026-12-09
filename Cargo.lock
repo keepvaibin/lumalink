@@ -2243,6 +2243,7 @@ dependencies = [
  "anyhow",
  "crc32fast",
  "encoding_rs",
+ "getrandom 0.3.4",
  "luma-validate",
  "lumascript",
  "lzma-rs",

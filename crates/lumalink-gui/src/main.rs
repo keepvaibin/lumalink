@@ -261,21 +261,51 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                 Install::Refused(r) => return Ok((report(&r, root), None)),
             };
             if play {
-                // A mod folder with code plays in dev mode: each change of its source is built and reloaded in the game
-                // (lumalink_core::dev) until the game is closed.
+                // A mod folder plays in dev mode (lumalink_core::dev) until the game is closed: with a Nebula that has
+                // Dev Mode, in a session on saves of its own with the target's dev toolkit, each change reloaded by kind;
+                // with an older one, a folder with code, each change of its code.
+                use lumalink_core::dev;
                 let coded = path.is_dir() && jobs::has_source(path);
-                let dev = if coded { id } else { None };
-                if coded && dev.is_none() {
+                let dev_mode = path.is_dir() && found.dev_mode();
+                let dev = if coded || dev_mode { id } else { None };
+                if (coded || dev_mode) && dev.is_none() {
                     lines.push(Line::words(say!("LumaLink.Run.NoDevId"), AMBER));
                 }
-                let args: Vec<std::ffi::OsString> = dev.iter().flat_map(|id| ["--mod-dev".into(), id.into()]).collect();
+                let mut args: Vec<std::ffi::OsString> = dev.iter().flat_map(|id| ["--mod-dev".into(), id.into()]).collect();
+                let mut dev_session = None;
+                if let Some(id) = &dev {
+                    if dev_mode {
+                        let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], ..dev::Plan::default() };
+                        if let Some(kit) = session.target.folder.as_deref().and_then(dev::toolkit) {
+                            lines.push(Line::words(say!("LumaLink.Run.Toolkit", file = kit.display()), SOFT));
+                            plan.mandatory.push(kit);
+                        }
+                        let written = dev::Session::write(&dev::sessions_folder(), &plan)?;
+                        args.extend(written.args());
+                        dev_session = Some(written);
+                    } else {
+                        lines.push(Line::words(say!("LumaLink.Run.NoDevMode"), AMBER));
+                    }
+                }
                 let pak = inputs.game.clone().unwrap_or_else(|| found.pak.clone());
-                let (program, game) = jobs::start_game(found, &pak, &args)?;
+                let (program, mut game) = jobs::start_game(found, &pak, &args)?;
                 lines.push(Line::words(say!("LumaLink.Run.Started", program = program.display()), GREEN));
                 if let Some(id) = dev {
-                    lines.push(Line::words(say!("LumaLink.Run.DevMode", id = id), SOFT));
+                    let mut code_only = !dev_mode;
+                    if let Some(written) = dev_session {
+                        more(std::mem::take(&mut lines));
+                        if written.wait(&mut game, dev::TAKE_WITHIN) == dev::Took::Taken {
+                            lines.push(Line::words(say!("LumaLink.Run.DevSession.isolated"), GREEN));
+                        } else {
+                            lines.push(Line::words(say!("LumaLink.Run.DevSessionOff"), AMBER));
+                            code_only = true;
+                        }
+                        written.end();
+                    }
+                    let says = if code_only { say!("LumaLink.Run.DevMode", id = id) } else { say!("LumaLink.Run.DevModeFiles", id = id) };
+                    lines.push(Line::words(says, SOFT));
                     more(std::mem::take(&mut lines));
-                    watch(path, &id, &mods, game, inputs, session, more)?;
+                    watch(path, &id, &mods, game, code_only, inputs, session, more)?;
                 }
             }
             (lines, None)
@@ -450,11 +480,13 @@ fn build_lines(folder: &Path, session: &Session) -> anyhow::Result<(Vec<Line>, b
 }
 
 /// Dev mode in the window: the folder watched until the game is closed, each thing seen sent as lines.
-fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<()> {
-    use lumalink_core::dev::{Event, Watch};
+#[allow(clippy::too_many_arguments)]
+fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, code_only: bool, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<()> {
+    use lumalink_core::dev::{Event, Kind, Watch};
     let root = Some(path);
     let Some(found) = session.installed() else { return Ok(()) };
-    let mut watch = Watch::new(path, id, mods, game);
+    let watch = Watch::new(path, id, mods, game);
+    let mut watch = if code_only { watch.code_only() } else { watch };
     let mut build = |folder: &Path| -> anyhow::Result<(Vec<jobs::BuildLine>, bool)> {
         let Some(names) = session.names() else {
             return Ok((vec![jobs::BuildLine { text: session.no_names(), error: true, to_stderr: true }], false));
@@ -494,8 +526,18 @@ fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, inputs: &Inputs, 
                     lines.append(&mut refused.borrow_mut());
                     lines.push(Line::words(say!("LumaLink.Run.NotReloaded", why = why), RED));
                 }
-                Event::Asked(n) => lines.push(Line::words(say!("LumaLink.Run.Asked", n = n), SOFT)),
-                Event::Reloaded(answer) if answer.ok => lines.push(Line::words(say!("LumaLink.Run.Reloaded"), GREEN)),
+                Event::Asked { n, kind: Kind::Code, .. } => lines.push(Line::words(say!("LumaLink.Run.Asked", n = n), SOFT)),
+                Event::Asked { n, kind, paths } => lines.push(Line::words(say!("LumaLink.Run.AskedFiles", kind = kind.words(), count = paths, n = n), SOFT)),
+                Event::Reloaded(answer) if answer.ok && answer.kind == Kind::Code => lines.push(Line::words(say!("LumaLink.Run.Reloaded"), GREEN)),
+                Event::Reloaded(answer) if answer.ok => {
+                    lines.push(Line::words(say!("LumaLink.Run.ReloadedKind", kind = answer.kind.words(), count = answer.count, ms = answer.ms), GREEN));
+                    if !answer.why.is_empty() {
+                        lines.push(Line::words(answer.why.clone(), SOFT));
+                    }
+                    if answer.restart {
+                        lines.push(Line::words(say!("LumaLink.Run.Restart"), AMBER));
+                    }
+                }
                 Event::Reloaded(answer) => lines.push(Line::words(say!("LumaLink.Run.NotReloaded", why = answer.why), RED)),
                 Event::ContentChanged => lines.push(Line::words(say!("LumaLink.Run.ContentLater"), AMBER)),
                 Event::GameEnded => lines.push(Line::words(say!("LumaLink.Run.GameEnded"), SOFT)),

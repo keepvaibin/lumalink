@@ -25,6 +25,7 @@ lzma-rs.workspace = true
 crc32fast.workspace = true
 tempfile.workspace = true
 sha2 = "0.10"
+getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 # run's game started hidden when LumaLink was (jobs::start): STARTUPINFO and CreateProcessW. Updates (update.rs):

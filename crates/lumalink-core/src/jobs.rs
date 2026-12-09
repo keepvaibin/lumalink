@@ -486,6 +486,12 @@ enum GameProcess {
 }
 
 impl Game {
+    /// A started process as a game (the tests' stand-in for one).
+    #[cfg(test)]
+    pub(crate) fn of_child(child: std::process::Child) -> Game {
+        Game(GameProcess::Child(child))
+    }
+
     /// It has ended (or cannot be asked any more).
     pub fn ended(&mut self) -> bool {
         match &mut self.0 {

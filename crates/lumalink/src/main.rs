@@ -309,6 +309,12 @@ enum Command {
     Run {
         /// A mod folder or a .luma file.
         path: PathBuf,
+        /// Dev Mode's saves: isolated (the default), main or preset:120stars.
+        #[arg(long, value_name = "MODE", value_parser = ["isolated", "main", "preset:120stars"])]
+        dev_save: Option<String>,
+        /// Dev Mode without the dev toolkit.
+        #[arg(long)]
+        no_toolkit: bool,
         #[command(flatten)]
         inputs: Inputs,
         /// Arguments for the game after --, as its command line takes them (--seconds, --settings, --data...).
@@ -651,7 +657,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let names = if no_installed { names.with_context(|| session().no_names())? } else { names_or_installed(names)? };
             build(&folder, &names, sdk, clang, work, &platforms, &jobs::NeedsFrom { mods, no_installed })
         }
-        Command::Run { path, inputs, args } => run_game(&path, &inputs, &args),
+        Command::Run { path, dev_save, no_toolkit, inputs, args } => {
+            let saves = dev_save.as_deref().and_then(lumalink_core::dev::Saves::named).unwrap_or_default();
+            run_game(&path, saves, no_toolkit, &inputs, &args)
+        }
         Command::Test { folder, bin, runner, python, work, lock, renderer, game } => test(&folder, bin, runner, python, work, lock, renderer, game),
         Command::Format { paths, check } => format(&paths, check),
         Command::Add(args) => add(*args),
@@ -725,13 +734,17 @@ fn update_lumalink(check: bool, setting: Option<&str>) -> Result<ExitCode> {
 }
 
 /// The installed game started with the mod at `path` (a folder, packed first as `pack` packs it, or a
-/// .luma), imported into the game's mods by the game's own mod tool (`jobs::install`).
-fn run_game(path: &Path, inputs: &Inputs, game_args: &[OsString]) -> Result<ExitCode> {
+/// .luma), imported into the game's mods by the game's own mod tool (`jobs::install`). A folder plays in dev mode: with
+/// a Nebula that has Dev Mode, in a session (`dev::Session`) on `saves`, with the target's dev toolkit unless
+/// `no_toolkit`, each change reloaded by kind; with an older one, a folder with code, each change of its code reloaded.
+fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inputs: &Inputs, game_args: &[OsString]) -> Result<ExitCode> {
+    use lumalink_core::dev;
     // Playing needs a Nebula the target is for: one of another version (or none) is never started.
     let Some(found) = installed_or_say() else { return Ok(ExitCode::from(1)) };
     let inputs = inputs.resolved();
-    // A mod folder with code is built first, and played in dev mode (reload.md 5).
+    // A mod folder with code is built first (reload.md 5).
     let coded = path.is_dir() && jobs::has_source(path);
+    let dev_mode = path.is_dir() && found.dev_mode();
     let names = found.self_description().or_else(|| session().names());
     let build = |folder: &Path| -> Result<(Vec<jobs::BuildLine>, bool)> {
         let names = names.as_deref().with_context(|| session().no_names())?;
@@ -770,19 +783,47 @@ fn run_game(path: &Path, inputs: &Inputs, game_args: &[OsString]) -> Result<Exit
         }
     };
     let pak = inputs.game.clone().unwrap_or_else(|| found.pak.clone());
-    let dev = if coded { id.clone() } else { None };
-    if coded && dev.is_none() {
+    let dev = if coded || dev_mode { id.clone() } else { None };
+    if (coded || dev_mode) && dev.is_none() {
         println!("{}", say!("LumaLink.Run.NoDevId"));
     }
     let mut args = game_args.to_vec();
+    let mut dev_session = None;
     if let Some(id) = &dev {
+        // Named on its own too: a session the game refuses leaves the reload of code as before.
         args.extend(["--mod-dev".into(), id.into()]);
+        if dev_mode {
+            let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], saves, mandatory: vec![] };
+            if !no_toolkit {
+                if let Some(kit) = session().target.folder.as_deref().and_then(dev::toolkit) {
+                    println!("{}", say!("LumaLink.Run.Toolkit", file = kit.display()));
+                    plan.mandatory.push(kit);
+                }
+            }
+            let written = dev::Session::write(&dev::sessions_folder(), &plan)?;
+            args.extend(written.args());
+            dev_session = Some(written);
+        } else {
+            println!("{}", say!("LumaLink.Run.NoDevMode"));
+        }
     }
-    let (program, game) = jobs::start_game(&found, &pak, &args)?;
+    let (program, mut game) = jobs::start_game(&found, &pak, &args)?;
     println!("{}", say!("LumaLink.Run.Started", program = program.display()));
     let Some(id) = dev else { return Ok(ExitCode::SUCCESS) };
-    println!("{}", say!("LumaLink.Run.DevMode", id = id));
-    let mut watch = lumalink_core::dev::Watch::new(path, &id, &mods, game);
+    let mut code_only = !dev_mode;
+    if let Some(written) = dev_session {
+        match written.wait(&mut game, dev::TAKE_WITHIN) {
+            dev::Took::Taken => println!("{}", dev_session_line(saves)),
+            _ => {
+                eprintln!("{}", say!("LumaLink.Run.DevSessionOff"));
+                code_only = true;
+            }
+        }
+        written.end();
+    }
+    println!("{}", if code_only { say!("LumaLink.Run.DevMode", id = id) } else { say!("LumaLink.Run.DevModeFiles", id = id) });
+    let watch = dev::Watch::new(path, &id, &mods, game);
+    let mut watch = if code_only { watch.code_only() } else { watch };
     let mut install = |folder: &Path| -> Result<Option<String>> {
         Ok(match jobs::install(folder, &inputs, &found, game_args)? {
             Install::Imported { .. } => None,
@@ -803,15 +844,35 @@ fn run_game(path: &Path, inputs: &Inputs, game_args: &[OsString]) -> Result<Exit
     Ok(ExitCode::SUCCESS)
 }
 
+/// The line that says Dev Mode took its session, on which saves.
+fn dev_session_line(saves: lumalink_core::dev::Saves) -> String {
+    use lumalink_core::dev::Saves;
+    match saves {
+        Saves::Isolated => say!("LumaLink.Run.DevSession.isolated"),
+        Saves::Main => say!("LumaLink.Run.DevSession.main"),
+        Saves::Preset120 => say!("LumaLink.Run.DevSession.preset"),
+    }
+}
+
 /// One thing dev mode saw, said (`lumalink run`).
 fn dev_event(event: &lumalink_core::dev::Event, print_lines: &dyn Fn(&[jobs::BuildLine])) {
-    use lumalink_core::dev::Event;
+    use lumalink_core::dev::{Event, Kind};
     match event {
         Event::Building => println!("{}", say!("LumaLink.Run.Building")),
         Event::Built { lines, .. } => print_lines(lines),
         Event::NotInstalled(why) => eprintln!("{}", say!("LumaLink.Run.NotReloaded", why = why)),
-        Event::Asked(n) => println!("{}", say!("LumaLink.Run.Asked", n = n)),
-        Event::Reloaded(answer) if answer.ok => println!("{}", say!("LumaLink.Run.Reloaded")),
+        Event::Asked { n, kind: Kind::Code, .. } => println!("{}", say!("LumaLink.Run.Asked", n = n)),
+        Event::Asked { n, kind, paths } => println!("{}", say!("LumaLink.Run.AskedFiles", kind = kind.words(), count = paths, n = n)),
+        Event::Reloaded(answer) if answer.ok && answer.kind == Kind::Code => println!("{}", say!("LumaLink.Run.Reloaded")),
+        Event::Reloaded(answer) if answer.ok => {
+            println!("{}", say!("LumaLink.Run.ReloadedKind", kind = answer.kind.words(), count = answer.count, ms = answer.ms));
+            if !answer.why.is_empty() {
+                println!("{}", answer.why);
+            }
+            if answer.restart {
+                println!("{}", say!("LumaLink.Run.Restart"));
+            }
+        }
         Event::Reloaded(answer) => eprintln!("{}", say!("LumaLink.Run.NotReloaded", why = answer.why)),
         Event::ContentChanged => println!("{}", say!("LumaLink.Run.ContentLater")),
         Event::GameEnded => println!("{}", say!("LumaLink.Run.GameEnded")),
