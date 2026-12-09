@@ -1,6 +1,7 @@
 //! The explorer: the player's game by kind (galaxies, tables, models, messages, sounds, files), narrowed as a search
 //! is typed, each thing with the name a mod uses for it. Opened from a mod folder's screen, a table can be patched in
-//! that mod (`lumalink add patch`). Each kind is read once, away from the window, when its tab is first shown.
+//! that mod (`lumalink add patch`). Each kind is read once, away from the window, when its tab is first shown; a chosen
+//! model's textures are read when it is chosen, and shown small.
 
 use super::*;
 use lumalink_core::explore::{self, Item as Thing, Kind as Category};
@@ -9,6 +10,15 @@ use std::collections::HashMap;
 
 /// The most rows the list holds: a search narrows the rest.
 const MOST_SHOWN: usize = 400;
+/// A model's texture is shown at most this many points on a side.
+const PICTURE_SIDE: u32 = 96;
+
+/// The chosen model's textures: being read, or each as the window's texture with its name and size.
+enum Pictures {
+    Working(Receiver<Result<Vec<explore::Picture>, String>>),
+    Ready(Vec<(String, [u32; 2], egui::TextureHandle)>),
+    Failed(String),
+}
 
 enum Loaded {
     Working(Receiver<Result<Vec<Thing>, String>>),
@@ -26,17 +36,19 @@ pub struct Explorer {
     loaded: HashMap<Category, Loaded>,
     /// What came of the last Copy or patch, and its colour.
     said: Option<(String, Color32)>,
+    /// The textures of the model named first.
+    pictures: Option<(String, Pictures)>,
 }
 
 impl Explorer {
     pub fn new(from: Option<(u64, PathBuf)>) -> Explorer {
-        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None }
+        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None, pictures: None }
     }
 
     /// Whether a kind is still being read (the debug pictures wait for it).
     #[cfg(debug_assertions)]
     pub fn busy(&self) -> bool {
-        self.loaded.values().any(|l| matches!(l, Loaded::Working(_)))
+        self.loaded.values().any(|l| matches!(l, Loaded::Working(_))) || matches!(self.pictures, Some((_, Pictures::Working(_))))
     }
 
     /// For the debug pictures: the tab (by its place), the search, and the chosen thing's name.
@@ -62,6 +74,45 @@ impl Explorer {
             }
         }
         done
+    }
+
+    /// The chosen model's textures: read away from the window when it is first chosen, then made the window's own.
+    fn pictures(&mut self, ctx: &egui::Context, model: &str, game: Option<PathBuf>) -> &Pictures {
+        if self.pictures.as_ref().is_none_or(|(name, _)| name != model) {
+            let (sender, receiver) = channel();
+            let path = model.to_string();
+            std::thread::spawn(move || {
+                let read = || -> anyhow::Result<Vec<explore::Picture>> {
+                    let Some(game) = game else { anyhow::bail!(say!("LumaLink.Explore.NoGame")) };
+                    explore::model_textures(&game, &path, PICTURE_SIDE)
+                };
+                let _ = sender.send(read().map_err(|e| format!("{e:#}")));
+            });
+            self.pictures = Some((model.to_string(), Pictures::Working(receiver)));
+        }
+        let (name, pictures) = self.pictures.as_mut().expect("set above");
+        if let Pictures::Working(receiver) = pictures {
+            match receiver.try_recv() {
+                Ok(Ok(read)) => {
+                    let made = read
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, p)| {
+                            let image = egui::ColorImage::from_rgba_unmultiplied([p.shown[0] as usize, p.shown[1] as usize], &p.rgba);
+                            // One smaller than its cell is drawn larger texel by texel, so it stays sharp.
+                            let small = p.width.max(p.height) < PICTURE_SIDE;
+                            let options = if small { egui::TextureOptions::NEAREST } else { egui::TextureOptions::LINEAR };
+                            let texture = ctx.load_texture(format!("explore-{name}-{at}"), image, options);
+                            (p.name, [p.width, p.height], texture)
+                        })
+                        .collect();
+                    *pictures = Pictures::Ready(made);
+                }
+                Ok(Err(why)) => *pictures = Pictures::Failed(why),
+                Err(_) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            }
+        }
+        pictures
     }
 
     /// Reads `kind` from `game` away from the window: table columns named from the target's self-description, and
@@ -107,6 +158,7 @@ impl App {
 
     pub(super) fn explorer_screen(&mut self, ui: &mut egui::Ui, m: &Measure) {
         let game = self.game.clone().or_else(|| self.session.game());
+        let ctx = ui.ctx().clone();
         let names = self.session.names();
         let inputs = self.inputs();
         let Some(ex) = self.explorer.as_mut() else {
@@ -117,7 +169,7 @@ impl App {
             ui.ctx().request_repaint();
         }
         if !ex.loaded.contains_key(&ex.kind) {
-            ex.start(ex.kind, game, names, text::language().to_string());
+            ex.start(ex.kind, game.clone(), names, text::language().to_string());
         }
         let area = m.area;
         let painter = ui.painter().clone();
@@ -191,6 +243,7 @@ impl App {
         // The chosen thing: its name, what it is and more, Copy, and a table's patch in the mod.
         let mut detail_ui = ui.new_child(UiBuilder::new().max_rect(detail));
         let mut patch = None;
+        let model = chosen_thing.as_ref().filter(|_| ex.kind == Category::Models).map(|t| t.name.clone());
         match &chosen_thing {
             None => {
                 detail_ui.add(Label::new(RichText::new(say!("LumaLink.Explore.Pick")).size(15.0).color(SOFT)).wrap());
@@ -200,9 +253,38 @@ impl App {
                     ui.set_width(detail.width() - 44.0);
                     ui.add(Label::new(RichText::new(&thing.name).font(chrome::bold(18.0)).color(INK)).wrap());
                     ui.add(Label::new(RichText::new(&thing.detail).size(15.0).color(SOFT)).wrap());
-                    if !thing.more.is_empty() {
+                    if !thing.more.is_empty() || model.is_some() {
                         ui.add_space(m.gap / 2.0);
-                        egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() * 0.5).max(80.0)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() - 170.0).max(PICTURE_SIDE as f32)).show(ui, |ui| {
+                            if let Some(model) = &model {
+                                ui.label(RichText::new(say!("LumaLink.Explore.Textures")).size(14.0).color(SOFT));
+                                match ex.pictures(&ctx, model, game.clone()) {
+                                    Pictures::Working(_) => {
+                                        ui.label(RichText::new(say!("LumaLink.Explore.Reading")).size(14.0).color(SOFT));
+                                    }
+                                    Pictures::Failed(why) => {
+                                        ui.add(Label::new(RichText::new(why.as_str()).size(14.0).color(RED)).wrap());
+                                    }
+                                    Pictures::Ready(made) if made.is_empty() => {
+                                        ui.label(RichText::new(say!("LumaLink.Explore.NoTextures")).size(14.0).color(SOFT));
+                                    }
+                                    Pictures::Ready(made) => {
+                                        ui.horizontal_wrapped(|ui| {
+                                            for (name, [width, height], texture) in made {
+                                                let side = PICTURE_SIDE as f32;
+                                                let size = texture.size_vec2();
+                                                let fit = size * (side / size.x.max(size.y));
+                                                let (cell, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                                                let painter = ui.painter();
+                                                chrome::checkers(painter, Rect::from_center_size(cell.center(), fit));
+                                                painter.image(texture.id(), Rect::from_center_size(cell.center(), fit), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                                                response.on_hover_text(format!("{name}\n{width} × {height}"));
+                                            }
+                                        });
+                                    }
+                                }
+                                ui.add_space(m.gap / 2.0);
+                            }
                             for line in &thing.more {
                                 ui.add(Label::new(RichText::new(line).size(14.0).color(INK)).wrap());
                             }

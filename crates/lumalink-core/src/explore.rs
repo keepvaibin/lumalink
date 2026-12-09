@@ -105,7 +105,9 @@ pub fn items(kind: Kind, store: &Path, names: &ColumnNames, language: Option<&st
             .iter()
             .map(|m| {
                 let lines = inspect::model_lines(m, true);
-                let mut item = Item::new(m.path.clone(), lines.first().cloned().unwrap_or_default());
+                // The first line is the model's path and what it has; the name already says the path.
+                let first = lines.first().map(|l| l.strip_prefix(&format!("{}: ", m.path)).unwrap_or(l).to_string()).unwrap_or_default();
+                let mut item = Item::new(m.path.clone(), first);
                 item.more = lines.into_iter().skip(1).map(|l| l.trim().to_string()).collect();
                 item
             })
@@ -145,6 +147,80 @@ fn streams(store: &Path) -> Result<Vec<String>> {
 
 /// The galaxies, by the names their messages give them (`GalaxyName_<stage>`), each with its stars
 /// (`ScenarioName_<stage><n>`) and the folder its stage is in.
+/// A model's texture, made small to show: its name and size, and its picture at most `largest` on a side (RGBA,
+/// row by row).
+pub struct Picture {
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub shown: [u32; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// The textures of the game's model `path` (a model's name as `items` gives it), each made at most `largest` on a side:
+/// each picture once, by the first name it has (a record named twice, or a name whose copies look the same). The store holds the model as Nebula cooked it: TEXR names each
+/// texture and, in its second word, where its record lies in the model.
+pub fn model_textures(store: &Path, path: &str, largest: u32) -> Result<Vec<Picture>> {
+    use nebula_import::cook::{budget, model_write, texture};
+    use std::io::{Read, Seek, SeekFrom};
+    let files = crate::game_store::GameStore::disc_files(store)?;
+    let Some((_, position, size)) = files.iter().find(|(p, _, _)| p == path) else {
+        anyhow::bail!(say!("LumaLink.Explore.NotInGame", path = path))
+    };
+    let mut bytes = vec![0u8; usize::try_from(*size)?];
+    let mut pak = std::fs::File::open(store).map_err(|e| anyhow::anyhow!("{}: {e}", store.display()))?;
+    pak.seek(SeekFrom::Start(*position))?;
+    pak.read_exact(&mut bytes)?;
+    let _scope = budget::scope(budget::MOD_FILE);
+    let names = model_write::names(&bytes)?.textures;
+    let table = model_write::sections(&bytes)?;
+    let texr = model_write::section(&table, b"TEXR")?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for (i, name) in names.into_iter().enumerate() {
+        let word = texr.at as usize + i * texr.stride as usize + 4;
+        let Some(four) = bytes.get(word..word + 4) else { break };
+        let at = u32::from_le_bytes([four[0], four[1], four[2], four[3]]) as usize;
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some((width, height, texels)) = bytes.get(at..).and_then(texture::record_level0) else { continue };
+        let (shown, rgba) = smaller(width, height, &texels, largest);
+        // The model can hold a texture twice, each with its own record: shown once.
+        if out.iter().any(|p: &Picture| p.name == name && p.rgba == rgba) {
+            continue;
+        }
+        out.push(Picture { name, width, height, shown, rgba });
+    }
+    Ok(out)
+}
+
+/// `texels` (`width` by `height`) at most `largest` on a side, each pixel the mean of the texels it covers.
+fn smaller(width: u32, height: u32, texels: &[[u8; 4]], largest: u32) -> ([u32; 2], Vec<u8>) {
+    let scale = (width.max(height) as f32 / largest.max(1) as f32).max(1.0);
+    let w = ((width as f32 / scale).round() as u32).max(1);
+    let h = ((height as f32 / scale).round() as u32).max(1);
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        let (y0, y1) = (y * height / h, ((y + 1) * height / h).max(y * height / h + 1));
+        for x in 0..w {
+            let (x0, x1) = (x * width / w, ((x + 1) * width / w).max(x * width / w + 1));
+            let mut sum = [0u32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let t = texels[(sy * width + sx) as usize];
+                    for c in 0..4 {
+                        sum[c] += u32::from(t[c]);
+                    }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            rgba.extend(sum.iter().map(|v| ((v + n / 2) / n) as u8));
+        }
+    }
+    ([w, h], rgba)
+}
+
 fn galaxies(messages: &[(String, String)]) -> Vec<Item> {
     let words: BTreeMap<&str, &str> = messages.iter().map(|(id, w)| (id.as_str(), w.as_str())).collect();
     let mut out = Vec::new();
@@ -186,5 +262,43 @@ mod tests {
         assert!(egg.more[2].contains("A Snack"));
         assert!(egg.matches("snack egg") && !egg.matches("snack dome"));
         assert!(egg.matches("  "));
+    }
+
+    #[test]
+    fn a_texture_is_made_small_by_the_mean_of_what_each_pixel_covers() {
+        // 4 by 2: the left half black, the right half white; made at most 2 on a side, it is 2 by 1.
+        let texels: Vec<[u8; 4]> = (0..8).map(|i| if i % 4 < 2 { [0, 0, 0, 255] } else { [255, 255, 255, 255] }).collect();
+        let (shown, rgba) = smaller(4, 2, &texels, 2);
+        assert_eq!(shown, [2, 1]);
+        assert_eq!(rgba, [0, 0, 0, 255, 255, 255, 255, 255]);
+        // Each pixel of a checkerboard covers two black and two white texels: grey.
+        let board: Vec<[u8; 4]> = (0..16).map(|i: u32| if (i % 4 + i / 4).is_multiple_of(2) { [0, 0, 0, 0] } else { [255, 255, 255, 255] }).collect();
+        let (shown, rgba) = smaller(4, 4, &board, 2);
+        assert_eq!(shown, [2, 2]);
+        assert!(rgba.iter().all(|&v| v == 128), "{rgba:?}");
+        // Smaller than the largest: as it is. Long and thin: at least one pixel across.
+        assert_eq!(smaller(2, 2, &board[..4], 96).0, [2, 2]);
+        assert_eq!(smaller(512, 1, &vec![[9, 9, 9, 9]; 512], 64).0, [64, 1]);
+    }
+
+    #[test]
+    #[ignore = "needs your imported game: LUMALINK_TEST_GAME, a game.pak"]
+    fn a_models_textures_are_read_from_the_game_each_once() {
+        let game = std::path::PathBuf::from(std::env::var_os("LUMALINK_TEST_GAME").expect("LUMALINK_TEST_GAME"));
+        let toad = model_textures(&game, "ObjectData/Kinopio.arc/kinopio.bdl", 96).unwrap();
+        assert!(!toad.is_empty());
+        let mut names: Vec<&str> = toad.iter().map(|p| p.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), toad.len(), "each picture once: {names:?}");
+        for p in &toad {
+            assert!(p.shown[0] <= 96 && p.shown[1] <= 96 && p.shown[0] > 0, "{} {:?}", p.name, p.shown);
+            assert_eq!(p.rgba.len(), (p.shown[0] * p.shown[1] * 4) as usize);
+            assert!(p.rgba.as_chunks::<4>().0.iter().any(|t| t[..3] != [0, 0, 0]), "{} is not all black", p.name);
+        }
+        // Refused, not a panic: a model the game lacks, and a file that is no model.
+        let missing = model_textures(&game, "ObjectData/NoSuch.arc/nosuch.bdl", 96).err().unwrap();
+        assert!(format!("{missing:#}").contains("NoSuch"), "{missing:#}");
+        assert!(model_textures(&game, "StageData/ObjNameTable/objnametable.tbl", 96).is_err());
     }
 }

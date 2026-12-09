@@ -579,6 +579,19 @@ pub fn paint_icon(painter: &Painter, icon: Icon, centre: Pos2, size: f32, color:
 }
 
 /// A card: white, rounded, with a soft edge and shadow, for `egui::Frame`.
+/// Light and lighter squares behind a picture, so its clear parts show as clear.
+pub fn checkers(painter: &Painter, rect: Rect) {
+    const SQUARE: f32 = 8.0;
+    painter.rect_filled(rect, 0.0, Color32::from_gray(250));
+    let (across, down) = ((rect.width() / SQUARE).ceil() as i32, (rect.height() / SQUARE).ceil() as i32);
+    for y in 0..down {
+        for x in (y % 2..across).step_by(2) {
+            let min = rect.min + vec2(x as f32 * SQUARE, y as f32 * SQUARE);
+            painter.rect_filled(Rect::from_min_max(min, (min + Vec2::splat(SQUARE)).min(rect.max)), 0.0, Color32::from_gray(226));
+        }
+    }
+}
+
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 245))
