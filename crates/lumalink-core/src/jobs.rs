@@ -478,22 +478,9 @@ pub enum Install {
 pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
     let program = found.program().with_context(|| say!("LumaLink.Run.NoProgram", folder = found.version.as_ref().unwrap_or(&found.data).display()))?;
     let packed = tempfile::tempdir()?;
-    let luma = if path.is_dir() {
-        // The game imports a .luma by the id inside it; the file's own name is not read.
-        let output = packed.path().join("mod.luma");
-        let (report, outcome) = pack(path, Some(output.clone()), inputs)?;
-        if !matches!(outcome, PackOutcome::Packed { .. }) {
-            return Ok(Install::NotPacked(Box::new(report), outcome));
-        }
-        output
-    } else if path.is_file() {
-        let report = validate(path, inputs)?;
-        if !report.passed() {
-            return Ok(Install::Refused(Box::new(report)));
-        }
-        path.to_path_buf()
-    } else {
-        bail!(say!("LumaLink.NotFolderOrFile", path = path.display()));
+    let luma = match checked_luma(path, inputs, packed.path())? {
+        Ok(luma) => luma,
+        Err(not) => return Ok(not),
     };
     let pak = inputs.game.clone().unwrap_or_else(|| found.pak.clone());
     // The game's mod tool prints one JSON line: {"ok": ..., "message": ...}. Its mods are those of the data folder
@@ -513,31 +500,76 @@ pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsS
         let why = serde_json::from_str::<serde_json::Value>(&said).ok().and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string)).unwrap_or(said);
         return Ok(Install::NotImported { luma: shown, why });
     }
-    // {"folder": <the mods folder>, "results": [{"id": ...}], "ok": true}
-    let answer = serde_json::from_str::<serde_json::Value>(&said).ok();
+    // {"folder": <the mods folder>, "results": [{"id": ...}], "ok": true}. Anything else imported nothing, whatever the
+    // exit code: a game already running answers its log's "the game is already running" and exits 0 (MODQA-040).
+    let answer = tool_answer(&said);
+    if answer.is_none() {
+        return Ok(Install::NotImported { luma: shown, why: if said.is_empty() { say!("LumaLink.Run.NoAnswer") } else { said } });
+    }
     let id = answer.as_ref().and_then(|a| a.pointer("/results/0/id")).and_then(|i| i.as_str()).filter(|i| !i.is_empty()).map(str::to_string);
     let mods = answer.as_ref().and_then(|a| a.get("folder")).and_then(|f| f.as_str()).map(PathBuf::from).unwrap_or_else(|| found.data.join("mods"));
     Ok(Install::Imported { luma: shown, id, mods })
 }
 
-/// `install` for a reload in Dev Mode (CONTRACT-M1-M2 8.3: LumaLink builds into the installed mod folder before it asks
-/// the game to reload). The game's import puts the update of a mod whose folder the running game holds open aside, in
-/// `<mods>/.update-<id>`, for the next start (M-107), and says it replaced it (MODQA-040: every reload then loaded the
-/// build from before). For a reload, that update goes into the mod's folder in place, file by file.
-pub fn install_for_reload(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
-    let done = install(path, inputs, found, game_args)?;
-    if let Install::Imported { luma, id: Some(id), mods } = &done {
-        let waiting = mods.join(format!(".update-{id}"));
-        if waiting.is_dir() {
-            if let Err(error) = put_in_place(&waiting, &mods.join(id)) {
-                return Ok(Install::NotImported { luma: luma.clone(), why: say!("LumaLink.Run.NotInPlace", id = id, why = format!("{error:#}")) });
-            }
-        }
-    }
-    Ok(done)
+/// The game's mod tool's answer to an import: its last line, a JSON object with `results`; None for anything else.
+fn tool_answer(said: &str) -> Option<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(said.lines().last().unwrap_or("").trim()).ok().filter(|a| a.get("results").is_some_and(|r| r.is_array()))
 }
 
-/// The mod folder `from` (an update the game's import left waiting) written over the installed folder `to`: each file
+/// The mod at `path` checked as [`install`] checks it, as a .luma: a folder packed into `dir`, a .luma validated. Err:
+/// what to answer instead (it does not pack, or the validator refuses it).
+fn checked_luma(path: &Path, inputs: &Inputs, dir: &Path) -> Result<std::result::Result<PathBuf, Install>> {
+    if path.is_dir() {
+        // The game imports a .luma by the id inside it; the file's own name is not read.
+        let output = dir.join("mod.luma");
+        let (report, outcome) = pack(path, Some(output.clone()), inputs)?;
+        if !matches!(outcome, PackOutcome::Packed { .. }) {
+            return Ok(Err(Install::NotPacked(Box::new(report), outcome)));
+        }
+        Ok(Ok(output))
+    } else if path.is_file() {
+        let report = validate(path, inputs)?;
+        if !report.passed() {
+            return Ok(Err(Install::Refused(Box::new(report))));
+        }
+        Ok(Ok(path.to_path_buf()))
+    } else {
+        bail!(say!("LumaLink.NotFolderOrFile", path = path.display()));
+    }
+}
+
+/// The game's mods folder for these arguments: beside its settings (`--settings`, else `--data`, else the found data
+/// folder), as the game and its mod tool take it.
+fn game_mods_folder(found: &Installed, game_args: &[OsString]) -> PathBuf {
+    option_value(game_args, "--settings").or_else(|| option_value(game_args, "--data")).unwrap_or_else(|| found.data.clone()).join("mods")
+}
+
+/// `install` for a reload in Dev Mode (CONTRACT-M1-M2 8.3: LumaLink builds into the installed mod folder before it asks
+/// the game to reload). The game's mod tool imports nothing while the game runs (it answers "the game is already
+/// running"), so every reload loaded the build from before (MODQA-040). LumaLink checks the mod as an import does and
+/// writes it into the installed mod's folder itself, in place, file by file; a mod not installed yet is imported.
+pub fn install_for_reload(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
+    let packed = tempfile::tempdir()?;
+    let luma = match checked_luma(path, inputs, packed.path())? {
+        Ok(luma) => luma,
+        Err(not) => return Ok(not),
+    };
+    let manifest: serde_json::Value = serde_json::from_slice(&crate::luma_file::read_entry(&luma, "luma.json")?)?;
+    let id = manifest.get("id").and_then(|i| i.as_str()).filter(|i| !i.is_empty() && !i.contains(['/', '\\']) && *i != "." && *i != "..").map(str::to_string);
+    let mods = game_mods_folder(found, game_args);
+    let Some(id) = id.filter(|id| mods.join(id).is_dir()) else {
+        return install(path, inputs, found, game_args);
+    };
+    let shown = if path.is_dir() { path.to_path_buf() } else { luma.clone() };
+    let staged = packed.path().join("staged");
+    crate::luma_file::extract(&luma, &[], &staged)?;
+    if let Err(error) = put_in_place(&staged, &mods.join(&id)) {
+        return Ok(Install::NotImported { luma: shown, why: say!("LumaLink.Run.NotInPlace", id = id, why = format!("{error:#}")) });
+    }
+    Ok(Install::Imported { luma: shown, id: Some(id), mods })
+}
+
+/// The mod folder `from` (the new build, unpacked) written over the installed folder `to`: each file
 /// that differs, in place (a file of the folder the game holds open keeps its place); then the package's files the
 /// update no longer has, under `layers/` and `code/`, are removed. What the game keeps in the folder (names starting with
 /// a dot, such as `.cooked`) stays. `from` is removed once all of it is in place.
@@ -1494,6 +1526,42 @@ fn test_name(test: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_reload_puts_the_new_build_in_the_installed_mods_folder() {
+        // MODQA-040: the game's mod tool imports nothing while the game runs, so LumaLink puts the build in place.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("r40");
+        assert!(matches!(new_mod(&folder, "test.r40", "R40", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let found = Installed { pak: dir.path().join("game.pak"), data: dir.path().join("data"), root: None, version: None };
+        let live = dir.path().join("data").join("mods").join("test.r40");
+        // Installed as it was at the start, with the game's own files beside it.
+        let luma = dir.path().join("first.luma");
+        assert!(matches!(pack(&folder, Some(luma.clone()), &Inputs::none()).unwrap().1, PackOutcome::Packed { .. }));
+        crate::luma_file::extract(&luma, &[], &live).unwrap();
+        std::fs::create_dir_all(live.join(".cooked")).unwrap();
+        std::fs::write(live.join(".cooked").join("kept"), b"the game's").unwrap();
+        // Changed and saved: the reload's install writes it there, the game's files stay.
+        let manifest = std::fs::read_to_string(folder.join("luma.json")).unwrap().replace("\"R40\"", "\"R40 Twice\"");
+        std::fs::write(folder.join("luma.json"), manifest).unwrap();
+        let done = install_for_reload(&folder, &Inputs::none(), &found, &[]).unwrap();
+        assert!(matches!(&done, Install::Imported { id: Some(id), .. } if id == "test.r40"), "{}", match &done { Install::NotImported { why, .. } => why.clone(), _ => String::new() });
+        assert!(std::fs::read_to_string(live.join("luma.json")).unwrap().contains("R40 Twice"));
+        assert!(live.join(".cooked").join("kept").is_file());
+        // A --settings folder is where the game's mods are.
+        assert_eq!(game_mods_folder(&found, &["--settings".into(), "S".into(), "--data".into(), "D".into()]), Path::new("S").join("mods"));
+        assert_eq!(game_mods_folder(&found, &[]), dir.path().join("data").join("mods"));
+    }
+
+    #[test]
+    fn a_mod_tool_answer_that_is_not_its_json_imported_nothing() {
+        // MODQA-040: with the game running, the tool says its log's line and exits 0.
+        assert!(tool_answer("[    0.000] host: the game is already running").is_none());
+        assert!(tool_answer("").is_none());
+        assert!(tool_answer(r#"{"ok": false, "message": "no settings folder"}"#).is_none());
+        let said = "[    0.010] mods: importing\n{\"folder\": \"D:/x/mods\", \"results\": [{\"id\": \"a.b\"}], \"ok\": true}";
+        assert_eq!(tool_answer(said).unwrap().pointer("/results/0/id").and_then(|i| i.as_str()), Some("a.b"));
+    }
+
     #[test]
     fn a_fresh_nebula_gets_the_folder_its_hand_over_record_goes_in() {
         // MODQA-041: the game writes `restarted` only into a folder that is there; a fresh Nebula has no crash folder.
