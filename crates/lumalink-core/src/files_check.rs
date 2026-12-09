@@ -6,7 +6,9 @@
 //! `.luma`'s layer files and its luma.json are read from it in place as a folder (nebula-import's beside::packed), so
 //! the files a source names beside it, and the mod's id and layers a layout or a surface shader looks up, are read as
 //! from a mod folder. What the cook refuses or notes is the validator's L804 on that file, said in the player's
-//! language as every other finding. Without the game the validator leaves these rules unchecked (L302, L303), and so does this.
+//! language as every other finding. Without the game the validator leaves these rules unchecked (L302, L303), and so does
+//! this, but for the mod's sounds: a `.sound.json` in assets is cooked with the sound file beside it, which needs nothing
+//! of the game, so a sound file the game could not read is said before the mod is played.
 
 use crate::luma_file;
 use anyhow::Result;
@@ -24,7 +26,6 @@ use std::rc::Rc;
 
 /// The findings of the mod's source files at `source` (a folder or a `.luma`) against the game's store `store`.
 pub fn findings(source: &Path, store: Option<&Path>, mod_id: Option<&str>) -> Result<Vec<Finding>> {
-    let Some(store) = store else { return Ok(Vec::new()) };
     if source.is_dir() {
         return cooked_files(source, walkdir(source)?, store, mod_id);
     }
@@ -53,7 +54,7 @@ pub fn findings(source: &Path, store: Option<&Path>, mod_id: Option<&str>) -> Re
 }
 
 /// The findings of the files `names` (relative to `source`, in name order), each read through `beside`.
-fn cooked_files(source: &Path, names: Vec<String>, store: &Path, mod_id: Option<&str>) -> Result<Vec<Finding>> {
+fn cooked_files(source: &Path, names: Vec<String>, store: Option<&Path>, mod_id: Option<&str>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     let mut game: Option<PakStore> = None;
     // A wave archive follows the wave systems of the sound archive its mod brings (AudioRes/SMR.szs: its layer's, else
@@ -84,8 +85,12 @@ fn cooked_files(source: &Path, names: Vec<String>, store: &Path, mod_id: Option<
         // A patch of a stage's placement table whose rows give arguments by name: applied to the game's table as the
         // start applies it (docs/modding/content/stages.md, section 1). Not JSON, or any other fault, is the validator's.
         // A patch of a game layout: applied alone to the game's layout, as the start applies it (screens.md section 5).
+        // Without the game only a mod's sounds are cooked: every other cook reads the game's files.
+        if store.is_none() && !(place == "assets" && path.to_ascii_lowercase().ends_with(".sound.json")) {
+            continue;
+        }
         if place == "patches" {
-            let Some(table) = path.strip_suffix(".json") else { continue };
+            let (Some(table), Some(store)) = (path.strip_suffix(".json"), store) else { continue };
             let bytes = beside::read(&source.join(&name))?;
             if game.is_none() {
                 game = Some(PakStore::open(store)?);
@@ -120,8 +125,8 @@ fn cooked_files(source: &Path, names: Vec<String>, store: &Path, mod_id: Option<
         refuse::take_notes();
         let mut found = match sound {
             Some(Err(finding)) => vec![finding.clone()],
-            Some(Ok(waves)) => cooked(cook_source(&game_path, &at, &bytes, Some(store), Some(waves)))?,
-            None => cooked(cook_source(&game_path, &at, &bytes, Some(store), None))?,
+            Some(Ok(waves)) => cooked(cook_source(&game_path, &at, &bytes, store, Some(waves)))?,
+            None => cooked(cook_source(&game_path, &at, &bytes, store, None))?,
         };
         found.extend(refuse::take_notes());
         // What the cook made is the game's to record at its start, not this check's.
@@ -190,7 +195,7 @@ mod tests {
         put("layers/base/assets/Kuribo.anim.gltf", b"{}");
         put("layers/base/assets/Ball.glb", b"");
         put("layers/base/assets/Notes.bin", b"");
-        // Without the game nothing is said (the validator leaves L302 and L303 unchecked).
+        // Without the game nothing of these is said (the validator leaves L302 and L303 unchecked).
         assert!(findings(dir.path(), None, Some("walk")).unwrap().is_empty());
         let store = dir.path().join("game.pak");
         std::fs::write(&store, b"not read: the file is refused before the store is opened").unwrap();
@@ -239,6 +244,27 @@ mod tests {
         let n = out.len() as u32 - 8;
         out[4..8].copy_from_slice(&n.to_le_bytes());
         out
+    }
+
+    /// A mod's sounds are cooked with no game files too: a sound file that does not read is said on its .sound.json,
+    /// one that reads is not, and nothing else of the mod is cooked.
+    #[test]
+    fn sounds_are_cooked_without_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        put("luma.json", br#"{"layers":[{"name":"base"}]}"#);
+        put("layers/base/assets/Theme.sound.json", br#"{"kind":"effect","file":"Theme.wav","bus":"music","positioned":false,"loop":true}"#);
+        put("layers/base/assets/Theme.wav", &wav(4800));
+        put("layers/base/assets/Broken.sound.json", br#"{"kind":"effect","file":"Broken.wav"}"#);
+        put("layers/base/assets/Broken.wav", b"not a wav");
+        put("layers/base/assets/Ball.glb", b"");
+        let found = findings(dir.path(), None, Some("theme")).unwrap();
+        let said: Vec<(u16, &str)> = found.iter().map(|f| (f.code, f.file.as_str())).collect();
+        assert_eq!(said, [(804, "layers/base/assets/Broken.sound.json")], "{found:?}");
     }
 
     #[test]
