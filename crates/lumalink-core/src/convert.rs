@@ -33,6 +33,15 @@ pub struct Given {
     pub base: Option<std::path::PathBuf>,
 }
 
+/// The line that ends a conversion: what was written, and what to do next (MODQA-017: a code list that is all code
+/// to write again is not checked and packed first, but written as LumaScript).
+pub fn done_line(folder: &Path, converted: &Converted) -> String {
+    if converted.files == 0 && converted.textures == 0 && converted.code_stubs > 0 {
+        return say!("LumaLink.Convert.DoneCode", folder = folder.display(), file = crate::code_stubs::FILE);
+    }
+    say!("LumaLink.Convert.Done", folder = folder.display(), files = converted.files, textures = converted.textures)
+}
+
 /// What came of a conversion.
 #[derive(Clone, Debug, Default)]
 pub struct Converted {
@@ -551,7 +560,9 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
             None => json!({ "name": n }),
         })
         .collect();
-    if listed.is_empty() && !has_code {
+    // A code list whose codes are all to write again still gives the modder their starting points (MODQA-017).
+    let has_stubs = !plan.unknown_code.is_empty() || !plan.named_codes.is_empty();
+    if listed.is_empty() && !has_code && !has_stubs {
         // A Riivolution pack for another disc, or a texture pack of another game's names only.
         let other = plan.for_another_game.clone().or_else(|| pack.filter(|p| p.textures == 0).and_then(|p| p.other_games.keys().next().cloned()));
         if let Some(other) = other {
@@ -578,7 +589,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     let name = line(&shown, "mod");
     out.id = id_of(&name);
     // The code patches with no setting: each with its game function and a hook to start from, for the modder.
-    if let Some((text, count)) = crate::code_stubs::text(&name, &plan.unknown_code) {
+    if let Some((text, count)) = crate::code_stubs::text(&name, &plan.unknown_code, &plan.named_codes) {
         let path = building.join(crate::code_stubs::FILE);
         fs::create_dir_all(building.join("source"))?;
         fs::write(&path, text).with_context(|| say!("LumaLink.CannotMake", path = path.display()))?;

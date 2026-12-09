@@ -89,7 +89,11 @@ pub fn text(from: &str, manifest: &Value, out: &Converted, notes: &[Note]) -> St
     list(&mut text, &notes.iter().filter(|n| n.level == Level::Info).map(|n| plain(&n.text)).collect::<Vec<_>>());
 
     let _ = writeln!(text, "## {}\n", say!("LumaLink.Report.Next"));
-    let _ = writeln!(text, "{}", say!("LumaLink.Report.NextCheck"));
+    if out.files == 0 && out.textures == 0 && out.code_stubs > 0 {
+        let _ = writeln!(text, "{}", say!("LumaLink.Report.NextCode", file = crate::code_stubs::FILE));
+    } else {
+        let _ = writeln!(text, "{}", say!("LumaLink.Report.NextCheck"));
+    }
     text
 }
 

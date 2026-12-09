@@ -1321,7 +1321,7 @@ fn convert(from: &Path, folder: &Path, game: Option<PathBuf>, name: Option<Strin
             for (path, why) in &converted.left_out {
                 println!("  {}", say!("LumaLink.Convert.LeftOut", path = path, why = why));
             }
-            println!("{}", say!("LumaLink.Convert.Done", folder = folder.display(), files = converted.files, textures = converted.textures));
+            println!("{}", lumalink_core::convert::done_line(folder, &converted));
             print_report(&report);
             Ok(if report.passed() { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }

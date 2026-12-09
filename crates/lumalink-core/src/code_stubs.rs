@@ -2,7 +2,7 @@
 //! function it changes, the game's and the mod's instructions, and a LumaScript hook to start from, as comments in
 //! `source/code-patches.lum`. The game never reads `source/`.
 
-use crate::plan::UnknownCode;
+use crate::plan::{CodeName, UnknownCode};
 use crate::{game_functions, known_patches, ppc, say};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -10,37 +10,60 @@ use std::fmt::Write;
 /// Where in the package the list goes.
 pub const FILE: &str = "source/code-patches.lum";
 
-/// The list for the mod `name`, and how many changes it names; `None` when there are none.
-pub fn text(name: &str, unknown: &[UnknownCode]) -> Option<(String, usize)> {
-    if unknown.is_empty() {
+/// The list for the mod `name`, and how many changes it names; `None` when there are none. `named` are the popular
+/// codes the mod has that are written again as mod code: name and what each does (a LumaLink row).
+pub fn text(name: &str, unknown: &[UnknownCode], named: &[(String, String)]) -> Option<(String, usize)> {
+    if unknown.is_empty() && named.is_empty() {
         return None;
     }
     let mut out = String::new();
     let mut said = 0;
-    let mut lists = 0;
+    let mut lists: Vec<(CodeName, usize)> = Vec::new();
     let mut seen = BTreeSet::new();
     let _ = writeln!(out, "// {}", say!("LumaLink.Stub.Header", name = name));
+    for (code, what) in named {
+        said += 1;
+        out.push_str("//\n");
+        let _ = writeln!(out, "// {}", say!("LumaLink.Stub.Popular", code = code, what = crate::text::say(what, &[])));
+    }
     for u in unknown {
         if u.value.is_empty() && (u.kind == "code list" || u.kind == "code file") {
-            lists += 1;
+            match lists.iter_mut().find(|(c, _)| *c == u.code) {
+                Some((_, n)) => *n += 1,
+                None => lists.push((u.code.clone(), 1)),
+            }
             continue;
         }
-        if !seen.insert((u.release, u.own, u.kind, u.value.clone(), u.original.clone())) {
+        if !seen.insert((u.release, u.own, u.kind, u.value.clone(), u.original.clone(), u.code.clone())) {
             continue;
         }
         said += 1;
         out.push_str("//\n");
         one(&mut out, u);
     }
-    if lists != 0 {
-        said += lists;
+    for (code, count) in lists {
+        said += count;
         out.push_str("//\n");
-        let _ = writeln!(out, "// {}", say!("LumaLink.Stub.CodeList", count = lists));
+        let code = match (code.code.is_empty(), code.list.is_empty()) {
+            (false, _) => format!("\"{}\"", code.code),
+            (true, false) => code.list,
+            (true, true) => say!("LumaLink.Stub.ACodeList"),
+        };
+        let _ = writeln!(out, "// {}", say!("LumaLink.Stub.CodeList", code = code, count = count));
     }
     Some((out, said))
 }
 
 fn one(out: &mut String, u: &UnknownCode) {
+    let from = match (u.code.code.is_empty(), u.code.list.is_empty()) {
+        (false, true) => say!("LumaLink.Stub.From", code = u.code.code),
+        (false, false) => say!("LumaLink.Stub.FromIn", code = u.code.code, list = u.code.list),
+        (true, false) => say!("LumaLink.Stub.FromList", list = u.code.list),
+        (true, true) => String::new(),
+    };
+    if !from.is_empty() {
+        let _ = writeln!(out, "// {from}");
+    }
     let own = u.own | 0x8000_0000;
     let count = if u.value.is_empty() { u.bytes } else { u.value.len() };
     let release_line = |out: &mut String| {
@@ -136,6 +159,7 @@ mod tests {
             own: 0x802B_0754,
             value: vec![0x4E, 0x80, 0x00, 0x20],
             original: vec![0x94, 0x21, 0xFF, 0xF0],
+            code: CodeName::default(),
         };
         let inside = UnknownCode { address: 0x802B_0778, own: 0x802B_0778, value: vec![0x38, 0x60, 0x00, 0x01], original: Vec::new(), ..at_start.clone() };
         let pal = UnknownCode { release: 'P', own: 0x802B_1000, ..inside.clone() };
@@ -144,7 +168,7 @@ mod tests {
         let search = UnknownCode { kind: "search", value: vec![0x60, 0, 0, 0], original: vec![0x38, 0x60, 0, 1], ..data.clone() };
         let list = UnknownCode { kind: "code list", ..Default::default() };
         let all = [at_start.clone(), at_start.clone(), inside, pal, own_code, data, search, list.clone(), list];
-        let (text, count) = text("Test", &all).unwrap();
+        let (text, count) = text("Test", &all, &[]).unwrap();
         // The repeated change is said once; the two unreadable codes are counted together.
         assert_eq!(count, 8, "{text}");
         assert!(text.lines().all(|l| l.starts_with("//")), "{text}");
@@ -164,8 +188,30 @@ mod tests {
         assert!(text.contains("//     0x80001804  blr\n//     0x80001808  .byte 0xAB\n"), "{text}");
         assert!(text.contains("//     0x80000010  3F800000\n"), "{text}");
         assert!(text.contains("//     38600001\n"), "{text}");
-        assert!(text.contains(&say!("LumaLink.Stub.CodeList", count = 2)), "{text}");
+        assert!(text.contains(&say!("LumaLink.Stub.CodeList", code = say!("LumaLink.Stub.ACodeList"), count = 2)), "{text}");
         assert_eq!(text.matches("hook before").count(), 3, "{text}");
-        assert!(super::text("Test", &[]).is_none());
+        assert!(super::text("Test", &[], &[]).is_none());
+    }
+
+    #[test]
+    fn each_change_carries_the_name_of_its_code() {
+        // MODQA-017: a code's changes are under its name; a popular code is named with what it does; a list's
+        // unreadable codes are counted under the list's name, with no "1 codes".
+        let named = |code: &str, list: &str| CodeName { code: code.into(), list: list.into() };
+        let change = UnknownCode { address: 0x802B_0778, bytes: 4, kind: "memory", release: 'E', own: 0x802B_0778, value: vec![0x38, 0x60, 0, 1], code: named("60 FPS", ""), ..Default::default() };
+        let other = UnknownCode { code: named("Speed (x2)", "codes/RMGE01.gct"), ..change.clone() };
+        let unreadable = UnknownCode { kind: "code list", code: named("", "codes/RMGE01.gct"), ..Default::default() };
+        let popular = [("Moon Jump (Hold A)".to_string(), "LumaLink.Gecko.What.MoonJump".to_string())];
+        let (text, count) = text("Test", &[change, other, unreadable], &popular).unwrap();
+        assert_eq!(count, 4, "the two codes' changes at one place are two: {text}");
+        let lines: Vec<&str> = text.lines().collect();
+        let from = lines.iter().position(|l| *l == format!("// {}", say!("LumaLink.Stub.From", code = "60 FPS"))).unwrap();
+        assert!(lines[from + 1].contains("MarioActor::control()"), "{text}");
+        assert!(text.contains(&say!("LumaLink.Stub.FromIn", code = "Speed (x2)", list = "codes/RMGE01.gct")), "{text}");
+        let stub = say!("LumaLink.Stub.Popular", code = "Moon Jump (Hold A)", what = say!("LumaLink.Gecko.What.MoonJump"));
+        assert!(text.contains(&stub), "{text}");
+        assert!(text.contains(&say!("LumaLink.Stub.CodeList", code = "codes/RMGE01.gct", count = 1)), "{text}");
+        assert!(!text.contains("1 codes"), "{text}");
+        assert!(super::text("Test", &[], &popular).is_some(), "a popular code alone still gets its stub");
     }
 }

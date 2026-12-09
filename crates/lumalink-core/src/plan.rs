@@ -52,6 +52,23 @@ pub struct UnknownCode {
     pub value: Vec<u8>,
     #[serde(skip)]
     pub original: Vec<u8>,
+    /// The code it comes from, as the mod names it.
+    #[serde(skip)]
+    pub code: CodeName,
+}
+
+/// Where a code change comes from: the code's name (empty when the list names none), and the code list file it is
+/// in (empty for a code of Dolphin's game settings, which name each code).
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CodeName {
+    pub code: String,
+    pub list: String,
+}
+
+impl CodeName {
+    pub fn is_empty(&self) -> bool {
+        self.code.is_empty() && self.list.is_empty()
+    }
 }
 
 /// When a layer is used. Empty: always.
@@ -108,6 +125,8 @@ pub struct Plan {
     pub notes: Vec<Note>,
     pub known_patches: Vec<String>,
     pub unknown_code: Vec<UnknownCode>,
+    /// Codes the mod names that are popular ones with no native form yet: name and what it does (a LumaLink row).
+    pub named_codes: Vec<(String, String)>,
     pub save_folder: Option<PathBuf>,
     pub save_clone: bool,
     /// The id a patch names when it is for another game (`SB4E01`, or the three letters of one).
@@ -421,6 +440,11 @@ struct Builder<'a> {
     comet_hook: Option<u32>,
     /// The version of the game the patch being read was written for. Every table here is the first release's: others are read through `region_map`.
     version: char,
+    /// The code being read, as the mod names it (empty for a patch): what it leaves on the list carries it.
+    naming: CodeName,
+    /// The code each part of `spare` came from, in its order; and the comet hook's.
+    spare_names: Vec<CodeName>,
+    comet_name: CodeName,
 }
 
 /// The game's own program, to compare a mod's with: `--base`, or beside the imported game.
@@ -435,8 +459,13 @@ fn base_program(store: Option<&GameStore>) -> Option<Vec<u8>> {
     if let Some(path) = BASE_PROGRAM.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
         return fs::read(path).ok();
     }
-    let folder = store?.path.parent()?.to_path_buf();
-    fs::read(folder.join("game-inputs").join("sys").join("main.dol")).ok()
+    if let Some(folder) = store.and_then(|s| s.path.parent()) {
+        if let Ok(bytes) = fs::read(folder.join("game-inputs").join("sys").join("main.dol")) {
+            return Some(bytes);
+        }
+    }
+    // The disc named with --base: its own program.
+    crate::source::base_program().map(|(_, dol)| dol)
 }
 
 /// The bytes a partial `<file>` takes from its external file: `length` from `fileoffset` (0: to the end).
@@ -485,13 +514,18 @@ fn spliced_file(disc: &str, bytes: &[u8]) -> Result<PathBuf> {
 
 /// What the game has where each code patch writes, from the imported game's program when the patch is for its release.
 fn game_instructions(unknown: &mut [UnknownCode], store: Option<&GameStore>) {
-    let Some(release) = store.and_then(|s| s.game_id.chars().nth(3)) else {
-        return;
-    };
-    if !unknown.iter().any(|u| u.original.is_empty() && !u.value.is_empty() && matches!(u.kind, "memory" | "code file") && u.release == release) {
+    if !unknown.iter().any(|u| u.original.is_empty() && !u.value.is_empty() && matches!(u.kind, "memory" | "code file")) {
         return;
     }
-    let Some(program) = base_program(store) else {
+    // The release is the imported game's; with none, the one of the disc named with --base.
+    let (release, program) = match store {
+        Some(store) => (store.game_id.chars().nth(3), base_program(Some(store))),
+        None => match crate::source::base_program() {
+            Some((id, dol)) => (id.chars().nth(3), Some(dol)),
+            None => return,
+        },
+    };
+    let (Some(release), Some(program)) = (release, program) else {
         return;
     };
     for u in unknown.iter_mut().filter(|u| u.original.is_empty() && !u.value.is_empty() && matches!(u.kind, "memory" | "code file") && u.release == release) {
@@ -687,10 +721,12 @@ impl Builder<'_> {
         if patch.ocarina && !patch.value_file.is_empty() {
             if let Some(bytes) = resolve(sd_root, patch_root, &patch.value_file).filter(|f| f.is_file()).and_then(|f| fs::read(f).ok()) {
                 let list = crate::gecko::from_gct(&bytes);
+                let before = std::mem::replace(&mut self.naming, CodeName { code: String::new(), list: patch.value_file.trim_start_matches('/').to_string() });
                 for _ in 0..list.other {
-                    self.plan.unknown_code.push(UnknownCode { kind: "code list", ..Default::default() });
+                    self.plan.unknown_code.push(UnknownCode { kind: "code list", code: self.naming.clone(), ..Default::default() });
                 }
                 self.writes(sd_root, patch_root, list.writes);
+                self.naming = before;
                 return;
             }
         }
@@ -748,10 +784,12 @@ impl Builder<'_> {
             }
             if let Some(target) = known_patches::comet_limit_hook(patch.offset, value) {
                 self.comet_hook = Some(target);
+                self.comet_name.clone_from(&self.naming);
                 return;
             }
             if known_patches::find(patch.offset, value).is_none() && known_patches::is_spare_memory(patch.offset) {
                 self.spare.parts.push((patch.offset | 0x8000_0000, value.to_vec()));
+                self.spare_names.push(self.naming.clone());
                 return;
             }
         }
@@ -767,12 +805,12 @@ impl Builder<'_> {
         if patch.ocarina || !patch.value_file.is_empty() {
             let kind = if patch.ocarina { "code list" } else { "code file" };
             let value = from_file.unwrap_or_default();
-            self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: 0, kind, release: self.version, own, value, original: patch.original.clone() });
+            self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: 0, kind, release: self.version, own, value, original: patch.original.clone(), code: self.naming.clone() });
             return;
         }
         if patch.search {
             let (release, value, original) = (self.version, patch.value.clone(), patch.original.clone());
-            self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "search", release, own, value, original });
+            self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "search", release, own, value, original, code: self.naming.clone() });
             return;
         }
         match known_patches::find(patch.offset, &patch.value) {
@@ -786,8 +824,57 @@ impl Builder<'_> {
             }
             None => {
                 let (release, value, original) = (self.version, patch.value.clone(), patch.original.clone());
-                self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "memory", release, own, value, original });
+                self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "memory", release, own, value, original, code: self.naming.clone() });
             }
+        }
+    }
+
+    /// Dolphin's game settings (`GameSettings/<id>.ini`): every code by its name, as a setting of Nebula's, a code to
+    /// write again, or its writes read as a patch's; a code that is off, and each of Dolphin's own settings, named as
+    /// not converted. A popular code's memory writes mean nothing to the native game, so they are not read.
+    fn dolphin_settings(&mut self, root: &Path, file: &str, text: &str) {
+        let mut left = crate::gecko::LIST_BYTES;
+        for one in crate::gecko::ini_codes(text) {
+            if !one.enabled {
+                self.plan.note(Level::Info, say!("LumaLink.Gecko.Off", code = one.name, file = file));
+                continue;
+            }
+            if let Some(known) = crate::gecko::known_code(&one.name) {
+                self.advise(&one.name, known);
+                continue;
+            }
+            self.naming = CodeName { code: one.name.clone(), list: String::new() };
+            match one.kind {
+                crate::gecko::CodeKind::ActionReplay => self.plan.note(Level::Lost, say!("LumaLink.Gecko.ActionReplay", code = one.name)),
+                crate::gecko::CodeKind::OnFrame => self.writes(root, root, one.writes),
+                crate::gecko::CodeKind::Gecko => {
+                    let list = crate::gecko::from_pairs(&one.pairs, &mut left);
+                    for _ in 0..list.other {
+                        self.plan.unknown_code.push(UnknownCode { kind: "code list", code: self.naming.clone(), ..Default::default() });
+                    }
+                    self.writes(root, root, list.writes);
+                }
+            }
+            self.naming = CodeName::default();
+        }
+        for (section, key, value) in crate::gecko::ini_settings(text) {
+            let text = match crate::gecko::dolphin_setting(&section, &key) {
+                Some(setting) => say!("LumaLink.Gecko.DolphinToSetting", section = section, key = key, value = value, setting = crate::text::say(setting, &[])),
+                None => say!("LumaLink.Gecko.DolphinSetting", section = section, key = key, value = value),
+            };
+            self.plan.note(Level::Info, text);
+        }
+    }
+
+    /// A popular code, known by its name: what Nebula does in its place, said once however many files carry it.
+    fn advise(&mut self, name: &str, known: crate::gecko::KnownCode) {
+        let advice = known.advice(name);
+        if self.plan.notes.iter().any(|n| n.text == advice) {
+            return;
+        }
+        self.plan.note(Level::Lost, advice);
+        if let crate::gecko::Route::Example(_) = known.route {
+            self.plan.named_codes.push((name.to_string(), known.what.to_string()));
         }
     }
 
@@ -813,19 +900,20 @@ impl Builder<'_> {
                         !used.iter().any(|(u, length)| *u >= at && *u < at.wrapping_add(size) && *length > 0)
                     });
                 }
-                None => self.plan.unknown_code.push(UnknownCode { address: target, bytes: 4, kind: "memory", release: self.version, own: target, ..Default::default() }),
+                None => self.plan.unknown_code.push(UnknownCode { address: target, bytes: 4, kind: "memory", release: self.version, own: target, code: self.comet_name.clone(), ..Default::default() }),
             }
         }
         for i in left {
             let (at, value) = self.spare.parts[i].clone();
-            self.plan.unknown_code.push(UnknownCode { address: at, bytes: value.len(), kind: "memory", release: self.version, own: at, value, original: Vec::new() });
+            let code = self.spare_names.get(i).cloned().unwrap_or_default();
+            self.plan.unknown_code.push(UnknownCode { address: at, bytes: value.len(), kind: "memory", release: self.version, own: at, value, original: Vec::new(), code });
         }
     }
 
     /// What one choice of one option does, on its own.
     fn fragment(&self, disc: &Disc, section: usize, option: usize, choice: usize, file: &PatchFile, game_id: &str) -> Plan {
         // That choice's patches alone (N-4054: the whole pack was copied for each choice to make it the only one).
-        let mut part = Builder { plan: Plan::default(), store: self.store, spare: known_patches::SpareMemory::default(), comet_hook: None, version: 'E' };
+        let mut part = Builder { plan: Plan::default(), store: self.store, spare: known_patches::SpareMemory::default(), comet_hook: None, version: 'E', naming: CodeName::default(), spare_names: Vec::new(), comet_name: CodeName::default() };
         for patch in disc.choice_patches(section, option, choice, game_id) {
             let patch_root = if patch.root.is_empty() {
                 file.xml.parent().unwrap_or(&file.sd_root).to_path_buf()
@@ -1102,7 +1190,7 @@ pub fn is_galaxy_2(id: &str) -> bool {
 /// The plan for a mod on this disc. `store`, when given, is the player's imported game; without it some placements cannot
 /// be checked and bare file names cannot be placed.
 pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Result<Plan> {
-    let mut builder = Builder { plan: Plan { game_id: game_id.to_string(), ..Default::default() }, store, spare: known_patches::SpareMemory::default(), comet_hook: None, version: 'E' };
+    let mut builder = Builder { plan: Plan { game_id: game_id.to_string(), ..Default::default() }, store, spare: known_patches::SpareMemory::default(), comet_hook: None, version: 'E', naming: CodeName::default(), spare_names: Vec::new(), comet_name: CodeName::default() };
     let mut used_patch = false;
     // One file per version of the game is one mod: the file for this version says it all, the others add the files only their versions need.
     let one_version = |file: &PatchFile| -> Option<char> {
@@ -1151,19 +1239,40 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
             }
         }
         if builder.plan.for_another_game.is_none() {
+            // A code list (.gct) names none of its codes; Dolphin's game settings beside it name the same codes.
+            let mut named_in_settings: Vec<(String, crate::gecko::CodeList)> = Vec::new();
+            for code in layout.wii_code.iter().filter(|c| c.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini"))) {
+                for one in fs::read_to_string(code).map(|text| crate::gecko::ini_codes(&text)).unwrap_or_default() {
+                    if one.kind == crate::gecko::CodeKind::Gecko && !one.name.starts_with('[') {
+                        let mut left = usize::MAX;
+                        let list = crate::gecko::from_pairs(&one.pairs, &mut left);
+                        named_in_settings.push((one.name, list));
+                    }
+                }
+            }
             for code in &layout.wii_code {
                 let name = code.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let lower = name.to_ascii_lowercase();
                 // The version a list is for: most are named by the game's id.
                 builder.version = name.get(3..4).and_then(|l| l.chars().next()).filter(|l| name.get(..3).is_some_and(|g| g.eq_ignore_ascii_case("RMG")) && matches!(l, 'E' | 'P' | 'J' | 'K')).unwrap_or('E');
+                let shown = code.strip_prefix(&layout.root).unwrap_or(code).to_string_lossy().replace('\\', "/");
                 if lower.ends_with(".gct") {
                     if let Ok(bytes) = fs::read(code) {
                         let list = crate::gecko::from_gct(&bytes);
                         if !list.writes.is_empty() {
                             for _ in 0..list.other {
-                                builder.plan.unknown_code.push(UnknownCode { kind: "code list", ..Default::default() });
+                                builder.plan.unknown_code.push(UnknownCode { kind: "code list", code: CodeName { code: String::new(), list: shown.clone() }, ..Default::default() });
                             }
-                            builder.writes(&layout.root, &layout.root, list.writes);
+                            for write in list.writes {
+                                let name = named_in_settings.iter().find(|(_, list)| list.writes.contains(&write)).map(|(name, _)| name.clone());
+                                if let Some((name, known)) = name.as_ref().and_then(|n| crate::gecko::known_code(n).map(|k| (n, k))) {
+                                    builder.advise(name, known);
+                                    continue;
+                                }
+                                builder.naming = CodeName { code: name.unwrap_or_default(), list: shown.clone() };
+                                builder.writes(&layout.root, &layout.root, vec![write]);
+                            }
+                            builder.naming = CodeName::default();
                             continue;
                         }
                     }
@@ -1174,22 +1283,7 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
                 }
                 if lower.ends_with(".ini") {
                     if let Ok(text) = fs::read_to_string(code) {
-                        // A popular code by its name is one of Nebula's own samples: its memory writes mean nothing to the native
-                        // game, so they are not read; the player is told which sample does it.
-                        let mut writes = Vec::new();
-                        let mut left = crate::gecko::LIST_BYTES;
-                        for one in crate::gecko::ini_codes(&text).into_iter().filter(|c| c.enabled) {
-                            if let Some(known) = crate::gecko::known_code(&one.name) {
-                                builder.plan.note(Level::Lost, known.advice(&one.name));
-                                continue;
-                            }
-                            let list = crate::gecko::from_pairs(&one.pairs, &mut left);
-                            for _ in 0..list.other {
-                                builder.plan.unknown_code.push(UnknownCode { kind: "code list", ..Default::default() });
-                            }
-                            writes.extend(list.writes);
-                        }
-                        builder.writes(&layout.root, &layout.root, writes);
+                        builder.dolphin_settings(&layout.root, &shown, &text);
                     }
                     continue;
                 }
@@ -1228,7 +1322,27 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
     let count = builder.plan.unknown_code.len();
     if count != 0 {
         game_instructions(&mut builder.plan.unknown_code, store);
-        builder.plan.note(Level::Lost, say!("LumaLink.Plan.CodeChanges", count = count));
+        // Each code by its name, with how many of its changes are listed; changes no code names are counted together.
+        let mut by_code: Vec<(CodeName, usize)> = Vec::new();
+        for u in builder.plan.unknown_code.iter().filter(|u| !u.code.is_empty()) {
+            match by_code.iter_mut().find(|(c, _)| *c == u.code) {
+                Some((_, n)) => *n += 1,
+                None => by_code.push((u.code.clone(), 1)),
+            }
+        }
+        let file = crate::code_stubs::FILE;
+        for (code, changes) in by_code {
+            let text = match (code.code.is_empty(), code.list.is_empty()) {
+                (false, true) => say!("LumaLink.Gecko.ToStubs", code = code.code, count = changes, file = file),
+                (false, false) => say!("LumaLink.Gecko.ToStubsIn", code = code.code, list = code.list, count = changes, file = file),
+                _ => say!("LumaLink.Gecko.ListToStubs", list = code.list, count = changes, file = file),
+            };
+            builder.plan.note(Level::Lost, text);
+        }
+        let unnamed = builder.plan.unknown_code.iter().filter(|u| u.code.is_empty()).count();
+        if unnamed != 0 {
+            builder.plan.note(Level::Lost, say!("LumaLink.Plan.CodeChanges", count = unnamed));
+        }
     }
     if let Some(pack) = &layout.pack {
         for (game, count) in &pack.other_games {
@@ -1249,7 +1363,7 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
     if let Ok(original) = crate::source::original_files() {
         builder.plan.leave_out_empty_as_in_game(&|path| original.get(path).is_some_and(|(size, _)| *size == 0));
     }
-    if builder.plan.file_count() == 0 && builder.plan.native_patches.is_empty() && builder.plan.player_constants.is_empty() && builder.plan.object_changes.is_empty() && builder.plan.comet_limits.is_empty() && builder.plan.event_flags.is_empty() && layout.pack.as_ref().is_none_or(|p| p.textures == 0) && !builder.plan.blocked() {
+    if builder.plan.file_count() == 0 && builder.plan.native_patches.is_empty() && builder.plan.player_constants.is_empty() && builder.plan.object_changes.is_empty() && builder.plan.comet_limits.is_empty() && builder.plan.event_flags.is_empty() && layout.pack.as_ref().is_none_or(|p| p.textures == 0) && builder.plan.unknown_code.is_empty() && builder.plan.named_codes.is_empty() && !builder.plan.blocked() {
         let other = layout.pack.as_ref().and_then(|p| p.other_games.keys().next().cloned());
         match other {
             Some(game) if is_galaxy_2(&game) => builder.plan.note(Level::Blocked, say!("LumaLink.Plan.TexturesGalaxy2")),

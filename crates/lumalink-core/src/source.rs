@@ -291,6 +291,12 @@ pub fn set_base_game(path: Option<PathBuf>) {
     *BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()) = path;
 }
 
+/// The id and program (main.dol) of the disc `--base` names, when it opens as the game.
+pub fn base_program() -> Option<(String, Vec<u8>)> {
+    let base = BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    nebula_import::ChangedGame::open(&base).ok().map(|game| (game.game_id, game.dol))
+}
+
 /// The player's game, file by file (lower-case path: size, XXH64): the record the import kept, or, for a game imported
 /// before Nebula kept one, the game's own disc named with --base, read once.
 pub(crate) fn original_files() -> Result<std::collections::HashMap<String, (u64, u64)>> {
@@ -429,6 +435,15 @@ pub fn open(input: &Path, work: &Path) -> Result<PathBuf> {
     }
     if matches!(input.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("xdelta" | "vcdiff" | "bps" | "ips" | "ppf")) {
         bail!(say!("LumaLink.Source.DiscPatch", path = input.display()));
+    }
+    // A code list on its own (a .gct, or Dolphin's game settings file): read as a folder that holds only it.
+    let name = input.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if name.ends_with(".gct") || (name.starts_with("rmg") && name.ends_with(".ini")) {
+        let into = work.join("code-list");
+        fs::create_dir_all(&into).with_context(|| say!("LumaLink.CannotMake", path = into.display()))?;
+        let file = into.join(input.file_name().unwrap_or_default());
+        fs::copy(input, &file).with_context(|| say!("LumaLink.CannotMake", path = file.display()))?;
+        return Ok(into);
     }
     if !is_archive(input) {
         bail!(say!("LumaLink.Source.NotAMod", path = input.display()));
@@ -608,6 +623,20 @@ mod tests {
     }
 
     /// An extracted game folder: boot header with `id`, a program, and a file table of `files` (each in its folder).
+    #[test]
+    fn a_code_list_on_its_own_is_a_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gct, ini, other) = (dir.path().join("RMGE01.gct"), dir.path().join("RMGE01.ini"), dir.path().join("notes.txt"));
+        for f in [&gct, &ini, &other] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let opened = super::open(&gct, &dir.path().join("w1")).unwrap();
+        assert!(opened.join("RMGE01.gct").is_file());
+        assert!(super::open(&ini, &dir.path().join("w2")).unwrap().join("RMGE01.ini").is_file());
+        // Any other single file is still not a mod.
+        assert!(super::open(&other, &dir.path().join("w3")).is_err());
+    }
+
     fn game_folder(root: &std::path::Path, id: &str, dol: &[u8], files: &[(&str, &str, &[u8])]) {
         use std::fs;
         let sys = root.join("sys");

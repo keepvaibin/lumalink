@@ -334,7 +334,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                         })
                         .collect();
                     lines.extend(converted.left_out.iter().map(|(p, why)| Line::words(say!("LumaLink.Convert.LeftOut", path = p, why = why), AMBER)));
-                    lines.push(Line::words(say!("LumaLink.Convert.Done", folder = folder.display(), files = converted.files, textures = converted.textures), GREEN));
+                    lines.push(Line::words(lumalink_core::convert::done_line(&folder, &converted), GREEN));
                     lines.extend(report(&r, Some(&folder)));
                     (lines, Some(folder))
                 }
