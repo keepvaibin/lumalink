@@ -29,6 +29,31 @@ pub struct PackInfo {
     pub homepage: String,
     /// The PNG a Dolphin resource pack shows for itself: `logo.png` beside its manifest.json.
     pub logo: Option<PathBuf>,
+    /// Dolphin resource packs that came inside the pack as archives, unpacked: each folder with the name it is shown
+    /// by (`ResourcePacks/hd.zip/`). Their textures win over the pack's loose ones, as when Dolphin installs them.
+    pub also: Vec<(PathBuf, String)>,
+}
+
+/// A material map's suffix on a Dolphin texture's name (`tex1_..._14_nrm`): normal, specular, roughness, metalness,
+/// emission, bump, height or occlusion maps that some packs carry beside the color texture.
+const MATERIAL_SUFFIXES: [&str; 17] =
+    ["nrm", "norm", "normal", "spec", "specular", "rough", "roughness", "metal", "metallic", "metalness", "emis", "emissive", "emission", "bump", "height", "ao", "occlusion"];
+
+/// The material suffix of a Dolphin name (`_nrm`), when the name is a color texture's name and that suffix.
+pub fn material_suffix(stem: &str) -> Option<&'static str> {
+    let (base, suffix) = stem.rsplit_once('_')?;
+    let found = MATERIAL_SUFFIXES.iter().find(|s| s.eq_ignore_ascii_case(suffix))?;
+    parse_dolphin_name(base).map(|_| *found)
+}
+
+/// A picture format's name, for a Dolphin texture the game does not read (it reads PNG and DDS).
+fn format_name(extension: &str) -> String {
+    match extension.trim_start_matches('.') {
+        "webp" => "WebP".to_string(),
+        "jpg" | "jpeg" => "JPEG".to_string(),
+        "ktx" | "ktx2" => "KTX".to_string(),
+        other => other.to_ascii_uppercase(),
+    }
 }
 
 /// The first part of sixteen hexadecimal digits of a Dolphin name: the source image's hash.
@@ -210,46 +235,78 @@ pub struct Conversion {
     pub kept: Vec<String>,
     /// Whether the player's game gave names to convert by.
     pub named: bool,
+    /// Files left out, with why: material maps, and pictures in a format the game does not read.
+    pub left_out: Vec<(String, String)>,
+    /// Files a resource pack's file of the same name stood in for.
+    pub shadowed: Vec<String>,
 }
 
-/// Copies a pack's files that `wanted` takes into `out`: Dolphin names converted to the game's (`names`), the pack's other
-/// files as they are. A Dolphin file standing for no texture of `names` is kept as it is, so no file is lost: Nebula tries
-/// it again on the player's own game.
-pub fn convert_into(root: &Path, names: &[TextureRow], out: &Path, wanted: impl Fn(&Path) -> bool) -> Result<Conversion> {
+/// Copies the files that `wanted` takes from a pack's folders into `out`: Dolphin names converted to the game's
+/// (`names`), the pack's other files as they are. `roots` are the folders with the names they are shown by, the first
+/// winning: a resource pack's before the loose files. A Dolphin file standing for no texture of `names` is kept as it
+/// is, so no file is lost: Nebula tries it again on the player's own game. A material map, a material description and
+/// a picture the game does not read are left out, each with why.
+pub fn convert_into(roots: &[(PathBuf, String)], names: &[TextureRow], out: &Path, wanted: impl Fn(&Path) -> bool) -> Result<Conversion> {
     struct Source {
         path: PathBuf,
+        root: usize,
         relative: String,
+        shown: String,
         extension: String,
         name: Option<DolphinName>,
     }
     let mut conversion = Conversion { named: !names.is_empty(), ..Default::default() };
     let mut sources = Vec::new();
     let mut given = BTreeSet::new();
-    let walk = walkdir::WalkDir::new(root).into_iter().filter_entry(|e| !(e.file_type().is_dir() && e.file_name() == ".dolphin"));
-    for entry in walk {
-        let entry = entry?;
-        if !entry.file_type().is_file() || !wanted(entry.path()) {
-            continue;
+    for (index, (root, label)) in roots.iter().enumerate() {
+        let walk = walkdir::WalkDir::new(root).sort_by_file_name().into_iter().filter_entry(|e| !(e.file_type().is_dir() && e.file_name() == ".dolphin"));
+        for entry in walk {
+            let entry = entry?;
+            if !entry.file_type().is_file() || !wanted(entry.path()) {
+                continue;
+            }
+            let relative = entry.path().strip_prefix(root).unwrap_or(entry.path()).to_string_lossy().replace('\\', "/");
+            let shown = format!("{label}{relative}");
+            let extension = entry.path().extension().map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase())).unwrap_or_default();
+            let stem = entry.path().file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            if stem.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("tex1_")) {
+                if let Some(suffix) = material_suffix(&stem) {
+                    conversion.left_out.push((shown, crate::say!("LumaLink.Texture.MaterialMap", suffix = format!("_{suffix}"))));
+                } else if extension == ".json" {
+                    conversion.left_out.push((shown, crate::say!("LumaLink.Texture.MaterialFile")));
+                } else if (extension == ".png" || extension == ".dds") && parse_dolphin_name(&stem).is_none() {
+                    conversion.left_out.push((shown, crate::say!("LumaLink.Texture.BadName")));
+                } else if extension == ".png" || extension == ".dds" {
+                    sources.push(Source { path: entry.path().to_path_buf(), root: index, relative, shown, extension, name: parse_dolphin_name(&stem) });
+                } else {
+                    conversion.left_out.push((shown, crate::say!("LumaLink.Texture.Format", format = format_name(&extension))));
+                }
+                continue;
+            }
+            // A file of the pack's own naming: as it is, unless a folder before this one gave it.
+            if !given.insert(relative.to_ascii_lowercase()) {
+                conversion.shadowed.push(shown);
+                continue;
+            }
+            let target = out.join(&relative);
+            fs::create_dir_all(target.parent().unwrap_or(out))?;
+            fs::copy(entry.path(), &target)?;
+            conversion.written += 1;
         }
-        let relative = entry.path().strip_prefix(root).unwrap_or(entry.path()).to_string_lossy().replace('\\', "/");
-        let extension = entry.path().extension().map(|e| format!(".{}", e.to_string_lossy().to_ascii_lowercase())).unwrap_or_default();
-        let stem = entry.path().file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        if (extension == ".png" || extension == ".dds") && stem.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("tex1_")) {
-            sources.push(Source { path: entry.path().to_path_buf(), relative, extension, name: parse_dolphin_name(&stem) });
-            continue;
-        }
-        // A file of the pack's own naming: as it is.
-        let target = out.join(&relative);
-        fs::create_dir_all(target.parent().unwrap_or(out))?;
-        fs::copy(entry.path(), &target)?;
-        given.insert(relative.to_ascii_lowercase());
-        conversion.written += 1;
     }
-    // A palette named before "any palette", a DDS before a PNG, then by path: the first file to give a name keeps it.
+    // The first folder's before the next's; in one, a palette named before "any palette", a DDS before a PNG, then by
+    // path: the first file to give a name keeps it.
     sources.sort_by(|a, b| {
         let any = |s: &Source| s.name.is_some_and(|n| n.any_palette);
-        any(a).cmp(&any(b)).then_with(|| (b.extension == ".dds").cmp(&(a.extension == ".dds"))).then_with(|| a.relative.cmp(&b.relative))
+        a.root
+            .cmp(&b.root)
+            .then_with(|| any(a).cmp(&any(b)))
+            .then_with(|| (b.extension == ".dds").cmp(&(a.extension == ".dds")))
+            .then_with(|| a.relative.cmp(&b.relative))
     });
+    // Who gave each name, so a later folder's file under it is said to be shadowed, not only taken.
+    let mut given_by: BTreeMap<String, usize> = BTreeMap::new();
+    let mut kept_names: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_image: Vec<&TextureRow> = names.iter().collect();
     by_image.sort_by_key(|r| r.image);
     for source in &sources {
@@ -263,9 +320,14 @@ pub fn convert_into(root: &Path, names: &[TextureRow], out: &Path, wanted: impl 
                 matched = true;
                 let file = converted_file(row, name.arbitrary, name.level, &source.extension);
                 if !given.insert(file.to_ascii_lowercase()) {
-                    conversion.taken += 1;
+                    if given_by.get(&file.to_ascii_lowercase()).is_some_and(|r| *r < source.root) {
+                        conversion.shadowed.push(source.shown.clone());
+                    } else {
+                        conversion.taken += 1;
+                    }
                     continue;
                 }
+                given_by.insert(file.to_ascii_lowercase(), source.root);
                 let target = out.join(&file);
                 fs::create_dir_all(target.parent().unwrap_or(out))?;
                 fs::copy(&source.path, &target)?;
@@ -276,10 +338,17 @@ pub fn convert_into(root: &Path, names: &[TextureRow], out: &Path, wanted: impl 
         if matched {
             conversion.dolphin += 1;
         } else {
+            // Kept under its own name: once for each name, the first folder's.
+            let file_name = source.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+            if kept_names.get(&file_name).is_some_and(|r| *r < source.root) {
+                conversion.shadowed.push(source.shown.clone());
+                continue;
+            }
+            kept_names.insert(file_name, source.root);
             let target = out.join(&source.relative);
             fs::create_dir_all(target.parent().unwrap_or(out))?;
             fs::copy(&source.path, &target)?;
-            conversion.kept.push(source.relative.clone());
+            conversion.kept.push(source.shown.clone());
             conversion.written += 1;
         }
     }
@@ -321,6 +390,49 @@ fn manifest_field(text: &str, field: &str) -> String {
 }
 
 /// What a folder holds of a texture pack, if anything.
+/// The pack at `root` with the resource packs that came inside it (`also`): their counts together, the manifest the
+/// first resource pack gives (else the folder's own), and each pack's folder kept for the conversion.
+pub fn scan_with(root: &Path, also: &[(PathBuf, String)]) -> Option<PackInfo> {
+    let mut info = scan(root);
+    for (folder, label) in also {
+        let Some(more) = scan(folder) else { continue };
+        let mine = info.get_or_insert_with(|| PackInfo { folder: root.to_path_buf(), ..Default::default() });
+        mine.textures += more.textures;
+        mine.mips += more.mips;
+        mine.wildcards += more.wildcards;
+        mine.png += more.png;
+        mine.dds += more.dds;
+        for (game, count) in more.other_games {
+            *mine.other_games.entry(game).or_default() += count;
+        }
+        if !more.title.is_empty() && mine.also.is_empty() {
+            mine.title = more.title;
+            mine.authors = more.authors;
+            mine.description = more.description;
+            mine.version = more.version;
+            mine.homepage = more.homepage;
+            mine.logo = more.logo;
+        }
+        mine.also.push((folder.clone(), label.clone()));
+    }
+    info
+}
+
+/// Whether an archive in a pack is a Dolphin resource pack: a zip whose files include a manifest.json or a Dolphin
+/// texture name.
+pub fn is_resource_pack(path: &Path) -> bool {
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+        return false;
+    }
+    let Ok(file) = fs::File::open(path) else { return false };
+    let Ok(zip) = zip::ZipArchive::new(file) else { return false };
+    let found = zip.file_names().any(|n| {
+        let leaf = n.rsplit('/').next().unwrap_or(n).to_ascii_lowercase();
+        leaf == "manifest.json" || leaf.starts_with("tex1_")
+    });
+    found
+}
+
 pub fn scan(root: &Path) -> Option<PackInfo> {
     let mut info = PackInfo { folder: root.to_path_buf(), ..Default::default() };
     for entry in walkdir::WalkDir::new(root).into_iter().filter_map(Result::ok) {
@@ -499,7 +611,7 @@ mod tests {
         fs::write(game.join("Coin.png"), b"native").unwrap();
         fs::write(pack.join(".dolphin/tex1_8x8_000000000000000a_14.png"), b"old").unwrap();
         let out = dir.path().join("out");
-        let done = convert_into(&pack, &names, &out, |_| true).unwrap();
+        let done = convert_into(&[(pack.clone(), String::new())], &names, &out, |_| true).unwrap();
         let read = |p: &str| fs::read_to_string(out.join(p)).unwrap();
         assert_eq!(read("Kuribo/KuriboBody.dds"), "body dds", "a DDS first");
         assert_eq!(read("KuriboMini/KuriboBody.dds"), "body dds", "one file, every texture it stands for");
@@ -516,8 +628,47 @@ mod tests {
 
         // Without names every Dolphin file is kept as it is.
         let out = dir.path().join("raw");
-        let done = convert_into(&pack, &[], &out, |_| true).unwrap();
+        let done = convert_into(&[(pack.clone(), String::new())], &[], &out, |_| true).unwrap();
         assert!(!done.named && done.kept.len() == 6 && done.textures == 0 && done.written == 7);
+    }
+
+    #[test]
+    fn material_maps_and_unread_formats_are_left_out_and_a_resource_pack_wins() {
+        let row = TextureRow { name: "Kuribo/KuriboBody".into(), image: 0xa, palette: 0, width: 8, height: 8, format: 14 };
+        let dir = tempfile::tempdir().unwrap();
+        let loose = dir.path().join("loose/Load/Textures/RMGE01");
+        let packed = dir.path().join("packed/textures/RMGE01");
+        fs::create_dir_all(&loose).unwrap();
+        fs::create_dir_all(&packed).unwrap();
+        fs::write(loose.join("tex1_8x8_000000000000000a_14.png"), b"loose").unwrap();
+        fs::write(packed.join("tex1_8x8_000000000000000a_14.png"), b"packed").unwrap();
+        fs::write(loose.join("tex1_8x8_00000000000000ff_14.png"), b"loose ff").unwrap();
+        fs::write(packed.join("tex1_8x8_00000000000000ff_14.png"), b"packed ff").unwrap();
+        for map in ["nrm", "Spec", "rough", "metal", "emis"] {
+            fs::write(loose.join(format!("tex1_8x8_000000000000000a_14_{map}.png")), b"map").unwrap();
+        }
+        fs::write(loose.join("tex1_8x8_000000000000000a_14.json"), b"{}").unwrap();
+        fs::write(loose.join("tex1_8x8_000000000000000b_1.webp"), b"webp").unwrap();
+        fs::write(loose.join("tex1_8x8_000000000000000c_14_mip1_arb.png"), b"levels the wrong way round").unwrap();
+        let roots = [(dir.path().join("packed"), "ResourcePacks/hd.zip/".to_string()), (dir.path().join("loose"), String::new())];
+        let out = dir.path().join("out");
+        let done = convert_into(&roots, &[row], &out, |_| true).unwrap();
+        assert_eq!(fs::read_to_string(out.join("Kuribo/KuriboBody.png")).unwrap(), "packed", "the resource pack's wins");
+        assert_eq!(fs::read_to_string(out.join("textures/RMGE01/tex1_8x8_00000000000000ff_14.png")).unwrap(), "packed ff");
+        assert!(!out.join("Load/Textures/RMGE01/tex1_8x8_00000000000000ff_14.png").exists(), "kept once, the first folder's");
+        assert_eq!(done.shadowed, vec!["Load/Textures/RMGE01/tex1_8x8_000000000000000a_14.png", "Load/Textures/RMGE01/tex1_8x8_00000000000000ff_14.png"]);
+        assert_eq!(done.kept, vec!["ResourcePacks/hd.zip/textures/RMGE01/tex1_8x8_00000000000000ff_14.png"]);
+        let left: Vec<&str> = done.left_out.iter().map(|(p, _)| p.rsplit('/').next().unwrap()).collect();
+        assert_eq!(left.len(), 8, "{left:?}");
+        let why = |leaf: &str| done.left_out.iter().find(|(p, _)| p.ends_with(leaf)).map(|(_, w)| w.clone()).unwrap();
+        assert_eq!(why("_nrm.png"), crate::say!("LumaLink.Texture.MaterialMap", suffix = "_nrm"));
+        assert_eq!(why("_Spec.png"), crate::say!("LumaLink.Texture.MaterialMap", suffix = "_spec"));
+        assert_eq!(why(".json"), crate::say!("LumaLink.Texture.MaterialFile"));
+        assert_eq!(why(".webp"), crate::say!("LumaLink.Texture.Format", format = "WebP"));
+        assert_eq!(why("_mip1_arb.png"), crate::say!("LumaLink.Texture.BadName"));
+        assert!(!out.join("Load/Textures/RMGE01/tex1_8x8_000000000000000a_14_nrm.png").exists());
+        assert_eq!(material_suffix("tex1_8x8_000000000000000a_14_mip1"), None, "a level is no material");
+        assert_eq!(material_suffix("other_nrm"), None);
     }
 
     #[test]

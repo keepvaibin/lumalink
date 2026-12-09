@@ -354,12 +354,16 @@ fn copy_files(files: &BTreeMap<String, PlannedFile>, failed: &BTreeSet<String>, 
 }
 
 /// A texture of a pack the game can take: a `.png` or `.dds`, not a note, not in a folder of another game's.
-fn texture_wanted(path: &Path, root: &Path) -> bool {
-    let lower = path.to_string_lossy().to_ascii_lowercase();
-    if !(lower.ends_with(".png") || lower.ends_with(".dds")) || path.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("logo.png")) {
+/// A pack's file the conversion reads: a Dolphin texture of any kind (texture_pack says which it leaves out), or a PNG or
+/// DDS of the pack's own naming; not the logo, and nothing under another game's folder.
+fn texture_wanted(path: &Path, roots: &[std::path::PathBuf]) -> bool {
+    let file = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let dolphin = file.starts_with("tex1_");
+    if !(dolphin || file.ends_with(".png") || file.ends_with(".dds")) || file == "logo.png" {
         return false;
     }
-    let relative = path.strip_prefix(root).unwrap_or(path);
+    let root = roots.iter().find(|r| path.starts_with(r));
+    let relative = root.and_then(|r| path.strip_prefix(r).ok()).unwrap_or(path);
     !relative.components().any(|part| crate::layout::is_other_game_folder(&part.as_os_str().to_string_lossy()))
 }
 
@@ -392,7 +396,17 @@ pub fn convert(input: &Path, folder: &Path, store: Option<&GameStore>, given: &G
     crate::plan::set_work(Some(work.path().join("spliced")));
     let root = crate::source::open(input, work.path());
     let built = root.and_then(|root| {
-        let layout = Layout::of(&root);
+        let mut layout = Layout::of(&root);
+        // Resource packs inside the mod: unpacked, and read with the texture pack (their textures first).
+        if !layout.resource_packs.is_empty() {
+            let mut also = Vec::new();
+            for (index, archive) in layout.resource_packs.iter().enumerate() {
+                let folder = crate::source::open(archive, &work.path().join("resource-packs").join(index.to_string()))?;
+                let shown = archive.strip_prefix(&root).unwrap_or(archive).to_string_lossy().replace('\\', "/");
+                also.push((folder, format!("{shown}/")));
+            }
+            layout.pack = crate::texture_pack::scan_with(&root, &also);
+        }
         let plan = crate::plan::build(&layout, game_id, store)?;
         Ok((layout, plan))
     });
@@ -496,11 +510,21 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     let pack = layout.pack.as_ref();
     if let Some(pack) = pack {
         let names = store.map(|s| crate::texture_pack::store_names(&s.path)).unwrap_or_default();
-        let root = pack.folder.clone();
-        let made = crate::texture_pack::convert_into(&pack.folder, &names, &building.join("layers/base/textures"), move |p| texture_wanted(p, &root))?;
+        // A resource pack's textures before the loose ones, as when Dolphin installs the pack.
+        let mut roots: Vec<(std::path::PathBuf, String)> = pack.also.clone();
+        roots.push((pack.folder.clone(), String::new()));
+        let folders: Vec<std::path::PathBuf> = roots.iter().map(|(f, _)| f.clone()).collect();
+        let made = crate::texture_pack::convert_into(&roots, &names, &building.join("layers/base/textures"), move |p| texture_wanted(p, &folders))?;
+        if !made.left_out.is_empty() && !given.accept_losses {
+            return Err(Losses(made.left_out).into());
+        }
         out.textures = made.written;
+        out.left_out.extend(made.left_out);
         if !made.kept.is_empty() {
             out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.TexturesKept", count = made.kept.len()) });
+        }
+        if !made.shadowed.is_empty() {
+            out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.TexturesShadowed", count = made.shadowed.len()) });
         }
     }
 

@@ -85,6 +85,9 @@ pub struct Layout {
     pub wii_code: Vec<PathBuf>,
     /// The name a Dolphin mod descriptor gives the mod (`display-name`).
     pub preset_name: Option<String>,
+    /// Dolphin resource packs that came inside the mod as zips (texture_pack::is_resource_pack): unpacked and read with
+    /// the texture pack, never placed as disc files.
+    pub resource_packs: Vec<PathBuf>,
 }
 
 impl Layout {
@@ -124,6 +127,15 @@ impl Layout {
             }
         }
         layout.wii_code.sort();
+        let mut packs: Vec<PathBuf> = WalkDir::new(root)
+            .max_depth(4)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file() && texture_pack::is_resource_pack(e.path()))
+            .map(|e| e.path().to_path_buf())
+            .collect();
+        packs.sort();
+        layout.resource_packs = packs;
         // A folder of the mod's own: a link (a junction too) may lead anywhere.
         if let Some(files) = child_any_case(root, "files").filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())) {
             layout.files_root = Some(files);
@@ -153,7 +165,7 @@ impl Layout {
                 .filter(|e| e.file_type().is_file())
                 .map(|e| e.path().to_path_buf())
                 .filter(|p| !is_note(p) && !p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("tex1_")))
-                .filter(|p| !layout.wii_code.contains(p))
+                .filter(|p| !layout.wii_code.contains(p) && !layout.resource_packs.contains(p))
                 .collect();
             loose.sort();
             layout.loose = loose;
