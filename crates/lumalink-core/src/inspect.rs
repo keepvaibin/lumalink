@@ -307,8 +307,10 @@ pub fn list_messages(store: &Path, language: &str) -> Result<Vec<(String, String
     let (Some(message_file), Some(id_table)) = (find("message.bmg"), find("messageid.tbl")) else {
         bail!(say!("LumaLink.Store.NoMessages", folder = folder));
     };
+    // The game's file starts with an entry of no id and no words (MODQA-050): nothing a mod can name, so no row.
     Ok(crate::messages::read(message_file, id_table)?
         .into_iter()
+        .filter(|(id, units)| !(id.is_empty() && units.is_empty()))
         .map(|(id, units)| {
             let text = crate::messages::decode(&units);
             let same = crate::messages::encode(&text) == units;

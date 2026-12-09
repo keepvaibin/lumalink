@@ -1409,7 +1409,9 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
                 (false, false) => say!("LumaLink.Gecko.ToStubsIn", code = code.code, list = code.list, count = changes, file = file),
                 _ => say!("LumaLink.Gecko.ListToStubs", list = code.list, count = changes, file = file),
             };
-            builder.plan.note(Level::Lost, text);
+            // A popular code is said left out once, by what it does; where its changes are listed is a note (MODQA-017).
+            let level = if builder.plan.named_codes.iter().any(|(name, _)| *name == code.code) { Level::Info } else { Level::Lost };
+            builder.plan.note(level, text);
         }
         let unnamed = builder.plan.unknown_code.iter().filter(|u| u.code.is_empty()).count();
         if unnamed != 0 {
@@ -1594,6 +1596,10 @@ mod tests {
         let u = &plan.unknown_code[0];
         assert_eq!((u.address | 0x8000_0000, u.own | 0x8000_0000, u.value.as_slice(), u.code.code.as_str(), u.code.list.as_str()), (0x802B_0778, 0x802B_0778, &[0x38, 0x60, 0, 2][..], "Moon Jump", ""));
         assert!(plan.native_patches.is_empty() && plan.known_patches.is_empty(), "{:?} {:?}", plan.native_patches, plan.known_patches);
+        // Said left out once (by what it does); where its changes are listed is a note.
+        let listed = say!("LumaLink.Gecko.ToStubs", code = "Moon Jump", count = 1, file = crate::code_stubs::FILE);
+        assert!(plan.notes.iter().any(|n| n.text == listed && n.level == Level::Info), "{:?}", plan.notes);
+        assert_eq!(plan.notes.iter().filter(|n| n.level == Level::Lost && n.text.contains("Moon Jump")).count(), 1, "{:?}", plan.notes);
     }
 
     /// MODQA-017: a code list names none of its codes; the settings do, so the list's note counts its writes by them,

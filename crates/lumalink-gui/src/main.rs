@@ -579,6 +579,8 @@ struct Item {
     /// Never reused, so a job's answer finds its item after others have gone.
     id: u64,
     path: PathBuf,
+    /// What its tile and screen call it: the mod's own name, else the file's (MODQA-050).
+    name: String,
     kind: Kind,
     busy: bool,
     lines: Vec<Line>,
@@ -840,7 +842,9 @@ impl App {
         }
         let id = self.next_id;
         self.next_id += 1;
-        self.items.push(Item { id, kind: Kind::of(&path), path, busy: false, lines: vec![], made: None, mark: None });
+        // A folder by the mod's name; a .luma by its file's, which tells one version from another.
+        let name = path.is_dir().then(|| lumalink_core::jobs::mod_name(&path)).flatten().unwrap_or_else(|| screen::name_of(&path));
+        self.items.push(Item { id, kind: Kind::of(&path), path, name, busy: false, lines: vec![], made: None, mark: None });
         id
     }
 
@@ -1151,9 +1155,9 @@ mod tests {
         let why = s.app.session.link.refusal().expect("no Nebula in the test");
         assert!(s.shows(&why), "{:?}", s.words());
 
-        // Menu: home, the folder's tile there by its name.
+        // Menu: home, the folder's tile there by the mod's own name (luma.json's, not the folder's: MODQA-050).
         s.button("LumaLink.Window.Menu");
-        assert!(s.shows("round") && !s.shows(&say!("LumaLink.Window.Kind.Folder")), "{:?}", s.words());
+        assert!(s.words().iter().any(|w| w == "Round") && !s.words().iter().any(|w| w == "round") && !s.shows(&say!("LumaLink.Window.Kind.Folder")), "{:?}", s.words());
 
         // The .luma dropped: its own screen; List gives its entries.
         s.drop_on(&luma);
@@ -1187,7 +1191,7 @@ mod tests {
         s.button("LumaLink.Window.Back");
 
         // Both taken off the list from their own screens: home says what to do again.
-        for name in [luma_name.as_str(), "round"] {
+        for name in [luma_name.as_str(), "Round"] {
             s.press(Role::Button, Some(name));
             s.button("LumaLink.Window.Remove");
             assert!(!s.shows(name), "{name}: {:?}", s.words());

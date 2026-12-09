@@ -143,7 +143,7 @@ pub fn items(kind: Kind, store: &Path, names: &ColumnNames, language: Option<&st
         }
         Kind::Files => crate::game_store::GameStore::disc_files(store)?
             .into_iter()
-            .map(|(path, _, size)| Item::new(path, say!("LumaLink.Explore.Bytes", size = size)))
+            .map(|(path, _, size)| Item::new(path, file_size(size)))
             .collect(),
         // Not the game's: they come from the SDK and LumaKit ([`functions`]).
         Kind::Functions => Vec::new(),
@@ -248,7 +248,13 @@ fn service(face: &lumascript::svc::Face) -> Item {
         if words.first().is_some_and(|w| w.strip_suffix('.').is_some_and(|v| v.split('.').count() == 2 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))) {
             words.remove(0);
         }
-        notes.push(words.join(" "));
+        // What it does, as the script calls it; the C header's own words (statuses, outs, `user`) after, labelled
+        // (MODQA-050).
+        let (script, c) = script_and_c(&words.join(" "));
+        notes.push(script);
+        if !c.is_empty() {
+            notes.push(say!("LumaLink.Explore.InC", header = face.header, text = c));
+        }
         item.entries.push((said, notes.into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" ")));
     }
     item
@@ -259,6 +265,8 @@ fn service(face: &lumascript::svc::Face) -> Item {
 /// (`// lumakit 1.2.2: ...`).
 fn kit_modules(kit: &str) -> Vec<Item> {
     let id = lumascript::check::LUMAKIT;
+    // The permission a function needs of the mod that calls it, said first as a service function's is (MODQA-050).
+    let permissions = lumascript::lumi::permissions(kit);
     let version = kit.lines().next().and_then(|l| l.strip_prefix(&format!("// {id} "))).and_then(|l| l.split(':').next()).unwrap_or("?");
     let mut out = Vec::new();
     for part in lumascript::lumi::parts(kit) {
@@ -281,7 +289,14 @@ fn kit_modules(kit: &str) -> Vec<Item> {
                 let open = said.matches(['{', '(', '<']).count();
                 let shut = said.matches(['}', ')', '>']).count() - said.matches("->").count();
                 let said = if open > shut { format!("{said} …") } else { said.to_string() };
-                entries.push((said, comment.join(" ")));
+                let name = rest.split_whitespace().nth(1).map(|n| n.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("")).unwrap_or("");
+                let mut note: Vec<String> = permissions
+                    .iter()
+                    .filter(|p| p.module == part.path && p.name == name && (rest.starts_with("fn ") || rest.starts_with("task ")))
+                    .map(|p| if p.outside_dev { say!("LumaLink.Explore.FunctionPermissionPlay", name = p.permission) } else { say!("LumaLink.Explore.FunctionPermission", name = p.permission) })
+                    .collect();
+                note.push(comment.join(" "));
+                entries.push((said, note.into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" ")));
             }
             comment.clear();
         }
@@ -290,6 +305,45 @@ fn kit_modules(kit: &str) -> Vec<Item> {
         out.push(item);
     }
     out
+}
+
+/// A header comment split in two: what the function does, as a script calls it, and the sentences only C reads (from
+/// the first status, `LUMA_OK`, `LUMA_PENDING` or `LUMA_E_*`, and any naming `*out`, `user` or a C callback).
+/// " into *out" is the script's result, so it is left out of the first.
+fn script_and_c(comment: &str) -> (String, String) {
+    let status = ["LUMA_OK", "LUMA_PENDING", "LUMA_E_"].iter().filter_map(|s| comment.find(s)).min().unwrap_or(comment.len());
+    let (does, rest) = comment.split_at(status);
+    let mut script = Vec::new();
+    let mut c = Vec::new();
+    for sentence in does.split_inclusive(". ").map(str::trim).filter(|s| !s.is_empty()) {
+        let sentence = sentence.replace(" into *out", "");
+        if sentence.contains("*out") || sentence.contains("`user`") || sentence.contains("fn(user") {
+            c.push(sentence);
+        } else {
+            script.push(sentence);
+        }
+    }
+    let rest = rest.trim();
+    if !rest.is_empty() {
+        c.push(rest.to_string());
+    }
+    (script.join(" "), c.join(" "))
+}
+
+/// A file's size as people read it, in the window's language, with its bytes: "277.5 MB (290948256 bytes)".
+pub fn file_size(bytes: u64) -> String {
+    let (amount, unit) = match bytes {
+        0..1024 => return say!("LumaLink.Explore.Bytes", size = bytes),
+        1024..1_048_576 => (bytes as f64 / 1024.0, "LumaLink.Explore.KB"),
+        1_048_576..1_073_741_824 => (bytes as f64 / 1_048_576.0, "LumaLink.Explore.MB"),
+        _ => (bytes as f64 / 1_073_741_824.0, "LumaLink.Explore.GB"),
+    };
+    // The decimal mark of the language's own writing.
+    let mut amount = format!("{amount:.1}");
+    if matches!(crate::text::language(), "UsFrench" | "EuFrench" | "UsSpanish" | "EuSpanish" | "EuGerman" | "EuItalian" | "EuDutch" | "UsPortuguese") {
+        amount = amount.replace('.', ",");
+    }
+    say!("LumaLink.Explore.Size", amount = crate::text::say(unit, &[("n", &amount)]), bytes = say!("LumaLink.Explore.Bytes", size = bytes))
 }
 
 fn messages(store: &Path, language: Option<&str>) -> Result<Vec<(String, String)>> {
@@ -529,6 +583,32 @@ mod tests {
         assert_eq!(actor.entries_for("attack_of").len(), 1);
         assert_eq!(actor.entries_for("actor").len(), 3);
         assert_eq!(actor.entries_for("").len(), 3);
+        // MODQA-050: a function that needs a permission of the calling mod says so first, as a service's does.
+        let kit = "// lumakit 1.2.2: x\nmodule progress\n// The count shown. In dev mode, or for a calling mod the player granted the\n// permission inspect.progress; false otherwise.\npub fn set_grand_stars(count: u32) -> bool  // lumi1:00\n// The count.\npub fn shown() -> u32  // lumi1:01\n";
+        let progress = &kit_modules(kit)[0];
+        assert!(progress.entries[0].1.starts_with(&say!("LumaLink.Explore.FunctionPermissionPlay", name = "inspect.progress")), "{:?}", progress.entries);
+        assert_eq!(progress.entries[1].1, "The count.");
+    }
+
+    #[test]
+    fn a_c_comment_is_split_into_what_a_script_reads_and_what_c_reads() {
+        // MODQA-050: svc.inspect.grand_stars() -> u32 read "... into *out ... LUMA_OK; a null out: ...".
+        let (script, c) = script_and_c("The Grand Stars the Observatory counts now (0 to 6) into *out: the save's, or the count set_grand_stars gave this session. LUMA_OK; a null out: LUMA_E_ARGUMENT, reported.");
+        assert_eq!(script, "The Grand Stars the Observatory counts now (0 to 6): the save's, or the count set_grand_stars gave this session.");
+        assert_eq!(c, "LUMA_OK; a null out: LUMA_E_ARGUMENT, reported.");
+        let (script, c) = script_and_c("Game thread. The play's events come to fn(user, event) at a frame's start (`fn` null: none; `user` null: given back null). LUMA_OK and *out.");
+        assert_eq!(script, "Game thread.");
+        assert_eq!(c, "The play's events come to fn(user, event) at a frame's start (`fn` null: none; `user` null: given back null). LUMA_OK and *out.");
+        assert_eq!(script_and_c("Plain words."), ("Plain words.".to_string(), String::new()));
+    }
+
+    #[test]
+    fn a_files_size_reads_as_people_read_it() {
+        assert_eq!(file_size(500), say!("LumaLink.Explore.Bytes", size = 500));
+        let mb = say!("LumaLink.Explore.MB", n = "277.5");
+        assert_eq!(file_size(290_948_256), say!("LumaLink.Explore.Size", amount = mb, bytes = say!("LumaLink.Explore.Bytes", size = 290_948_256)));
+        assert!(file_size(2048).starts_with(&say!("LumaLink.Explore.KB", n = "2.0")));
+        assert!(file_size(3 * 1_073_741_824).starts_with(&say!("LumaLink.Explore.GB", n = "3.0")));
     }
 
     #[test]
@@ -604,6 +684,11 @@ mod tests {
         let (said, does) = inspect.entries.iter().find(|(s, _)| s.starts_with("svc.inspect.set_grand_stars(")).expect("set_grand_stars");
         assert_eq!(said, "svc.inspect.set_grand_stars(count: u32) -> bool");
         assert!(does.starts_with(&say!("LumaLink.Explore.FunctionPermissionPlay", name = "inspect.progress")), "{does}");
+        // MODQA-050: the script's words first; the header's statuses and outs after, labelled as C's.
+        let (_, does) = inspect.entries.iter().find(|(s, _)| s.starts_with("svc.inspect.grand_stars(")).expect("grand_stars");
+        let in_c = say!("LumaLink.Explore.InC", header = "luma_inspect.h", text = "");
+        let at = does.find(in_c.trim_end()).unwrap_or_else(|| panic!("{does}"));
+        assert!(!does[..at].contains("*out") && !does[..at].contains("LUMA_"), "{does}");
         assert_eq!(inspect.entries.iter().filter(|(_, d)| d.contains("inspect.progress")).count(), 1);
         // A service for C mods alone says so on each of its functions.
         let native = found.iter().find(|s| s.name == "svc.draw.native").expect("svc.draw.native");
@@ -619,6 +704,26 @@ mod tests {
                 assert!(!does.starts_with(|c: char| c.is_ascii_digit()), "{said}: {does}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "needs your imported game: LUMALINK_TEST_GAME, a game.pak"]
+    fn every_message_has_a_name() {
+        // MODQA-050: the game's message file starts with an entry of no id and no words; it is no row.
+        let game = std::path::PathBuf::from(std::env::var_os("LUMALINK_TEST_GAME").expect("LUMALINK_TEST_GAME"));
+        let messages = items(Kind::Messages, &game, &ColumnNames::none(), None).unwrap();
+        assert!(messages.len() > 2000, "{}", messages.len());
+        assert!(messages.iter().all(|m| !m.name.is_empty()), "{:?}", messages.iter().find(|m| m.name.is_empty()));
+    }
+
+    #[test]
+    #[ignore = "needs your imported game: LUMALINK_TEST_GAME, a game.pak"]
+    fn the_games_files_say_their_sizes_as_people_read_them() {
+        // MODQA-050: "290948256 bytes" read as 277.5 MB first.
+        let game = std::path::PathBuf::from(std::env::var_os("LUMALINK_TEST_GAME").expect("LUMALINK_TEST_GAME"));
+        let files = items(Kind::Files, &game, &ColumnNames::none(), None).unwrap();
+        let ending = files.iter().find(|f| f.name == "MovieData/EndingA.thp").expect("EndingA.thp");
+        assert!(ending.detail.starts_with(&say!("LumaLink.Explore.MB", n = "277.5")), "{}", ending.detail);
     }
 
     #[test]

@@ -326,10 +326,22 @@ impl App {
                     ui.set_width(detail.width() - 44.0);
                     ui.add(Label::new(RichText::new(&thing.name).font(chrome::bold(18.0)).color(INK)).wrap());
                     ui.add(Label::new(RichText::new(&thing.detail).size(15.0).color(SOFT)).wrap());
+                    // What the last button did, under the name where it is always seen (MODQA-050: below the list it
+                    // fell past the card's edge).
+                    let mut said_height = 0.0;
+                    let failed = ex.music.as_ref().filter(|(name, _)| thing.music.as_ref() == Some(name)).and_then(|(_, m)| match m {
+                        Music::Failed(why) => Some((why.clone(), RED)),
+                        _ => None,
+                    });
+                    for (words, color) in failed.iter().chain(ex.said.iter()) {
+                        ui.add_space(m.gap / 2.0);
+                        let shown = ui.add(Label::new(RichText::new(words.as_str()).size(14.0).color(*color)).wrap());
+                        said_height += shown.rect.height() + m.gap / 2.0;
+                    }
                     let entries = thing.entries_for(&ex.search);
                     if !thing.more.is_empty() || !entries.is_empty() || model.is_some() {
                         ui.add_space(m.gap / 2.0);
-                        egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() - 170.0).max(PICTURE_SIDE as f32)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() - 170.0 - said_height).max(PICTURE_SIDE as f32)).show(ui, |ui| {
                             if let Some(model) = &model {
                                 ui.label(RichText::new(say!("LumaLink.Explore.Textures")).size(14.0).color(SOFT));
                                 match ex.pictures(&ctx, model, game.clone()) {
@@ -398,14 +410,6 @@ impl App {
                             }
                         }
                     });
-                    if let Some((_, Music::Failed(why))) = ex.music.as_ref().filter(|(name, _)| thing.music.as_ref() == Some(name)) {
-                        ui.add_space(m.gap / 2.0);
-                        ui.add(Label::new(RichText::new(why.as_str()).size(14.0).color(RED)).wrap());
-                    }
-                    if let Some((words, color)) = &ex.said {
-                        ui.add_space(m.gap / 2.0);
-                        ui.add(Label::new(RichText::new(words.as_str()).size(14.0).color(*color)).wrap());
-                    }
                 });
             }
         }

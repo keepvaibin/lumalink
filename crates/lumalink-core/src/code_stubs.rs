@@ -116,8 +116,10 @@ fn one(out: &mut String, u: &UnknownCode) {
     let Some(f) = function else {
         return;
     };
-    // A hook needs a name the language can say: not a static initializer or a function of an unnamed namespace.
+    // A hook needs a name the language can say: not a static initializer or a function of an unnamed namespace. Such
+    // a change is said to have none, with what to do instead (MODQA-017).
     if f.name.contains(' ') {
+        let _ = writeln!(out, "// {}", say!("LumaLink.Stub.NoHook", function = format!("{}{}", f.name, f.params)));
         return;
     }
     let args = match f.arity() {
@@ -229,5 +231,12 @@ mod tests {
         let at = lines.iter().position(|l| *l == format!("// {stub}")).unwrap();
         let after = lines[at + 1..].join("\n");
         assert!(after.contains("MarioActor::control()") && after.contains("0x802B0778  li r3, 0x2") && after.contains("// hook before MarioActor::control("), "{text}");
+        // MODQA-017: a function no hook can name (M3's Moon Jump at 0x80382F20) says so, and what to do instead.
+        let f = crate::game_functions::at(0x8038_2F20).unwrap();
+        assert!(f.name.contains(' '), "{} is one a hook can name: pick another address", f.name);
+        let moon = UnknownCode { address: 0x8038_2F20, own: 0x8038_2F20, ..moon };
+        let (text, _) = super::text("Test", std::slice::from_ref(&moon), &popular).unwrap();
+        assert!(text.contains(&say!("LumaLink.Stub.NoHook", function = format!("{}{}", f.name, f.params))), "{text}");
+        assert!(!text.contains("hook before"), "{text}");
     }
 }

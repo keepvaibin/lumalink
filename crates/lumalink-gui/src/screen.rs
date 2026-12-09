@@ -119,7 +119,7 @@ fn art(painter: &egui::Painter, rect: Rect, r: f32, kind: Kind, icon_at: Pos2, s
 }
 
 /// An item's name: its file's or folder's.
-fn name_of(path: &Path) -> String {
+pub(crate) fn name_of(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
@@ -497,7 +497,7 @@ impl App {
     fn tile(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, rect: Rect, index: usize, here: bool) -> Option<TileAction> {
         let item = &self.items[index];
         let id = Id::new(("tile", item.id));
-        let name = name_of(&item.path);
+        let name = item.name.clone();
         let response = here.then(|| chrome::hit(ui, rect, id, &name, true));
         let pointer_in = here && ui.rect_contains_pointer(rect);
         let focus = response.as_ref().is_some_and(egui::Response::has_focus);
@@ -821,9 +821,9 @@ impl App {
     fn chosen_screen(&mut self, ui: &mut egui::Ui, m: &Measure) {
         let area = m.area;
         let Some(index) = self.chosen.and_then(|id| self.items.iter().position(|i| i.id == id)) else { return };
-        let (id, path, kind, busy, has_lines) = {
+        let (id, path, title, kind, busy, has_lines) = {
             let item = &self.items[index];
-            (item.id, item.path.clone(), item.kind, item.busy, !item.lines.is_empty())
+            (item.id, item.path.clone(), item.name.clone(), item.kind, item.busy, !item.lines.is_empty())
         };
         let bar_top = m.bar_top();
         let side = m.side();
@@ -874,7 +874,7 @@ impl App {
                     let corner = ui.max_rect().right_top();
                     ui.vertical(|ui| {
                         let name_width = (ui.available_width() - if narrow { 0.0 } else { remove_width + 12.0 }).max(80.0);
-                        let name = chrome::fitted(ui.painter(), &name_of(&path), chrome::bold(26.0), INK, name_width, 2, Align::Min);
+                        let name = chrome::fitted(ui.painter(), &title, chrome::bold(26.0), INK, name_width, 2, Align::Min);
                         ui.add(Label::new(name));
                         ui.add_space(2.0);
                         ui.label(RichText::new(kind.label()).size(15.0).color(SOFT));

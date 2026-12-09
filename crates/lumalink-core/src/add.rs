@@ -711,6 +711,8 @@ mod tests {
         assert_eq!(refused("key", r#"{"keyboard": 1}"#), say!("LumaLink.Add.BadDefault.Key", value = r#"{"keyboard": 1}"#));
         assert_eq!(refused("number", r#"{"keyboard":"key:q"}"#), say!("LumaLink.Add.BadDefault.Number", value = r#"{"keyboard":"key:q"}"#));
         assert_eq!(refused("toggle", "yes"), say!("LumaLink.Add.BadDefault.Toggle", value = "yes"));
+        // MODQA-048: its example is a control the game names.
+        assert!(refused("key", r#"{"keyboard": 1}"#).contains("(a)") && !refused("key", r#"{"keyboard": 1}"#).contains("jump"));
         // Each names its own kind's forms only.
         assert!(!refused("key", broken).contains("toggle") && !refused("number", "x").contains("toggle") && !refused("toggle", "x").contains("number"));
         assert!(!folder.join("luma.json").exists() || !std::fs::read_to_string(folder.join("luma.json")).unwrap().contains("\"k\""));

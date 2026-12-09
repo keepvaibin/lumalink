@@ -1565,6 +1565,19 @@ mod tests {
     }
 
     #[test]
+    fn a_mods_own_name_is_read_from_its_folder_and_its_luma() {
+        // MODQA-050: the window calls a mod by its name, not its folder's.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("k8");
+        assert!(matches!(new_mod(&folder, "test.k8", "K8 Moon", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        assert_eq!(mod_name(&folder).as_deref(), Some("K8 Moon"));
+        let luma = dir.path().join("k8.luma");
+        crate::luma_file::write(&crate::luma_file::folder_files(&folder).unwrap(), &luma).unwrap();
+        assert_eq!(mod_name(&luma).as_deref(), Some("K8 Moon"));
+        assert_eq!(mod_name(dir.path()), None);
+    }
+
+    #[test]
     fn a_refused_id_is_said_in_checks_words() {
         let folder = Path::new("mods").join("moon");
         let said = id_error(&folder.join("luma.json"), "../../x".into()).to_string();
@@ -2427,6 +2440,19 @@ pub fn check_scripts(folder: &Path, names: &Path, sdk: Option<PathBuf>, needs: &
     }
     out.push(BuildLine { text: say!("LumaLink.Check.Script", errors = errors.len(), notes = notes.len()), error: !errors.is_empty(), to_stderr: false });
     Ok(out)
+}
+
+/// A mod's own name (its luma.json `name`), from its folder or its .luma; None when it has none to read.
+pub fn mod_name(path: &Path) -> Option<String> {
+    let manifest = if path.is_dir() {
+        std::fs::read(path.join("luma.json")).ok()
+    } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("luma")) {
+        crate::luma_file::read_entry(path, "luma.json").ok()
+    } else {
+        None
+    };
+    let value: serde_json::Value = serde_json::from_slice(&manifest?).ok()?;
+    value.get("name")?.as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 /// Where [`build_mod`] takes the mods a mod needs from ([`crate::build::needed_folder`]).
