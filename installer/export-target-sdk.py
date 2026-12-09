@@ -2,7 +2,8 @@
 installed (docs/modding/reference/lumalink-commands/target.md). It holds the game's self-description and LumaKit's
 source, and none of the game: no program, game module, shader, renderer file or game files.
 
-    python installer/export-target-sdk.py --names <self-description> [--nebula <tree>] [--folder <dir>] [--zip <file>]
+    python installer/export-target-sdk.py --names <self-description> [--nebula <tree>] [--lumakit <file>]
+                                          [--folder <dir>] [--zip <file>]
 
 --names  the game's self-description: an installed Nebula's versions/<version>/luma, or the build folder Nebula's
          installer/build-native-setup.ps1 takes as -Names (luma/ with the function rows, luma_types/ with the type
@@ -10,6 +11,8 @@ source, and none of the game: no program, game module, shader, renderer file or 
 --nebula the Nebula tree of that release (default: nebula/ beside this repository's crates): its SDK headers
          (native/include/luma*), store version (runtime/include/galaxy/store_version.inc), LUMA_API (luma.h), release
          (CMakeLists.txt) and the LumaKit it ships (installer/lumakit/lumakit.luma).
+--lumakit the built LumaKit to ship instead of the Nebula tree's. Its version must be the one of this repository's
+         lumakit/ source, which the SDK carries beside it.
 --folder writes the SDK as a folder (targets/<id> in LumaLink's Setup payload).
 --zip    writes it as a .zip with one folder in it (default, with no --folder: Nebula-<release>-ModSDK.zip here), the
          file `lumalink target add` and the window's Add a target SDK take.
@@ -138,7 +141,7 @@ def copy_self_description(names: Path, luma: Path):
         shutil.copy2(services, luma / "luma_services.json")
 
 
-def export(names: Path, nebula: Path, out: Path) -> dict:
+def export(names: Path, nebula: Path, out: Path, kit: Path | None = None) -> dict:
     release = release_of(nebula)
     major, minor, _ = (int(p) for p in release.split("."))
     luma = out / "luma"
@@ -159,8 +162,12 @@ def export(names: Path, nebula: Path, out: Path) -> dict:
         shutil.copy2(header, sdk / header.name)
     mods = luma / "mods"
     mods.mkdir()
-    shutil.copy2(nebula / "installer/lumakit/lumakit.luma", mods / "lumakit.luma")
+    shutil.copy2(kit or nebula / "installer/lumakit/lumakit.luma", mods / "lumakit.luma")
     shutil.copytree(REPO / "lumakit", out / "lumakit", ignore=shutil.ignore_patterns("code"))
+    built = lumakit_version_of(mods / "lumakit.luma")
+    source = json.loads((out / "lumakit" / "luma.json").read_text(encoding="utf-8")).get("version")
+    if built != source:
+        fail(f"the LumaKit to ship is {built}, its source beside it {source}: give the built one with --lumakit")
     api = luma_api_of(nebula)
     # Keys in the contract's order (CONTRACT-M1-M2 2.1); the self-description and headers in luma/, and what the game
     # serves beside them when the self-description came with it (an install's capabilities.json).
@@ -192,12 +199,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--names", type=Path, required=True)
     parser.add_argument("--nebula", type=Path, default=REPO / "nebula")
+    parser.add_argument("--lumakit", type=Path)
     parser.add_argument("--folder", type=Path)
     parser.add_argument("--zip", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         staged = Path(work) / "sdk"
-        manifest = export(args.names.resolve(), args.nebula.resolve(), staged)
+        manifest = export(args.names.resolve(), args.nebula.resolve(), staged, args.lumakit and args.lumakit.resolve())
         zip_path = args.zip or (None if args.folder else Path(f"Nebula-{manifest['min_nebula']}-ModSDK.zip"))
         if args.folder:
             if args.folder.exists():

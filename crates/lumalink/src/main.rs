@@ -1564,9 +1564,11 @@ fn format(paths: &[PathBuf], check: bool) -> Result<ExitCode> {
 fn services(sdk: Option<PathBuf>, unreachable: bool, forms: bool) -> Result<ExitCode> {
     let names = session().names();
     let Some(sdk) = sdk_folder(sdk, names.as_deref()) else {
-        // No game is installed: the place it would have looked is LUMA_INCLUDE.
-        let looked = names.as_deref().map_or_else(|| "LUMA_INCLUDE".to_string(), |n| n.join("sdk").display().to_string());
-        bail!(say!("LumaLink.Build.NoSdk", folder = looked));
+        // No game is installed and no target has an SDK: say so, and the ways to give one.
+        match names {
+            Some(n) => bail!(say!("LumaLink.Build.NoSdk", folder = n.join("sdk").display())),
+            None => bail!(say!("LumaLink.Services.NoSdk")),
+        }
     };
     if !sdk.join("luma.h").is_file() {
         bail!(say!("LumaLink.Build.NoSdk", folder = sdk.display()));
