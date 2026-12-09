@@ -69,6 +69,7 @@ scratch folder and the report is written.
 import argparse
 import concurrent.futures
 import dataclasses
+import json
 import os
 import re
 import shutil
@@ -937,6 +938,18 @@ def find_examples(docs: Path) -> List[Path]:
     return sorted(found, key=lambda p: p.relative_to(docs).as_posix())
 
 
+def is_library(folder: Path) -> bool:
+    """Whether the mod in `folder` is a library (its luma.json's `library` is true)."""
+    try:
+        return json.loads((folder / "luma.json").read_text(encoding="utf-8")).get("library") is True
+    except (OSError, ValueError):
+        return False
+
+
+def mod_id(folder: Path) -> str:
+    return json.loads((folder / "luma.json").read_text(encoding="utf-8"))["id"]
+
+
 def build_example(cc: Compiler, docs: Path, folder: Path) -> ExampleResult:
     """Build an example mod in a copy (a build writes into its folder) and give its errors."""
     rel = folder.relative_to(docs).as_posix()
@@ -1437,12 +1450,23 @@ def main() -> int:
     src = Sources(prefixes, module_aliases(Path(args.kit), prefixes), shared, cc.functions())
     blocks, files = extract_blocks(docs)
     pages = len(list(docs.rglob("*.md")))
+
+    # A library example is built first and put with LumaKit in the build's mods folder, where the pages' blocks and
+    # the examples that need it find it, as a modder's build finds an installed library.
+    examples: List[ExampleResult] = []
+    found = find_examples(docs)
+    libraries = [f for f in found if is_library(f)]
+    for f in libraries:
+        examples.append(build_example(cc, docs, f))
+        built = cc.work / "examples" / f.relative_to(docs).as_posix().replace("/", "__")
+        installed = cc.mods / mod_id(f)
+        shutil.rmtree(installed, ignore_errors=True)
+        shutil.copytree(built, installed)
     results = compile_blocks(blocks, files, cc, src)
 
-    examples: List[ExampleResult] = []
     if not args.no_examples:
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            examples = list(pool.map(lambda f: build_example(cc, docs, f), find_examples(docs)))
+            examples += list(pool.map(lambda f: build_example(cc, docs, f), [f for f in found if f not in libraries]))
 
     total_links, dead = check_links(docs)
     extras = check_service_pages(docs, Path(args.sdk), cc.functions()) + check_inline_code(docs)
