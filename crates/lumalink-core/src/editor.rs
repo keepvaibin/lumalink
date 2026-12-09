@@ -12,7 +12,7 @@ use lumascript::game::{Game, GameTy};
 use lumascript::Diagnostic;
 use std::collections::{BTreeMap, HashMap};
 
-mod complete;
+pub(crate) mod complete;
 mod query;
 
 pub use complete::{Completion, Completions, Signature, Signatures, MOST_GAME_NAMES};

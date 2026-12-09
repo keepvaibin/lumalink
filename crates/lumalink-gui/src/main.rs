@@ -14,6 +14,7 @@ use luma_validate::{Finding, Level, Report};
 use lumalink_core::targets::{self, Session};
 use lumalink_core::jobs::{self, Convert, Difference, Inputs, Install, LumaList, NewMod, PackOutcome};
 use lumalink_core::{say, text};
+mod music;
 mod screen;
 #[cfg(debug_assertions)]
 mod shot;

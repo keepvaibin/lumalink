@@ -1,5 +1,6 @@
-//! The explorer: the player's game by kind (galaxies, tables, models, messages, sounds, files), narrowed as a search
-//! is typed, each thing with the name a mod uses for it. Opened from a mod folder's screen, a table can be patched in
+//! The explorer: the player's game by kind (galaxies, tables, models, messages, sounds, files), and what a mod can call
+//! (LumaCore's services and LumaKit's modules), narrowed as a search is typed, each thing with the name a mod uses for
+//! it. Opened from a mod folder's screen, a table can be patched in
 //! that mod (`lumalink add patch`). Each kind is read once, away from the window, when its tab is first shown; a chosen
 //! model's textures are read when it is chosen, and shown small.
 
@@ -17,6 +18,13 @@ const PICTURE_SIDE: u32 = 96;
 enum Pictures {
     Working(Receiver<Result<Vec<explore::Picture>, String>>),
     Ready(Vec<(String, [u32; 2], egui::TextureHandle)>),
+    Failed(String),
+}
+
+/// The music track asked for: being read, playing until about when it ends, or why it cannot be played.
+enum Music {
+    Reading(Receiver<Result<Vec<u8>, String>>),
+    Playing(std::time::Instant),
     Failed(String),
 }
 
@@ -38,11 +46,13 @@ pub struct Explorer {
     said: Option<(String, Color32)>,
     /// The textures of the model named first.
     pictures: Option<(String, Pictures)>,
+    /// The music track played last, by its name.
+    music: Option<(String, Music)>,
 }
 
 impl Explorer {
     pub fn new(from: Option<(u64, PathBuf)>) -> Explorer {
-        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None, pictures: None }
+        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None, pictures: None, music: None }
     }
 
     /// Whether a kind is still being read (the debug pictures wait for it).
@@ -59,9 +69,60 @@ impl Explorer {
         self.chosen = chosen.map(str::to_string);
     }
 
-    /// The kinds being read that are done; whether one was.
+    /// Reads the game's music track `name` away from the window, then plays it in place of what plays.
+    fn play(&mut self, name: &str, game: Option<PathBuf>) {
+        let (sender, receiver) = channel();
+        let track = name.to_string();
+        std::thread::spawn(move || {
+            let read = || -> anyhow::Result<Vec<u8>> {
+                let Some(game) = game else { anyhow::bail!(say!("LumaLink.Explore.NoGame")) };
+                explore::music_wav(&game, &track)
+            };
+            let _ = sender.send(read().map_err(|e| format!("{e:#}")));
+        });
+        self.music = Some((name.to_string(), Music::Reading(receiver)));
+    }
+
+    /// Stops the music, if it plays.
+    fn stop(&mut self) {
+        if self.music.take().is_some() {
+            crate::music::stop();
+        }
+    }
+
+    /// The kinds being read that are done; whether one was. A track read is started; one that has ended is no longer
+    /// said to play.
     fn poll(&mut self) -> bool {
         let mut done = false;
+        let mut ended = false;
+        if let Some((name, music)) = &mut self.music {
+            match music {
+                Music::Reading(receiver) => {
+                    if let Ok(read) = receiver.try_recv() {
+                        *music = match read {
+                            Ok(wav) => {
+                                // The WAV's length: its data's bytes over the bytes of a second.
+                                let second = u32::from_le_bytes(wav[28..32].try_into().expect("a WAV header")).max(1);
+                                let length = std::time::Duration::from_secs_f64(f64::from(wav.len() as u32 - 44) / f64::from(second));
+                                if crate::music::play(wav) {
+                                    Music::Playing(std::time::Instant::now() + length)
+                                } else {
+                                    Music::Failed(say!("LumaLink.Explore.NotPlayable", path = name))
+                                }
+                            }
+                            Err(why) => Music::Failed(why),
+                        };
+                        done = true;
+                    }
+                }
+                Music::Playing(end) => ended = std::time::Instant::now() >= *end,
+                Music::Failed(_) => {}
+            }
+        }
+        if ended {
+            self.music = None;
+            done = true;
+        }
         for loaded in self.loaded.values_mut() {
             if let Loaded::Working(receiver) = loaded {
                 if let Ok(result) = receiver.try_recv() {
@@ -121,6 +182,11 @@ impl Explorer {
         let (sender, receiver) = channel();
         std::thread::spawn(move || {
             let read = || -> anyhow::Result<Vec<Thing>> {
+                if kind == Category::Functions {
+                    // What a mod can call is the SDK's and LumaKit's, not the game's.
+                    let sdk = lumalink_core::jobs::sdk_folder(None, names.as_deref());
+                    return explore::functions(sdk.as_deref(), explore::kit_interface(names.as_deref()).as_deref());
+                }
                 let Some(game) = game else { anyhow::bail!(say!("LumaLink.Explore.NoGame")) };
                 let mut columns = ColumnNames::none();
                 if kind == Category::Tables {
@@ -151,6 +217,9 @@ impl App {
 
     /// Back from the explorer: to the mod it was opened from, else Settings.
     pub(super) fn leave_explorer(&mut self) {
+        if let Some(ex) = self.explorer.as_mut() {
+            ex.stop();
+        }
         let from = self.explorer.take().and_then(|e| e.from).map(|(id, _)| id);
         self.view = if from.is_some() { View::Home } else { View::Settings };
         self.chosen = from;
@@ -167,6 +236,10 @@ impl App {
         };
         if ex.poll() {
             ui.ctx().request_repaint();
+        }
+        if ex.music.is_some() {
+            // A track being read is started, and one that ends is said to, without the mouse moving.
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
         if !ex.loaded.contains_key(&ex.kind) {
             ex.start(ex.kind, game.clone(), names, text::language().to_string());
@@ -253,7 +326,8 @@ impl App {
                     ui.set_width(detail.width() - 44.0);
                     ui.add(Label::new(RichText::new(&thing.name).font(chrome::bold(18.0)).color(INK)).wrap());
                     ui.add(Label::new(RichText::new(&thing.detail).size(15.0).color(SOFT)).wrap());
-                    if !thing.more.is_empty() || model.is_some() {
+                    let entries = thing.entries_for(&ex.search);
+                    if !thing.more.is_empty() || !entries.is_empty() || model.is_some() {
                         ui.add_space(m.gap / 2.0);
                         egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() - 170.0).max(PICTURE_SIDE as f32)).show(ui, |ui| {
                             if let Some(model) = &model {
@@ -288,6 +362,15 @@ impl App {
                             for line in &thing.more {
                                 ui.add(Label::new(RichText::new(line).size(14.0).color(INK)).wrap());
                             }
+                            // A service's functions or a LumaKit module's declarations: each as a mod writes it, and
+                            // what it does under it.
+                            for (said, does) in &entries {
+                                ui.add_space(m.gap / 3.0);
+                                ui.add(Label::new(RichText::new(said.as_str()).monospace().size(13.5).color(BLUE_INK)).wrap());
+                                if !does.is_empty() {
+                                    ui.add(Label::new(RichText::new(does.as_str()).size(13.5).color(SOFT)).wrap());
+                                }
+                            }
                         });
                     }
                     ui.add_space(m.gap / 2.0);
@@ -296,12 +379,29 @@ impl App {
                             ui.ctx().copy_text(thing.name.clone());
                             ex.said = Some((say!("LumaLink.Explore.Copied", name = thing.name), GREEN));
                         }
+                        if let Some(track) = thing.music.as_ref().filter(|_| crate::music::CAN_PLAY) {
+                            let this = ex.music.as_ref().filter(|(name, _)| name == track).map(|(_, m)| m);
+                            let (reading, playing) = (matches!(this, Some(Music::Reading(_))), matches!(this, Some(Music::Playing(_))));
+                            if reading {
+                                ui.add_enabled(false, egui::Button::new(say!("LumaLink.Explore.Reading")));
+                            } else if playing {
+                                if ui.button(say!("LumaLink.Explore.Stop")).clicked() {
+                                    ex.stop();
+                                }
+                            } else if ui.button(say!("LumaLink.Explore.Play")).clicked() {
+                                ex.play(track, game.clone());
+                            }
+                        }
                         if let (Some(table), Some((_, folder))) = (&thing.table, &ex.from) {
                             if ui.button(say!("LumaLink.Explore.Patch", name = name_of(folder))).clicked() {
                                 patch = Some((table.clone(), folder.clone()));
                             }
                         }
                     });
+                    if let Some((_, Music::Failed(why))) = ex.music.as_ref().filter(|(name, _)| thing.music.as_ref() == Some(name)) {
+                        ui.add_space(m.gap / 2.0);
+                        ui.add(Label::new(RichText::new(why.as_str()).size(14.0).color(RED)).wrap());
+                    }
                     if let Some((words, color)) = &ex.said {
                         ui.add_space(m.gap / 2.0);
                         ui.add(Label::new(RichText::new(words.as_str()).size(14.0).color(*color)).wrap());

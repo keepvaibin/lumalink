@@ -968,7 +968,7 @@ fn service_signature(service: &str, f: &lumascript::svc::SFn) -> Signature {
 }
 
 /// A service value's type as a script writes it.
-fn sty_text(t: &lumascript::svc::STy) -> String {
+pub(crate) fn sty_text(t: &lumascript::svc::STy) -> String {
     use lumascript::svc::STy;
     match t {
         STy::Bool => "bool".into(),

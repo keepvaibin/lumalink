@@ -494,7 +494,7 @@ fn installed_mod(mods: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// The `.luma` in `shipped` whose luma.json has id `id`: `<id>.luma` first, else any other, by name.
-fn shipped_mod(shipped: &Path, id: &str) -> Option<PathBuf> {
+pub(crate) fn shipped_mod(shipped: &Path, id: &str) -> Option<PathBuf> {
     let has_id = |p: &Path| crate::luma_file::read_entry(p, "luma.json").ok().and_then(|b| manifest_id(&b)).is_some_and(|i| i == id);
     let named = shipped.join(format!("{id}.luma"));
     if named.is_file() && has_id(&named) {

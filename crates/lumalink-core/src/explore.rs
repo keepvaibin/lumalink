@@ -17,10 +17,12 @@ pub enum Kind {
     Messages,
     Sounds,
     Files,
+    /// What a mod can call: LumaCore's services and LumaKit's modules. Read from the SDK and LumaKit, not the game.
+    Functions,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Galaxies, Kind::Tables, Kind::Models, Kind::Messages, Kind::Sounds, Kind::Files];
+    pub const ALL: [Kind; 7] = [Kind::Galaxies, Kind::Tables, Kind::Models, Kind::Messages, Kind::Sounds, Kind::Files, Kind::Functions];
 
     /// Its name on the explorer's tab.
     pub fn word(self) -> String {
@@ -31,6 +33,7 @@ impl Kind {
             Kind::Messages => say!("LumaLink.Explore.Messages"),
             Kind::Sounds => say!("LumaLink.Explore.Sounds"),
             Kind::Files => say!("LumaLink.Explore.Files"),
+            Kind::Functions => say!("LumaLink.Explore.Functions"),
         }
     }
 }
@@ -46,21 +49,34 @@ pub struct Item {
     pub more: Vec<String>,
     /// A table's game path: a mod can patch it (`lumalink add patch`).
     pub table: Option<String>,
+    /// A service's functions or a LumaKit module's declarations: each as a mod writes it, and what it does.
+    pub entries: Vec<(String, String)>,
+    /// A music track's name: it can be played ([`music_wav`]).
+    pub music: Option<String>,
+}
+
+/// Whether every word of `search` (any case) is in `text`; an empty search is in everything.
+fn has_words(text: &str, search: &str) -> bool {
+    let text = text.to_lowercase();
+    search.split_whitespace().all(|w| text.contains(&w.to_lowercase()))
 }
 
 impl Item {
     fn new(name: impl Into<String>, detail: impl Into<String>) -> Item {
-        Item { name: name.into(), detail: detail.into(), more: Vec::new(), table: None }
+        Item { name: name.into(), detail: detail.into(), more: Vec::new(), table: None, entries: Vec::new(), music: None }
     }
 
-    /// Whether `search` (any case; every word of it) is in its name, its detail or its lines.
+    /// Whether `search` (any case; every word of it) is in its name, its detail, its lines, or one of its entries.
     pub fn matches(&self, search: &str) -> bool {
-        let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
-        if words.is_empty() {
-            return true;
-        }
-        let all = format!("{}\n{}\n{}", self.name, self.detail, self.more.join("\n")).to_lowercase();
-        words.iter().all(|w| all.contains(w.as_str()))
+        has_words(&format!("{}\n{}\n{}", self.name, self.detail, self.more.join("\n")), search)
+            || self.entries.iter().any(|(said, does)| has_words(&format!("{said}\n{does}"), search))
+    }
+
+    /// The entries to show for `search`: all of them when it is in the name or the detail (or empty), else those it
+    /// is in, so a search for a function shows that function under its service.
+    pub fn entries_for(&self, search: &str) -> Vec<&(String, String)> {
+        let whole = has_words(&format!("{}\n{}", self.name, self.detail), search);
+        self.entries.iter().filter(|(said, does)| whole || has_words(&format!("{said}\n{does}"), search)).collect()
     }
 }
 
@@ -114,7 +130,14 @@ pub fn items(kind: Kind, store: &Path, names: &ColumnNames, language: Option<&st
             .collect(),
         Kind::Messages => messages(store, language)?.into_iter().map(|(id, words)| Item::new(id, words)).collect(),
         Kind::Sounds => {
-            let mut out: Vec<Item> = streams(store)?.into_iter().map(|name| Item::new(name, say!("LumaLink.Explore.MusicTrack"))).collect();
+            let mut out: Vec<Item> = streams(store)?
+                .into_iter()
+                .map(|name| {
+                    let mut item = Item::new(name.clone(), say!("LumaLink.Explore.MusicTrack"));
+                    item.music = Some(name);
+                    item
+                })
+                .collect();
             out.extend(inspect::list_sounds(store, None)?.into_iter().map(|name| Item::new(name, say!("LumaLink.Explore.SoundEffect"))));
             out
         }
@@ -122,7 +145,151 @@ pub fn items(kind: Kind, store: &Path, names: &ColumnNames, language: Option<&st
             .into_iter()
             .map(|(path, _, size)| Item::new(path, say!("LumaLink.Explore.Bytes", size = size)))
             .collect(),
+        // Not the game's: they come from the SDK and LumaKit ([`functions`]).
+        Kind::Functions => Vec::new(),
     })
+}
+
+/// LumaKit's interface file (`code/lumakit.lumi`) for the self-description folder `names`: the LumaKit the game comes
+/// with (`<names>/mods`), else the one installed in the player's Nebula. None when neither has one.
+pub fn kit_interface(names: Option<&Path>) -> Option<String> {
+    let lumi = format!("code/{}.lumi", lumascript::check::LUMAKIT);
+    let shipped = names
+        .and_then(|n| crate::build::shipped_mod(&n.join("mods"), lumascript::check::LUMAKIT))
+        .and_then(|luma| crate::luma_file::read_entry(&luma, &lumi).ok());
+    let installed = || {
+        let data = crate::installed::Installed::find()?.data;
+        std::fs::read(data.join("mods").join(lumascript::check::LUMAKIT).join(&lumi)).ok()
+    };
+    shipped.or_else(installed).and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// What a mod can call: each LumaCore service the SDK folder `sdk` declares, its functions as a script calls them,
+/// then each module of LumaKit's interface `kit`, its declarations as a script uses them. Each with what its comment
+/// says. Refused when there is neither.
+pub fn functions(sdk: Option<&Path>, kit: Option<&str>) -> Result<Vec<Item>> {
+    if sdk.is_none() && kit.is_none() {
+        anyhow::bail!(say!("LumaLink.Explore.NoSdk"));
+    }
+    let mut out = Vec::new();
+    if let Some(sdk) = sdk {
+        let (services, _) = crate::build::services_of_sdk(sdk);
+        out.extend(services.faces.values().map(service));
+    }
+    if let Some(kit) = kit {
+        out.extend(kit_modules(kit));
+    }
+    Ok(out)
+}
+
+/// A service as the explorer shows it: `svc.<name>`, its version and header, the permission it asks, and each function
+/// with when it came and what it needs.
+fn service(face: &lumascript::svc::Face) -> Item {
+    use crate::editor::complete::sty_text;
+    use lumascript::svc::{Gives, SParam, STy, Shape};
+    let mut item = Item::new(
+        format!("svc.{}", face.name),
+        say!("LumaLink.Explore.Service", version = face.version, count = face.functions.len(), header = face.header),
+    );
+    if let Some(permission) = &face.permission {
+        item.more.push(say!("LumaLink.Explore.ServicePermission", name = permission));
+    }
+    let major = face.version.split('.').next().unwrap_or("1");
+    let outs = |types: &[STy]| match types {
+        [] => String::new(),
+        [one] => sty_text(one),
+        more => format!("({})", more.iter().map(sty_text).collect::<Vec<_>>().join(", ")),
+    };
+    let handle = |h: &STy| {
+        let text = sty_text(h);
+        if text.ends_with('?') { text } else { format!("{text}?") }
+    };
+    for f in &face.functions {
+        let named = format!("svc.{}.{}", face.name, f.name);
+        let mut notes = Vec::new();
+        let said = match &f.shape {
+            Shape::Callable { params, gives } => {
+                let params: Vec<String> = params
+                    .iter()
+                    .map(|p| match p {
+                        SParam::Value { name, ty } => format!("{name}: {}", sty_text(ty)),
+                        SParam::Closure { optional: true } => "fn?".to_string(),
+                        SParam::Closure { optional: false } => "fn".to_string(),
+                        SParam::Callback { name, .. } => format!("{name}: fn"),
+                    })
+                    .collect();
+                let result = match gives {
+                    Gives::Outs(types) => outs(types),
+                    Gives::Answered(types) if types.is_empty() => "bool".to_string(),
+                    Gives::Answered(types) => format!("{}?", outs(types)),
+                    Gives::Number(c) => sty_text(&STy::Number(c.clone())),
+                    Gives::Request { handle: h, .. } | Gives::Stream { handle: Some(h) } => handle(h),
+                    Gives::Stream { handle: None } => String::new(),
+                };
+                let arrow = if result.is_empty() { String::new() } else { format!(" -> {result}") };
+                format!("{named}({}){arrow}", params.join(", "))
+            }
+            Shape::Take { .. } | Shape::SetBy(_) => named,
+            Shape::NotCallable(_) => {
+                notes.push(say!("LumaLink.Explore.COnly"));
+                named
+            }
+        };
+        if f.since > 0 {
+            notes.push(say!("LumaLink.Explore.Since", version = format!("{major}.{}", f.since)));
+        }
+        match &f.permission {
+            Some((name, false)) => notes.push(say!("LumaLink.Explore.FunctionPermission", name = name)),
+            Some((name, true)) => notes.push(say!("LumaLink.Explore.FunctionPermissionPlay", name = name)),
+            None => {}
+        }
+        // The header's comment starts with the version that added it (`1.2.`), which Since says.
+        let mut words: Vec<&str> = f.comment.split_whitespace().collect();
+        if words.first().is_some_and(|w| w.strip_suffix('.').is_some_and(|v| v.split('.').count() == 2 && v.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))) {
+            words.remove(0);
+        }
+        notes.push(words.join(" "));
+        item.entries.push((said, notes.into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join(" ")));
+    }
+    item
+}
+
+/// LumaKit's modules from its interface file: `lumakit.<module>` as a mod's `use` names it, with each `pub`
+/// declaration (its first line, `…` when it goes on) and the comment above it. The version is the file's first line's
+/// (`// lumakit 1.2.2: ...`).
+fn kit_modules(kit: &str) -> Vec<Item> {
+    let id = lumascript::check::LUMAKIT;
+    let version = kit.lines().next().and_then(|l| l.strip_prefix(&format!("// {id} "))).and_then(|l| l.split(':').next()).unwrap_or("?");
+    let mut out = Vec::new();
+    for part in lumascript::lumi::parts(kit) {
+        let mut entries = Vec::new();
+        let mut comment: Vec<&str> = Vec::new();
+        for line in part.text.lines() {
+            let line = line.trim_end();
+            if let Some(words) = line.trim_start().strip_prefix("//") {
+                // A divider (`// ---- the interface ----`) is no declaration's.
+                if words.trim_start().starts_with("--") {
+                    comment.clear();
+                } else {
+                    comment.push(words.trim());
+                }
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("pub ") {
+                // The build's hash of the declaration (`// lumi1:...`) is the checker's, not the reader's.
+                let said = rest.split("  // lumi1:").next().unwrap_or(rest).trim_end();
+                let open = said.matches(['{', '(', '<']).count();
+                let shut = said.matches(['}', ')', '>']).count() - said.matches("->").count();
+                let said = if open > shut { format!("{said} …") } else { said.to_string() };
+                entries.push((said, comment.join(" ")));
+            }
+            comment.clear();
+        }
+        let mut item = Item::new(format!("{id}.{}", part.path), say!("LumaLink.Explore.KitModule", version = version, count = entries.len()));
+        item.entries = entries;
+        out.push(item);
+    }
+    out
 }
 
 fn messages(store: &Path, language: Option<&str>) -> Result<Vec<(String, String)>> {
@@ -162,15 +329,7 @@ pub struct Picture {
 /// texture and, in its second word, where its record lies in the model.
 pub fn model_textures(store: &Path, path: &str, largest: u32) -> Result<Vec<Picture>> {
     use nebula_import::cook::{budget, model_write, texture};
-    use std::io::{Read, Seek, SeekFrom};
-    let files = crate::game_store::GameStore::disc_files(store)?;
-    let Some((_, position, size)) = files.iter().find(|(p, _, _)| p == path) else {
-        anyhow::bail!(say!("LumaLink.Explore.NotInGame", path = path))
-    };
-    let mut bytes = vec![0u8; usize::try_from(*size)?];
-    let mut pak = std::fs::File::open(store).map_err(|e| anyhow::anyhow!("{}: {e}", store.display()))?;
-    pak.seek(SeekFrom::Start(*position))?;
-    pak.read_exact(&mut bytes)?;
+    let bytes = game_file(store, path)?;
     let _scope = budget::scope(budget::MOD_FILE);
     let names = model_write::names(&bytes)?.textures;
     let table = model_write::sections(&bytes)?;
@@ -193,6 +352,66 @@ pub fn model_textures(store: &Path, path: &str, largest: u32) -> Result<Vec<Pict
         out.push(Picture { name, width, height, shown, rgba });
     }
     Ok(out)
+}
+
+/// The bytes of the game's file `path` in the store, as the game reads them.
+fn game_file(store: &Path, path: &str) -> Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let files = crate::game_store::GameStore::disc_files(store)?;
+    let Some((_, position, size)) = files.iter().find(|(p, _, _)| p == path) else {
+        anyhow::bail!(say!("LumaLink.Explore.NotInGame", path = path))
+    };
+    let mut bytes = vec![0u8; usize::try_from(*size)?];
+    let mut pak = std::fs::File::open(store).map_err(|e| anyhow::anyhow!("{}: {e}", store.display()))?;
+    pak.seek(SeekFrom::Start(*position))?;
+    pak.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// The game's music track `name` (a stream, `AudioRes/Stream/<name>.ast`) as a WAV file to play: [`stream_wav`].
+pub fn music_wav(store: &Path, name: &str) -> Result<Vec<u8>> {
+    let path = format!("AudioRes/Stream/{name}.ast");
+    stream_wav(&game_file(store, &path)?).ok_or_else(|| anyhow::anyhow!(say!("LumaLink.Explore.NotPlayable", path = path)))
+}
+
+/// A stream as the store holds it, as a WAV file of its sound: the store's stream is a 32-byte header of little-endian
+/// words (the tag `RTSN`, channels, sample rate, frames, loop flag, loop start, loop end, volume) then 16-bit samples,
+/// the channels interleaved. A stream of more than two channels (a track of layers, each a pair) is its first pair,
+/// which plays first. None when the bytes are not one, or hold fewer samples than the header says.
+pub fn stream_wav(stream: &[u8]) -> Option<Vec<u8>> {
+    let word = |i: usize| stream.get(i * 4..i * 4 + 4).map(|w| u32::from_le_bytes(w.try_into().expect("four bytes")));
+    if stream.get(..4)? != b"RTSN" {
+        return None;
+    }
+    let (channels, rate, frames) = (word(1)?, word(2)?, word(3)?);
+    if !(1..=8).contains(&channels) || !(1000..=192_000).contains(&rate) {
+        return None;
+    }
+    let samples = stream.get(32..32 + usize::try_from(u64::from(frames) * u64::from(channels) * 2).ok()?)?;
+    let kept = channels.min(2);
+    let block = kept * 2;
+    let size = u32::try_from(u64::from(frames) * u64::from(block)).ok().filter(|s| *s <= u32::MAX - 44)?;
+    let mut wav = Vec::with_capacity(44 + samples.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + size).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&(kept as u16).to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * block).to_le_bytes());
+    wav.extend_from_slice(&(block as u16).to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&size.to_le_bytes());
+    if kept == channels {
+        wav.extend_from_slice(samples);
+    } else {
+        for frame in samples.chunks_exact(channels as usize * 2) {
+            wav.extend_from_slice(&frame[..block as usize]);
+        }
+    }
+    Some(wav)
 }
 
 /// `texels` (`width` by `height`) at most `largest` on a side, each pixel the mean of the texels it covers.
@@ -279,6 +498,147 @@ mod tests {
         // Smaller than the largest: as it is. Long and thin: at least one pixel across.
         assert_eq!(smaller(2, 2, &board[..4], 96).0, [2, 2]);
         assert_eq!(smaller(512, 1, &vec![[9, 9, 9, 9]; 512], 64).0, [64, 1]);
+    }
+
+    #[test]
+    fn lumakits_modules_are_its_pub_declarations_each_with_the_comment_above_it() {
+        let kit = "// lumakit 1.2.2: what it gives other mods. Declarations only;\n// runtime layout 4\n\nmodule actor\nuse svc.mods\n\
+            // ---- the interface ----\npub struct Kind {\n    name: text                 // the class name\n    // more on it\n}\n\
+            // Which attack it is.\n// Or none.\npub fn attack_of(msg: u32) -> Attack?  // lumi1:39ad4bff42ba48bf\n\
+            pub enum Shot { Look(frames: u32),\n                Wait(frames: u32) }\nfn hidden()\nmodule hud/panel\n\
+            pub fn ping()  // lumi1:0011223344556677\n";
+        let found = kit_modules(kit);
+        assert_eq!(found.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["lumakit.actor", "lumakit.hud/panel"]);
+        let actor = &found[0];
+        assert_eq!(actor.detail, say!("LumaLink.Explore.KitModule", version = "1.2.2", count = 3));
+        let entries: Vec<(&str, &str)> = actor.entries.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(
+            entries,
+            [
+                // A comment that is a line of its own above a declaration is its, but not a divider; the struct's
+                // own lines are not.
+                ("struct Kind { …", ""),
+                ("fn attack_of(msg: u32) -> Attack?", "Which attack it is. Or none."),
+                ("enum Shot { Look(frames: u32), …", ""),
+            ]
+        );
+        assert_eq!(found[1].entries, [("fn ping()".to_string(), String::new())]);
+        // A search for one function finds its module and shows that function alone under it.
+        assert!(actor.matches("ATTACK_of"));
+        assert!(!actor.matches("ping"));
+        assert_eq!(actor.entries_for("attack_of").len(), 1);
+        assert_eq!(actor.entries_for("actor").len(), 3);
+        assert_eq!(actor.entries_for("").len(), 3);
+    }
+
+    #[test]
+    fn a_stream_of_the_store_becomes_a_wav_of_its_samples() {
+        let samples: Vec<u8> = (0..12u8).collect();
+        let mut stream = b"RTSN".to_vec();
+        for w in [2u32, 32000, 3, 1, 0, 3, 127] {
+            stream.extend_from_slice(&w.to_le_bytes());
+        }
+        stream.extend_from_slice(&samples);
+        let wav = stream_wav(&stream).expect("a stream");
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize, wav.len() - 8);
+        assert_eq!(&wav[8..16], b"WAVEfmt ");
+        // PCM, 2 channels, 32000 a second, 4 bytes a frame, 16 bits.
+        assert_eq!(&wav[20..24], [1, 0, 2, 0]);
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 32000);
+        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), 128_000);
+        assert_eq!(&wav[32..36], [4, 0, 16, 0]);
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 12);
+        assert_eq!(&wav[44..], samples);
+        // More bytes than its frames: the frames only.
+        let mut longer = stream.clone();
+        longer.extend_from_slice(&[9; 8]);
+        assert_eq!(stream_wav(&longer).unwrap(), wav);
+        // Not one: another tag, too few samples, no channels, a rate no sound has.
+        let mut other = stream.clone();
+        other[..4].copy_from_slice(b"STRM");
+        assert_eq!(stream_wav(&other), None);
+        assert_eq!(stream_wav(&stream[..stream.len() - 1]), None);
+        let mut none = stream.clone();
+        none[4] = 0;
+        assert_eq!(stream_wav(&none), None);
+        let mut slow = stream.clone();
+        slow[8..12].copy_from_slice(&5u32.to_le_bytes());
+        assert_eq!(stream_wav(&slow), None);
+        assert_eq!(stream_wav(&stream[..20]), None);
+        // Four channels (two layers): the first pair of each frame.
+        let mut layers = stream.clone();
+        layers[4..8].copy_from_slice(&4u32.to_le_bytes());
+        layers[12..16].copy_from_slice(&2u32.to_le_bytes());
+        layers.extend_from_slice(&[12, 13, 14, 15]);
+        let wav = stream_wav(&layers).expect("a stream of layers");
+        assert_eq!(&wav[20..24], [1, 0, 2, 0]);
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 8);
+        assert_eq!(&wav[44..], [0, 1, 2, 3, 8, 9, 10, 11]);
+        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize, wav.len() - 8);
+    }
+
+    #[test]
+    fn with_no_sdk_and_no_lumakit_there_are_no_functions_to_show() {
+        assert_eq!(functions(None, None).unwrap_err().to_string(), say!("LumaLink.Explore.NoSdk"));
+        assert_eq!(functions(None, Some("// lumakit 1.0.0: x\nmodule a\npub fn b()\n")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_sdks_services_list_their_functions_as_a_script_calls_them() {
+        let Some(sdk) = std::env::var_os("LUMA_SDK").map(std::path::PathBuf::from) else {
+            eprintln!("skipped: LUMA_SDK is not set (the SDK's headers)");
+            return;
+        };
+        let (services, unread) = crate::build::services_of_sdk(&sdk);
+        assert!(unread.is_empty(), "{unread:?}");
+        let found = functions(Some(&sdk), None).unwrap();
+        assert_eq!(found.len(), services.faces.len());
+        assert!(found.len() >= 30, "{}", found.len());
+        let inspect = found.iter().find(|s| s.name == "svc.inspect").expect("svc.inspect");
+        let face = &services.faces["inspect"];
+        assert_eq!(inspect.entries.len(), face.functions.len());
+        assert_eq!(inspect.detail, say!("LumaLink.Explore.Service", version = face.version, count = face.functions.len(), header = "luma_inspect.h"));
+        // A function's permission outside Dev Mode is said with it, and only with it.
+        let (said, does) = inspect.entries.iter().find(|(s, _)| s.starts_with("svc.inspect.set_grand_stars(")).expect("set_grand_stars");
+        assert_eq!(said, "svc.inspect.set_grand_stars(count: u32) -> bool");
+        assert!(does.starts_with(&say!("LumaLink.Explore.FunctionPermissionPlay", name = "inspect.progress")), "{does}");
+        assert_eq!(inspect.entries.iter().filter(|(_, d)| d.contains("inspect.progress")).count(), 1);
+        // A service for C mods alone says so on each of its functions.
+        let native = found.iter().find(|s| s.name == "svc.draw.native").expect("svc.draw.native");
+        assert!(!native.entries.is_empty());
+        assert!(native.entries.iter().all(|(_, d)| d.starts_with(&say!("LumaLink.Explore.COnly"))));
+        assert!(native.more.iter().any(|l| l.contains("native")), "{:?}", native.more);
+        // Every function is said as a call, with what its comment says.
+        for s in &found {
+            for (said, does) in &s.entries {
+                assert!(said.starts_with(&format!("{}.", s.name)), "{said}");
+                assert!(!does.is_empty(), "{said}");
+                assert!(!does.contains("/*") && !does.contains("  "), "{said}: {does}");
+                assert!(!does.starts_with(|c: char| c.is_ascii_digit()), "{said}: {does}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs your imported game: LUMALINK_TEST_GAME, a game.pak"]
+    fn each_music_track_of_the_game_plays_as_a_wav() {
+        let game = std::path::PathBuf::from(std::env::var_os("LUMALINK_TEST_GAME").expect("LUMALINK_TEST_GAME"));
+        let sounds = items(Kind::Sounds, &game, &ColumnNames::none(), None).unwrap();
+        let tracks: Vec<&str> = sounds.iter().filter_map(|s| s.music.as_deref()).collect();
+        assert!(tracks.len() >= 50, "{}", tracks.len());
+        assert!(sounds.iter().filter(|s| s.music.is_none()).all(|s| s.detail == say!("LumaLink.Explore.SoundEffect")));
+        for track in &tracks {
+            let wav = music_wav(&game, track).unwrap_or_else(|e| panic!("{track}: {e:#}"));
+            let rate = u32::from_le_bytes(wav[24..28].try_into().unwrap());
+            let data = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+            assert_eq!(data, wav.len() - 44, "{track}");
+            // Longer than a second, and not silence.
+            assert!(data > rate as usize * 2, "{track}");
+            assert!(wav[44..].iter().any(|&b| b != 0), "{track}");
+        }
+        assert!(music_wav(&game, "NoSuchTrack").is_err());
     }
 
     #[test]
