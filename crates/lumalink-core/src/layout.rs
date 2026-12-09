@@ -66,6 +66,8 @@ pub struct PatchFile {
     pub xml: PathBuf,
     pub sd_root: PathBuf,
     pub riivolution_dir: PathBuf,
+    /// The choices a Dolphin mod descriptor saved for it, by option key (they win over riivolution/config).
+    pub preset: Option<std::collections::BTreeMap<String, usize>>,
 }
 
 /// What was found in a mod.
@@ -81,6 +83,8 @@ pub struct Layout {
     pub pack: Option<PackInfo>,
     /// Compiled code for the Wii (`CustomCode_*.bin`, `.gct`, `.dol`, `.rel`).
     pub wii_code: Vec<PathBuf>,
+    /// The name a Dolphin mod descriptor gives the mod (`display-name`).
+    pub preset_name: Option<String>,
 }
 
 impl Layout {
@@ -105,9 +109,10 @@ impl Layout {
                 .unwrap_or_default();
             xmls.sort();
             for xml in xmls {
-                layout.patches.push(PatchFile { xml, sd_root: sd_root.clone(), riivolution_dir: riivolution_dir.clone() });
+                layout.patches.push(PatchFile { xml, sd_root: sd_root.clone(), riivolution_dir: riivolution_dir.clone(), preset: None });
             }
         }
+        dolphin_descriptors(root, &mut layout);
         for entry in WalkDir::new(root).max_depth(8).into_iter().filter_map(Result::ok) {
             if !entry.file_type().is_file() {
                 continue;
@@ -156,14 +161,96 @@ impl Layout {
         layout
     }
 
-    /// The saved choices beside a patch file, for this disc.
+    /// The saved choices beside a patch file, for this disc, with a Dolphin descriptor's over them.
     pub fn saved_choices(patch: &PatchFile, game_id: &str) -> std::collections::BTreeMap<String, usize> {
         let name = format!("{}.xml", game_id.get(..4).unwrap_or(game_id));
-        child_any_case(&patch.riivolution_dir, "config")
+        let mut saved = child_any_case(&patch.riivolution_dir, "config")
             .and_then(|config| child_any_case(&config, &name))
             .and_then(|file| fs::read(file).ok())
             .map(|bytes| riivolution::parse_config(&riivolution::decode(&bytes)))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(preset) = &patch.preset {
+            saved.extend(preset.iter().map(|(k, v)| (k.clone(), *v)));
+        }
+        saved
+    }
+}
+
+/// A file found by name anywhere under `root` (any case), the one nearest the top: a descriptor's path that no longer
+/// leads anywhere, because the mod was zipped from another folder.
+fn find_by_name(root: &Path, name: &str) -> Option<PathBuf> {
+    WalkDir::new(root)
+        .max_depth(8)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))
+        .min_by_key(|e| e.depth())
+        .map(|e| e.path().to_path_buf())
+}
+
+/// A descriptor's path: from the descriptor's folder as written, then from the mod's top, then (relocated) the file or
+/// folder of that name anywhere in the mod.
+fn descriptor_path(root: &Path, beside: &Path, written: &str, folder: bool) -> Option<PathBuf> {
+    let written = written.replace('\\', "/");
+    let relative = written.trim_start_matches('/');
+    let fits = |p: &Path| if folder { p.is_dir() } else { p.is_file() };
+    let inside = |p: &Path| p.starts_with(root);
+    for candidate in [beside.join(relative), root.join(relative)] {
+        if fits(&candidate) && inside(&candidate) && crate::source::safe_relative(relative).is_some() {
+            return Some(candidate);
+        }
+    }
+    let name = relative.rsplit('/').find(|p| !p.is_empty())?;
+    find_by_name(root, name).filter(|p| fits(p))
+}
+
+/// Dolphin's mod descriptors (`"type": "dolphin-game-mod-descriptor"`, a `.json` a few folders down): each Riivolution
+/// patch it names, with its SD root and the choices it saved, and its display name.
+fn dolphin_descriptors(root: &Path, layout: &mut Layout) {
+    let mut found: Vec<PathBuf> = WalkDir::new(root)
+        .max_depth(4)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("json")))
+        .filter(|e| e.metadata().is_ok_and(|m| m.len() <= 1024 * 1024))
+        .map(|e| e.path().to_path_buf())
+        .collect();
+    found.sort();
+    for file in found {
+        let Ok(value) = fs::read(&file).map(|b| serde_json::from_slice::<serde_json::Value>(&b).unwrap_or_default()) else { continue };
+        if value.get("type").and_then(|t| t.as_str()) != Some("dolphin-game-mod-descriptor") {
+            continue;
+        }
+        let beside = file.parent().unwrap_or(root).to_path_buf();
+        if layout.preset_name.is_none() {
+            layout.preset_name = value.get("display-name").and_then(|n| n.as_str()).map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+        }
+        let patches = value.pointer("/riivolution/patches").and_then(|p| p.as_array()).cloned().unwrap_or_default();
+        for patch in patches {
+            let Some(xml) = patch.get("xml").and_then(|x| x.as_str()).and_then(|x| descriptor_path(root, &beside, x, false)) else { continue };
+            let riivolution_dir = xml.parent().unwrap_or(root).to_path_buf();
+            let sd_root = patch
+                .get("root")
+                .and_then(|r| r.as_str())
+                .and_then(|r| if r.trim_matches('/').is_empty() { Some(beside.clone()) } else { descriptor_path(root, &beside, r, true) })
+                .unwrap_or_else(|| if riivolution_dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("riivolution")) { riivolution_dir.parent().unwrap_or(root).to_path_buf() } else { beside.clone() });
+            // Each saved choice by Riivolution's key for its option: the id, else the section's name and the option's.
+            let mut preset = std::collections::BTreeMap::new();
+            for option in patch.get("options").and_then(|o| o.as_array()).cloned().unwrap_or_default() {
+                let text = |k: &str| option.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let key = if text("option-id").is_empty() { format!("{}{}", text("section-name"), text("option-name")) } else { text("option-id") };
+                if let Some(choice) = option.get("choice").and_then(|c| c.as_u64()) {
+                    preset.insert(key, choice as usize);
+                }
+            }
+            match layout.patches.iter_mut().find(|p| p.xml == xml) {
+                Some(have) => {
+                    have.sd_root = sd_root;
+                    have.preset = Some(preset);
+                }
+                None => layout.patches.push(PatchFile { xml, sd_root, riivolution_dir, preset: Some(preset) }),
+            }
+        }
     }
 }
 
@@ -188,6 +275,47 @@ mod tests {
         assert_eq!(layout.patches[0].sd_root, dir.path().join("Mod v1"));
         assert!(layout.files_root.is_none());
         assert!(layout.loose.is_empty());
+    }
+
+    /// Dolphin's mod descriptor: its patch's XML and SD root from the descriptor's folder, its saved choices by
+    /// Riivolution's option keys (an id, else section and option names), its display name; a path that moved when the
+    /// mod was zipped is found by its name.
+    #[test]
+    fn a_dolphin_descriptor_names_its_patch_root_and_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "Pack/riivolution/pack.xml");
+        touch(dir.path(), "Pack/files/StageData/a.arc");
+        fs::write(
+            dir.path().join("Pack.json"),
+            r#"{"type": "dolphin-game-mod-descriptor", "version": 1, "base-file": "C:/games/SMG.iso", "display-name": "Night Pack",
+               "riivolution": {"patches": [{"xml": "Pack/riivolution/pack.xml", "root": "/Pack",
+                 "options": [{"section-name": "Pack", "option-id": "look", "option-name": "Look", "choice": 2},
+                             {"section-name": "Pack", "option-name": "Music", "choice": 1}]}]}}"#,
+        )
+        .unwrap();
+        let layout = Layout::of(dir.path());
+        assert_eq!(layout.preset_name.as_deref(), Some("Night Pack"));
+        assert_eq!(layout.patches.len(), 1, "{:?}", layout.patches);
+        assert_eq!(layout.patches[0].sd_root, dir.path().join("Pack"));
+        let saved = Layout::saved_choices(&layout.patches[0], "RMGE01");
+        assert_eq!(saved.get("look"), Some(&2));
+        assert_eq!(saved.get("PackMusic"), Some(&1));
+        // Zipped from elsewhere: the paths written no longer lead anywhere; the files of those names are taken.
+        let dir = tempfile::tempdir().unwrap();
+        touch(dir.path(), "Top/riivolution/pack.xml");
+        fs::write(
+            dir.path().join("Top/mod.json"),
+            r#"{"type": "dolphin-game-mod-descriptor", "riivolution": {"patches": [{"xml": "D:/Mods/Old/riivolution/pack.xml", "root": "D:/Mods/Old"}]}}"#,
+        )
+        .unwrap();
+        let layout = Layout::of(dir.path());
+        assert_eq!(layout.patches.len(), 1);
+        assert_eq!(layout.patches[0].xml, dir.path().join("Top/riivolution/pack.xml"));
+        assert_eq!(layout.patches[0].sd_root, dir.path().join("Top"));
+        // Any other JSON is not a descriptor.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("x.json"), r#"{"type": "something-else"}"#).unwrap();
+        assert!(Layout::of(dir.path()).patches.is_empty());
     }
 
     #[test]

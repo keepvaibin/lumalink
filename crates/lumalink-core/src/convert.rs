@@ -541,7 +541,12 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
 
     // About the mod.
     let file_name = crate::source::mod_name(input);
-    let shown = given.name.clone().or_else(|| pack.map(|p| p.title.clone()).filter(|t| !t.trim().is_empty())).unwrap_or(file_name);
+    let shown = given
+        .name
+        .clone()
+        .or_else(|| pack.map(|p| p.title.clone()).filter(|t| !t.trim().is_empty()))
+        .or_else(|| layout.preset_name.clone())
+        .unwrap_or(file_name);
     let name = line(&shown, "mod");
     out.id = id_of(&name);
     // The code patches with no setting: each with its game function and a hook to start from, for the modder.
