@@ -276,6 +276,16 @@ pub fn base_from_store(store: &Path) {
     }
 }
 
+/// The imported game (`store`) and the disc named (`base`) forgotten after a conversion that set them.
+pub fn clear_base(store: bool, base: bool) {
+    if base || store {
+        *BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    if store {
+        *STORE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
 /// What `--base` names, when it's a whole game.
 pub fn set_base_game(path: Option<PathBuf>) {
     *BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()) = path;
@@ -301,6 +311,61 @@ pub(crate) fn original_files() -> Result<std::collections::HashMap<String, (u64,
     })?;
     files.insert("sys/main.dol".to_string(), (game.dol.len() as u64, cook::texture::xxh64(&game.dol)));
     Ok(files)
+}
+
+/// A file of a folder found by its path in any case (an extracted disc keeps the disc's case, a patch may not).
+fn find_any_case(root: &Path, relative: &str) -> Option<PathBuf> {
+    let mut at = root.to_path_buf();
+    for part in relative.split('/').filter(|p| !p.is_empty()) {
+        let exact = at.join(part);
+        at = if exact.exists() {
+            exact
+        } else {
+            fs::read_dir(&at).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(part)))?
+        };
+    }
+    at.is_file().then_some(at)
+}
+
+/// One file of the player's own game as the disc has it (a disc path, any case, with or without its leading '/'):
+/// from the disc or folder named with `--base`, else from the imported game when the file it stores is the disc's own
+/// bytes (the import's record of the disc gives the same size and XXH64; a file the import cooked is not). None when
+/// neither has it as the disc does. A patch that writes part of a file is applied to these bytes.
+pub fn original_file(path: &str) -> Result<Option<Vec<u8>>> {
+    use nebula_import::cook;
+    let wanted = path.trim_start_matches('/').to_string();
+    if let Some(base) = BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        if base.is_dir() {
+            let data = if base.join("DATA").join("files").is_dir() { base.join("DATA") } else { base.clone() };
+            return Ok(find_any_case(&data.join("files"), &wanted).map(fs::read).transpose()?);
+        }
+        // A disc image: its files in disc order, read until this one.
+        let mut game = nebula_import::ChangedGame::open(&base).with_context(|| say!("LumaLink.Source.NotThisGame", path = base.display()))?;
+        let mut found = None;
+        let stop = "found";
+        let read = game.visit_files(&mut |p, bytes| {
+            if p.trim_start_matches('/').eq_ignore_ascii_case(&wanted) {
+                found = Some(bytes);
+                bail!(stop);
+            }
+            Ok(())
+        });
+        match read {
+            Err(e) if found.is_none() || e.to_string() != stop => return Err(e),
+            _ => return Ok(found),
+        }
+    }
+    let Some(store) = STORE.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return Ok(None);
+    };
+    let Ok(record) = original_files() else {
+        return Ok(None);
+    };
+    let Some((size, hash)) = record.get(&wanted.to_ascii_lowercase()).copied() else {
+        return Ok(None);
+    };
+    let pak = nebula_import::store_view::PakStore::open(&store).with_context(|| say!("LumaLink.CannotRead", path = store.display()))?;
+    Ok(pak.file(&wanted)?.filter(|b| b.len() as u64 == size && cook::texture::xxh64(b) == hash))
 }
 
 /// A mod that's a whole changed game: only the files that differ from the player's, in the folders of the disc, with its

@@ -336,6 +336,10 @@ enum Command {
         /// Write the mod without the files the game cannot use, naming each.
         #[arg(long)]
         accept_losses: bool,
+        /// Your own disc (an image or an extracted folder): patches that write part of a file are applied to its
+        /// bytes, and a changed program is compared with its program.
+        #[arg(long, value_name = "DISC")]
+        base: Option<PathBuf>,
     },
     /// The editor server: the Language Server Protocol over stdin and stdout for a mod's LumaScript.
     Lsp {
@@ -583,14 +587,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Test { folder, bin, runner, python, work, lock, renderer, game } => test(&folder, bin, runner, python, work, lock, renderer, game),
         Command::Format { paths, check } => format(&paths, check),
         Command::Add(args) => add(*args),
-        Command::Convert { from, folder, game, name, authors, accept_losses } => {
+        Command::Convert { from, folder, game, name, authors, accept_losses, base } => {
             // The session's game files place the files and name the textures when no other is named.
             let game = game.or_else(|| {
                 let found = session().game();
                 said_game(found.as_deref());
                 found
             });
-            convert(&from, &folder, game, name, authors, accept_losses)
+            convert(&from, &folder, game, name, authors, accept_losses, base)
         }
         Command::Lsp { names, sdk, no_installed } => lsp(names, sdk, no_installed),
         Command::Services { sdk, unreachable, forms } => services(sdk, unreachable, forms),
@@ -1149,10 +1153,10 @@ fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[String
 }
 
 /// The mod at `from` as the mod folder `folder` in the one form, then checked as `check` checks it.
-fn convert(from: &Path, folder: &Path, game: Option<PathBuf>, name: Option<String>, authors: Vec<String>, accept_losses: bool) -> Result<ExitCode> {
+fn convert(from: &Path, folder: &Path, game: Option<PathBuf>, name: Option<String>, authors: Vec<String>, accept_losses: bool, base: Option<PathBuf>) -> Result<ExitCode> {
     use lumalink_core::convert::Given;
     let check = Inputs { names: None, platforms: vec![], game, no_installed: false, mods: None }.resolved();
-    match jobs::convert(from, folder, &Given { name, authors, accept_losses }, &check)? {
+    match jobs::convert(from, folder, &Given { name, authors, accept_losses, base }, &check)? {
         jobs::Convert::Losses(losses) => {
             for (path, why) in &losses.0 {
                 println!("  {}", say!("LumaLink.Convert.LeftOut", path = path, why = why));

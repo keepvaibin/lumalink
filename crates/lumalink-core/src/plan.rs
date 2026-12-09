@@ -5,7 +5,7 @@ use crate::known_patches;
 use crate::say;
 use crate::layout::{self, Layout, PatchFile};
 use crate::riivolution::{self, Disc, FilePatch, FolderPatch, MemoryPatch};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -384,6 +384,50 @@ fn base_program(store: Option<&GameStore>) -> Option<Vec<u8>> {
     fs::read(folder.join("game-inputs").join("sys").join("main.dol")).ok()
 }
 
+/// The bytes a partial `<file>` takes from its external file: `length` from `fileoffset` (0: to the end).
+fn written_length(external: &[u8], file_offset: u64, length: u64) -> u64 {
+    let rest = (external.len() as u64).saturating_sub(file_offset);
+    if length == 0 { rest } else { length.min(rest) }
+}
+
+/// Riivolution's partial `<file>`: `length` bytes (0: the rest) of `external` from `file_offset`, written at `offset` of
+/// the disc's file `base`. With `resize` (Riivolution's default) the file ends where the written bytes end; without it
+/// the file keeps its size, and bytes that would pass its end are not written. None when `file_offset` is past the
+/// external file's end, or the length asks for more than it holds (Riivolution reads nothing then).
+pub fn splice(base: &[u8], external: &[u8], offset: u64, file_offset: u64, length: u64, resize: bool) -> Option<Vec<u8>> {
+    let start = usize::try_from(file_offset).ok().filter(|s| *s <= external.len())?;
+    let take = if length == 0 { external.len() - start } else { usize::try_from(length).ok().filter(|l| start + l <= external.len())? };
+    let at = usize::try_from(offset).ok()?;
+    let end = at.checked_add(take)?;
+    let mut out = base.to_vec();
+    if resize {
+        out.resize(end, 0);
+        out[at..end].copy_from_slice(&external[start..start + take]);
+    } else if at < out.len() {
+        let stop = end.min(out.len());
+        out[at..stop].copy_from_slice(&external[start..start + (stop - at)]);
+    }
+    Some(out)
+}
+
+/// Where the files made by partial patches are written while a conversion runs (`set_work`): the conversion copies
+/// them into the mod. Without one, a folder of this process under the system's temporary folder.
+static SPLICED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The folder for the files partial patches make, for this conversion (None after it).
+pub fn set_work(folder: Option<PathBuf>) {
+    *SPLICED.lock().unwrap_or_else(|e| e.into_inner()) = folder;
+}
+
+fn spliced_file(disc: &str, bytes: &[u8]) -> Result<PathBuf> {
+    let root = SPLICED.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_else(|| std::env::temp_dir().join(format!("lumalink-spliced-{}", std::process::id())));
+    let relative = crate::source::safe_relative(disc.trim_start_matches('/')).with_context(|| say!("LumaLink.Convert.NotAPlace", path = disc))?;
+    let file = root.join(relative);
+    fs::create_dir_all(file.parent().unwrap_or(&root)).with_context(|| say!("LumaLink.CannotMake", path = root.display()))?;
+    fs::write(&file, bytes).with_context(|| say!("LumaLink.CannotMake", path = file.display()))?;
+    Ok(file)
+}
+
 /// What the game has where each code patch writes, from the imported game's program when the patch is for its release.
 fn game_instructions(unknown: &mut [UnknownCode], store: Option<&GameStore>) {
     let Some(release) = store.and_then(|s| s.game_id.chars().nth(3)) else {
@@ -409,7 +453,7 @@ impl Builder<'_> {
             return;
         };
         if f.offset != 0 || f.file_offset != 0 || f.length != 0 || !f.resize {
-            self.plan.note(Level::Lost, say!("LumaLink.Plan.PatchedInPart", path = f.disc));
+            self.part(sd_root, patch_root, &host, f);
             return;
         }
         if f.disc.eq_ignore_ascii_case("main.dol") || f.disc.eq_ignore_ascii_case("/main.dol") {
@@ -482,6 +526,71 @@ impl Builder<'_> {
     }
 
     /// A whole main.dol in a mod: what it changes, against the game's own.
+    /// A `<file>` that writes part of a disc file (`offset`, `fileoffset`, `length`, `resize="false"`): applied to the
+    /// game's own bytes of that file (source::original_file) and set whole, as the game cooks a replaced file. Into the
+    /// program, its writes are read as a changed program's are.
+    fn part(&mut self, sd_root: &Path, patch_root: &Path, host: &Path, f: &FilePatch) {
+        let Ok(external) = fs::read(host) else {
+            self.plan.note(Level::Lost, say!("LumaLink.Plan.NotInMod", path = f.external, disc = f.disc));
+            return;
+        };
+        if f.disc.trim_start_matches('/').eq_ignore_ascii_case("main.dol") {
+            let Some(original) = base_program(self.store) else {
+                self.plan.note(Level::Lost, say!("LumaLink.Plan.NeedsBase"));
+                return;
+            };
+            match splice(&original, &external, f.offset, f.file_offset, f.length, f.resize) {
+                Some(changed) => match crate::gecko::program_changes(&changed, &original) {
+                    Some(writes) => self.writes(sd_root, patch_root, writes),
+                    None => self.plan.note(Level::Lost, say!("LumaLink.Plan.NotAProgram")),
+                },
+                None => self.plan.note(Level::Lost, say!("LumaLink.Plan.PartPastEnd", path = f.disc, file = f.external)),
+            }
+            return;
+        }
+        let paths = if f.disc.starts_with('/') {
+            vec![f.disc.clone()]
+        } else {
+            match self.store {
+                Some(store) => store.named(&f.disc),
+                None => Vec::new(),
+            }
+        };
+        if paths.is_empty() {
+            self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = f.disc));
+            return;
+        }
+        for path in paths {
+            let base = match crate::source::original_file(&path) {
+                Ok(Some(bytes)) => bytes,
+                // A new file the patch makes from nothing.
+                Ok(None) if f.create && self.store.is_none_or(|s| !s.has(&path)) => Vec::new(),
+                Ok(None) => {
+                    self.plan.note(Level::Lost, say!("LumaLink.Plan.PartNoBase", path = path));
+                    continue;
+                }
+                Err(error) => {
+                    self.plan.note(Level::Lost, say!("LumaLink.Plan.PartNoBase", path = path));
+                    self.plan.note(Level::Info, format!("{error:#}"));
+                    continue;
+                }
+            };
+            let Some(bytes) = splice(&base, &external, f.offset, f.file_offset, f.length, f.resize) else {
+                self.plan.note(Level::Lost, say!("LumaLink.Plan.PartPastEnd", path = path, file = f.external));
+                continue;
+            };
+            let written = spliced_file(&path, &bytes);
+            match written {
+                Ok(file) => {
+                    let count = written_length(&external, f.file_offset, f.length);
+                    self.plan.note(Level::Info, say!("LumaLink.Plan.PatchedPart", path = path, bytes = count, offset = format!("0x{:X}", f.offset)));
+                    self.plan.set(&path, &file);
+                }
+                Err(error) => self.plan.note(Level::Lost, format!("{error:#}")),
+            }
+        }
+    }
+
     fn changed_program(&mut self, sd_root: &Path, patch_root: &Path, host: &Path) {
         let Some(changed) = fs::read(host).ok() else {
             return;
@@ -1262,7 +1371,8 @@ mod tests {
         assert_eq!(plan.layers[1].when.version, ['P']);
         let text: Vec<_> = plan.notes.iter().map(|n| n.text.as_str()).collect();
         assert!(text.iter().any(|t| t.contains("/ObjectData/New.arc") && t.contains("does not create")), "{text:?}");
-        assert!(text.iter().any(|t| t.contains("patched in part")), "{text:?}");
+        // A part of a file, with no game bytes to write it into: named, with how to give them.
+        assert!(text.iter().any(|t| *t == say!("LumaLink.Plan.PartNoBase", path = "/ObjectData/Part.arc")), "{text:?}");
         assert!(text.iter().any(|t| t.contains("/M/none.arc")), "{text:?}");
         assert_eq!(plan.native_patches[&known_patches::id::SKELETAL_FISH_BABY_NO_BUBBLE], 1);
         assert_eq!(plan.known_patches.len(), 2);

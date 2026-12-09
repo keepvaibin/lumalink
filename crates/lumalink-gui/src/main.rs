@@ -229,7 +229,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
             (lines, None)
         }
         Job::Convert { folder, accept_losses } => {
-            let given = lumalink_core::convert::Given { name: None, authors: vec![], accept_losses };
+            let given = lumalink_core::convert::Given { name: None, authors: vec![], accept_losses, base: None };
             match jobs::convert(path, &folder, &given, inputs)? {
                 Convert::Losses(losses) => {
                     let mut lines: Vec<Line> = losses.0.iter().map(|(p, why)| Line::words(say!("LumaLink.Convert.LeftOut", path = p, why = why), AMBER)).collect();
@@ -256,7 +256,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
             let work = tempfile::tempdir()?;
             let stem = luma.file_stem().map_or_else(|| "mod".into(), |s| s.to_string_lossy().into_owned());
             let folder = work.path().join(&stem);
-            let given = lumalink_core::convert::Given { name: None, authors: vec![], accept_losses };
+            let given = lumalink_core::convert::Given { name: None, authors: vec![], accept_losses, base: None };
             match jobs::convert(path, &folder, &given, inputs)? {
                 Convert::Losses(losses) => {
                     let mut lines: Vec<Line> = losses.0.iter().map(|(p, why)| Line::words(say!("LumaLink.Convert.LeftOut", path = p, why = why), AMBER)).collect();

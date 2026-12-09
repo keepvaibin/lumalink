@@ -27,6 +27,9 @@ pub struct Given {
     pub authors: Vec<String>,
     /// Write the mod without the files the game cannot use.
     pub accept_losses: bool,
+    /// The player's own disc (an image or an extracted folder): the bytes a patch that writes part of a file is applied
+    /// to, and the program code patches are compared with.
+    pub base: Option<std::path::PathBuf>,
 }
 
 /// What came of a conversion.
@@ -114,15 +117,17 @@ impl Taken {
     }
 }
 
-/// The releases a version letter of the previous engine stands for (the disc id's fourth letter). Korean discs are
-/// none of the form's regions (luma_validate::REGIONS).
+/// The release a version letter of the previous engine stands for (the disc id's fourth letter), when the form has it
+/// as a region (luma_validate::REGIONS: the Korean disc, RMGK01, from format 1.1).
 fn region_of(letter: char) -> Option<&'static str> {
-    match letter.to_ascii_uppercase() {
-        'E' => Some("RMGE01"),
-        'P' => Some("RMGP01"),
-        'J' => Some("RMGJ01"),
-        _ => None,
-    }
+    let id = match letter.to_ascii_uppercase() {
+        'E' => "RMGE01",
+        'P' => "RMGP01",
+        'J' => "RMGJ01",
+        'K' => "RMGK01",
+        _ => return None,
+    };
+    luma_validate::REGIONS.iter().copied().find(|r| *r == id)
 }
 
 /// The plan's options and choices under the form's keys, and the map from the plan's ids to them.
@@ -373,9 +378,28 @@ pub fn convert(input: &Path, folder: &Path, store: Option<&GameStore>, given: &G
     }
     let game_id = store.map_or(crate::plan::ANY_VERSION, |s| s.game_id.as_str());
     let work = tempfile::tempdir()?;
-    let root = crate::source::open(input, work.path())?;
-    let layout = Layout::of(&root);
-    let plan = crate::plan::build(&layout, game_id, store)?;
+    // The player's own bytes for partial patches and the program: the disc named, else the imported game's record.
+    if let Some(store) = store {
+        crate::source::base_from_store(&store.path);
+    }
+    if given.base.is_some() {
+        crate::source::set_base_game(given.base.clone());
+    }
+    crate::plan::set_work(Some(work.path().join("spliced")));
+    let root = crate::source::open(input, work.path());
+    let built = root.and_then(|root| {
+        let layout = Layout::of(&root);
+        let plan = crate::plan::build(&layout, game_id, store)?;
+        Ok((layout, plan))
+    });
+    let finished = built.and_then(|(layout, plan)| made_from(input, folder, &layout, &plan, store, given));
+    crate::plan::set_work(None);
+    crate::source::clear_base(store.is_some(), given.base.is_some());
+    finished
+}
+
+/// The mod folder written from the plan, staged beside it and renamed into place.
+fn made_from(input: &Path, folder: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStore>, given: &Given) -> Result<Converted> {
     // The folders above it that are not there yet are made, as `new` makes them, and taken away again when no mod
     // comes of it (N-4069: the staging folder beside it was made in a parent that was not there, a bare system error).
     let parent = folder.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -383,7 +407,7 @@ pub fn convert(input: &Path, folder: &Path, store: Option<&GameStore>, given: &G
     fs::create_dir_all(parent).with_context(|| say!("LumaLink.CannotMake", path = parent.display()))?;
     let made = (|| {
         let staging = tempfile::tempdir_in(parent).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
-        let out = write(input, &layout, &plan, store, staging.path(), given)?;
+        let out = write(input, layout, plan, store, staging.path(), given)?;
         fs::rename(staging.path(), folder).or_else(|_| copy_tree(staging.path(), folder)).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
         Ok(out)
     })();
@@ -637,6 +661,52 @@ mod tests {
         });
         let errors: Vec<_> = report.findings.iter().filter(|f| f.level == luma_validate::Level::Error).collect();
         assert!(errors.is_empty(), "{errors:?}\n{text}\n{:?}", done.left_out);
+    }
+
+    /// A `<file>` that writes part of a disc file (offset, fileoffset, length, resize="false") is applied to the
+    /// player's own bytes of it, from the disc named with `--base`, and the result is set whole. Without the game's
+    /// bytes it is named as lost, with how to give them.
+    #[test]
+    fn a_patch_of_part_of_a_file_is_applied_to_the_games_own_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Pack");
+        put(&source, "riivolution/pack.xml", br#"<wiidisc version="1"><id game="RMG"/><options><section name="Pack">
+  <option name="On"><choice name="Enabled"><patch id="on"/></choice></option></section></options>
+  <patch id="on"><file disc="/StageData/Part.bin" external="/Pack/new.bin" offset="2" fileoffset="1" length="3" resize="false"/></patch></wiidisc>"#);
+        put(&source, "Pack/new.bin", b"xABCx");
+        let disc = dir.path().join("disc");
+        put(&disc, "sys/main.dol", b"program");
+        put(&disc, "files/StageData/Part.bin", b"0123456789");
+        let given = Given { authors: vec!["Someone".into()], accept_losses: true, base: Some(disc.clone()), ..Given::default() };
+        let folder = dir.path().join("out");
+        let done = convert(&source, &folder, None, &given).unwrap();
+        assert_eq!(fs::read(folder.join("layers/base/files/StageData/Part.bin")).unwrap(), b"01ABC56789", "{:?}", done.notes);
+        assert!(done.notes.iter().any(|n| n.text == say!("LumaLink.Plan.PatchedPart", path = "/StageData/Part.bin", bytes = 3, offset = "0x2")), "{:?}", done.notes);
+        // No disc named and no imported game: lost, with what to do.
+        let given = Given { authors: vec!["Someone".into()], accept_losses: true, ..Given::default() };
+        put(&source, "Pack/whole.bin", b"whole");
+        fs::write(source.join("riivolution/pack.xml"), br#"<wiidisc version="1"><id game="RMG"/><options><section name="Pack">
+  <option name="On"><choice name="Enabled"><patch id="on"/></choice></option></section></options>
+  <patch id="on"><file disc="/StageData/Part.bin" external="/Pack/new.bin" offset="2" fileoffset="1" length="3" resize="false"/>
+  <file disc="/StageData/note.txt.bin" external="/Pack/whole.bin" create="true"/></patch></wiidisc>"#).unwrap();
+        let done = convert(&source, &dir.path().join("out2"), None, &given).unwrap();
+        assert!(done.notes.iter().any(|n| n.level == Level::Lost && n.text == say!("LumaLink.Plan.PartNoBase", path = "/StageData/Part.bin")), "{:?}", done.notes);
+    }
+
+    #[test]
+    fn splices_follow_riivolution() {
+        use crate::plan::splice;
+        // resize="false": the file keeps its size; bytes past its end are not written.
+        assert_eq!(splice(b"0123456789", b"xABCx", 2, 1, 3, false).unwrap(), b"01ABC56789");
+        assert_eq!(splice(b"0123", b"ABCDEF", 2, 0, 0, false).unwrap(), b"01AB");
+        // resize (Riivolution's default): the file ends where the written bytes end.
+        assert_eq!(splice(b"0123456789", b"AB", 4, 0, 0, true).unwrap(), b"0123AB");
+        assert_eq!(splice(b"01", b"AB", 4, 0, 0, true).unwrap(), b"01\0\0AB");
+        // A length past the external file's end, or a fileoffset past it: nothing.
+        assert!(splice(b"0123", b"AB", 0, 0, 3, false).is_none());
+        assert!(splice(b"0123", b"AB", 0, 3, 0, false).is_none());
+        // Zero bytes from the very end: the file as it was.
+        assert_eq!(splice(b"0123", b"AB", 1, 2, 0, false).unwrap(), b"0123");
     }
 
     #[test]
