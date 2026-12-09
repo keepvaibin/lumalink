@@ -2211,6 +2211,7 @@ pub fn build_mod_as(folder: &Path, names: &Path, sdk: Option<PathBuf>, clang: Op
             temp.path().to_path_buf()
         }
     };
+    let platforms_asked = platforms;
     match build::build_as(folder, &game, &sdk, &clang, &work, platforms, tests) {
         Ok(built) => {
             for (file, d) in &built.notes {
@@ -2227,6 +2228,13 @@ pub fn build_mod_as(folder: &Path, names: &Path, sdk: Option<PathBuf>, clang: Op
                 say_line(&mut out, say!("LumaLink.Build.Built", path = library.display(), bytes = bytes, c = built.c_bytes, imports = built.imports.len()), false);
             }
             let platforms: Vec<&str> = built.libraries.iter().map(|(p, _, _)| *p).collect();
+            // A build that named no platform: the ones the game does not run on yet are said, not left out in silence.
+            if platforms_asked.is_empty() && !tests && !platforms.is_empty() {
+                let left: Vec<&str> = luma_validate::PLATFORMS.iter().copied().filter(|p| !platforms.contains(p)).collect();
+                if !left.is_empty() {
+                    say_line(&mut out, say!("LumaLink.Build.NotBuiltFor", list = left.join(", ")), false);
+                }
+            }
             if !tests {
                 record_build(folder, names, Some(&sdk), needs, &platforms);
             }
