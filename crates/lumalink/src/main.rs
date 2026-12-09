@@ -1629,6 +1629,13 @@ fn target(action: &str, value: Option<&str>, asked: bool) -> Result<ExitCode> {
                     (Origin::Added, Some(f)) => say!("LumaLink.Target.Sdk.Added", folder = f.display()),
                 };
                 println!("    {sdk}");
+                if let Some(folder) = &t.folder {
+                    let toolkit = match lumalink_core::dev::toolkit(folder) {
+                        Some(file) => say!("LumaLink.Target.Toolkit", file = file.file_name().unwrap_or_default().to_string_lossy()),
+                        None => say!("LumaLink.Target.Toolkit.None"),
+                    };
+                    println!("    {toolkit}");
+                }
                 let s = Session::of(t.clone(), found.clone());
                 let game = match (&s.link, t.imported_game()) {
                     (GameLink::Ready { installed, .. }, _) => say!("LumaLink.Target.Game.Installed", path = installed.pak.display()),
