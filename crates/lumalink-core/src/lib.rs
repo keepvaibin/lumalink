@@ -13,6 +13,7 @@ pub mod convert_report;
 pub mod dev;
 pub mod editor;
 pub mod effects_check;
+pub mod explore;
 pub mod files;
 pub mod files_check;
 pub mod gecko;

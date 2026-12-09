@@ -57,6 +57,9 @@ pub enum Part {
     Save { from: PathBuf, region: String, why: String },
     /// A LumaScript module, `source/<name>.lum`, empty.
     Script { name: String },
+    /// A patch of a game table (`layers/<layer>/patches/<at>.json`), keyed as the game keys that table, with nothing
+    /// in it yet.
+    Patch { at: String, layer: String },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -108,13 +111,14 @@ impl Part {
             Part::Picture { .. } => "picture",
             Part::Save { .. } => "save",
             Part::Script { .. } => "script",
+            Part::Patch { .. } => "patch",
         }
     }
 
     /// The words `add` takes, for its refusal of any other.
-    pub const WORDS: [&'static str; 18] = [
+    pub const WORDS: [&'static str; 19] = [
         "character", "need", "conflict", "after", "before", "takes-over", "author", "text", "permission", "option",
-        "layer", "file", "asset", "texture", "icon", "picture", "save", "script",
+        "layer", "file", "asset", "texture", "icon", "picture", "save", "script", "patch",
     ];
 }
 
@@ -566,13 +570,55 @@ fn apply(folder: &Path, part: &Part, c: &mut Change) -> Result<()> {
             check_name(what, name)?;
             c.files.push((folder.join("source").join(format!("{name}.lum")), Vec::new()));
         }
+        Part::Patch { at, layer } => {
+            known_layer(folder, &c.manifest, layer)?;
+            let at = at.trim_start_matches('/');
+            let (patch, key) = empty_patch(at);
+            let target = folder.join("layers").join(layer).join("patches").join(inner_path(&format!("{at}.json"))?);
+            c.files.push((target, serde_json::to_vec_pretty(&Value::Object(patch))?));
+            c.lines.push(say!("LumaLink.Add.Patch", path = at, key = key));
+        }
     }
     Ok(())
+}
+
+/// A patch of the game table at `at` with nothing in it, keyed as the game keys that table (by its columns, or by
+/// place, `#`); and the key in words.
+pub fn empty_patch(at: &str) -> (Map<String, Value>, String) {
+    use nebula_import::cook::table_keys::{rule_for, Key};
+    let keys = match &rule_for(&nebula_import::cook::store::store_path(at)).key {
+        Key::Columns(columns) => columns.clone(),
+        Key::Position => vec!["#".to_string()],
+    };
+    let mut patch = Map::new();
+    patch.insert("patch".into(), Value::from(1));
+    patch.insert("key".into(), Value::from(keys.clone()));
+    patch.insert("set".into(), Value::Array(Vec::new()));
+    (patch, keys.join(", "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_is_added_with_the_tables_key() {
+        let (_dir, folder) = new_mod();
+        let Added::Done { lines, .. } = add(&folder, &Part::Patch { at: "/StageData/ObjNameTable/objnametable.tbl".into(), layer: "base".into() }, &Inputs::none()).unwrap() else {
+            panic!("refused")
+        };
+        let written = folder.join("layers/base/patches/StageData/ObjNameTable/objnametable.tbl.json");
+        let patch: Value = serde_json::from_slice(&std::fs::read(&written).unwrap()).unwrap();
+        assert_eq!(patch, serde_json::json!({ "patch": 1, "key": ["en_name"], "set": [] }));
+        assert!(lines.iter().any(|l| l.contains("en_name")), "{lines:?}");
+        // A table keyed by place.
+        let (patch, key) = empty_patch("ObjectData/DemoX/DemoX/DemoXAction.bcsv");
+        assert_eq!((Value::Object(patch), key.as_str()), (serde_json::json!({ "patch": 1, "key": ["#"], "set": [] }), "#"));
+        // The same patch again is refused: one is there.
+        assert!(add(&folder, &Part::Patch { at: "StageData/ObjNameTable/objnametable.tbl".into(), layer: "base".into() }, &Inputs::none()).is_err());
+        // A layer the mod lacks is refused.
+        assert!(add(&folder, &Part::Patch { at: "StageData/ObjNameTable/objnametable.tbl".into(), layer: "night".into() }, &Inputs::none()).is_err());
+    }
 
     fn new_mod() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();

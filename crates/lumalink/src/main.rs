@@ -466,7 +466,7 @@ enum Command {
 #[derive(clap::Args)]
 struct AddArgs {
     /// What to add: character, need, conflict, after, before, takes-over, author, text, permission, option,
-    /// layer, file, asset, texture, icon, picture, save, script.
+    /// layer, file, asset, texture, icon, picture, save, script, patch.
     #[arg(value_name = "ITEM")]
     what: String,
     /// What ITEM takes: a model (.glb), a mod's id, a name, a language, a file.
@@ -1005,6 +1005,7 @@ fn add(args: AddArgs) -> Result<ExitCode> {
         "picture" => Part::Picture { from },
         "save" => Part::Save { from, region: text(region), why: text(why) },
         "script" => Part::Script { name: value },
+        "patch" => Part::Patch { at: value, layer },
         _ => unreachable!("every word of Part::WORDS"),
     };
     match add::add(&folder, &part, &check)? {

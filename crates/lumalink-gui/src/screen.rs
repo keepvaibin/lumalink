@@ -11,12 +11,17 @@ use super::*;
 use eframe::egui::{pos2, vec2, Align, Align2, Id, Key, Label, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
 use lumalink_gui::chrome::{self, End, Icon, Mark};
 
+mod explorer;
+pub use explorer::Explorer;
+
 /// The screens besides home and a mod's own.
 #[derive(Clone, Copy, PartialEq)]
 pub enum View {
     Home,
     Settings,
     Languages,
+    /// The game's galaxies, tables, models, messages, sounds and files.
+    Explorer,
 }
 
 /// The shapes a page of tiles can take, across and down, most tiles first: the window uses the first whose tiles are at
@@ -191,6 +196,7 @@ impl App {
                 match self.view {
                     View::Home => self.home(ui, &m),
                     View::Settings | View::Languages => self.settings(ui, &m),
+                    View::Explorer => self.explorer_screen(ui, &m),
                 }
             }
         });
@@ -214,7 +220,9 @@ impl App {
 
     /// One screen back: a mod's screen and Settings to home, the languages to Settings.
     fn back(&mut self) {
-        if self.chosen.is_some() {
+        if self.chosen.is_none() && self.view == View::Explorer {
+            self.leave_explorer();
+        } else if self.chosen.is_some() {
             self.chosen = None;
         } else {
             self.view = match self.view {
@@ -779,6 +787,10 @@ impl App {
         if chrome::row(ui, size, Id::new("new-mod"), &say!("LumaLink.Window.New"), None, End::Nothing, true).clicked() {
             self.new_form = Some(NewForm::default());
         }
+        ui.add_space(gap);
+        if chrome::row(ui, size, Id::new("explore"), &say!("LumaLink.Window.Explore"), None, End::Nothing, true).clicked() {
+            self.open_explorer(None);
+        }
         // LumaScript in Visual Studio Code: errors, completion and help as a mod's code is typed.
         self.vscode.poll();
         let working = matches!(self.vscode, VsCode::Working(_));
@@ -820,6 +832,7 @@ impl App {
         let mut add = None;
         let mut remove = false;
         let mut open_item: Option<PathBuf> = None;
+        let mut explore = false;
 
         // A Nebula installed while the window is open is found within a few seconds.
         let ready = self.session.link.ready().is_some();
@@ -883,6 +896,9 @@ impl App {
                                         }
                                         if button(ui, "LumaLink.Window.Pack") {
                                             job = Some((id, Job::Pack { to: None }));
+                                        }
+                                        if button(ui, "LumaLink.Window.Explore") {
+                                            explore = true;
                                         }
                                         if install(ui) {
                                             job = Some((id, Job::Install { play: false, saves: self.dev_saves, toolkit: self.dev_toolkit }));
@@ -1080,6 +1096,9 @@ impl App {
         if let Some(made) = open_item {
             let made_id = self.add(made);
             self.chosen = Some(made_id);
+        }
+        if explore {
+            self.open_explorer(Some((id, path)));
         }
     }
 

@@ -754,6 +754,8 @@ struct App {
     vscode: VsCode,
     /// Home, Settings or the languages (a mod's own screen is `chosen`).
     view: screen::View,
+    /// The explorer, while it is open (its view), with what it has read of the game.
+    explorer: Option<screen::Explorer>,
     /// The page of tiles shown, and the wheel turned toward the next.
     sheet: usize,
     /// Tiles on a page in the shape the window had at the last frame.
@@ -787,6 +789,7 @@ impl App {
             check_for_updates: lumalink_core::update::Settings::load().check_for_updates,
             vscode: VsCode::Idle,
             view: screen::View::Home,
+            explorer: None,
             sheet: 0,
             per_page: 12,
             wheel: 0.0,

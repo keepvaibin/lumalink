@@ -1,0 +1,247 @@
+//! The explorer: the player's game by kind (galaxies, tables, models, messages, sounds, files), narrowed as a search
+//! is typed, each thing with the name a mod uses for it. Opened from a mod folder's screen, a table can be patched in
+//! that mod (`lumalink add patch`). Each kind is read once, away from the window, when its tab is first shown.
+
+use super::*;
+use lumalink_core::explore::{self, Item as Thing, Kind as Category};
+use lumalink_core::inspect::ColumnNames;
+use std::collections::HashMap;
+
+/// The most rows the list holds: a search narrows the rest.
+const MOST_SHOWN: usize = 400;
+
+enum Loaded {
+    Working(Receiver<Result<Vec<Thing>, String>>),
+    Ready(Vec<Thing>),
+    Failed(String),
+}
+
+pub struct Explorer {
+    kind: Category,
+    search: String,
+    /// The chosen thing, by its name.
+    chosen: Option<String>,
+    /// The mod folder it was opened from (its tile and folder): Back goes there, and a table can be patched in it.
+    pub from: Option<(u64, PathBuf)>,
+    loaded: HashMap<Category, Loaded>,
+    /// What came of the last Copy or patch, and its colour.
+    said: Option<(String, Color32)>,
+}
+
+impl Explorer {
+    pub fn new(from: Option<(u64, PathBuf)>) -> Explorer {
+        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None }
+    }
+
+    /// Whether a kind is still being read (the debug pictures wait for it).
+    #[cfg(debug_assertions)]
+    pub fn busy(&self) -> bool {
+        self.loaded.values().any(|l| matches!(l, Loaded::Working(_)))
+    }
+
+    /// For the debug pictures: the tab (by its place), the search, and the chosen thing's name.
+    #[cfg(debug_assertions)]
+    pub fn shown(&mut self, tab: usize, search: &str, chosen: Option<&str>) {
+        self.kind = Category::ALL[tab.min(Category::ALL.len() - 1)];
+        self.search = search.to_string();
+        self.chosen = chosen.map(str::to_string);
+    }
+
+    /// The kinds being read that are done; whether one was.
+    fn poll(&mut self) -> bool {
+        let mut done = false;
+        for loaded in self.loaded.values_mut() {
+            if let Loaded::Working(receiver) = loaded {
+                if let Ok(result) = receiver.try_recv() {
+                    *loaded = match result {
+                        Ok(things) => Loaded::Ready(things),
+                        Err(why) => Loaded::Failed(why),
+                    };
+                    done = true;
+                }
+            }
+        }
+        done
+    }
+
+    /// Reads `kind` from `game` away from the window: table columns named from the target's self-description, and
+    /// messages in `language` where the game has it.
+    fn start(&mut self, kind: Category, game: Option<PathBuf>, names: Option<PathBuf>, language: String) {
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || {
+            let read = || -> anyhow::Result<Vec<Thing>> {
+                let Some(game) = game else { anyhow::bail!(say!("LumaLink.Explore.NoGame")) };
+                let mut columns = ColumnNames::none();
+                if kind == Category::Tables {
+                    if let Some(file) = names.map(|n| n.join("smg_game.luma-self.json")).filter(|f| f.is_file()) {
+                        columns = ColumnNames::from_self_description(&std::fs::read(&file)?, &file)?;
+                    }
+                    columns.add_store_names(&game)?;
+                }
+                let language = match kind {
+                    Category::Galaxies | Category::Messages => explore::message_language(&game, &language),
+                    _ => None,
+                };
+                explore::items(kind, &game, &columns, language.as_deref())
+            };
+            let _ = sender.send(read().map_err(|e| format!("{e:#}")));
+        });
+        self.loaded.insert(kind, Loaded::Working(receiver));
+    }
+}
+
+impl App {
+    /// Opens the explorer, from the mod folder whose screen asked for it (or from Settings).
+    pub(crate) fn open_explorer(&mut self, from: Option<(u64, PathBuf)>) {
+        self.explorer = Some(Explorer::new(from));
+        self.chosen = None;
+        self.view = View::Explorer;
+    }
+
+    /// Back from the explorer: to the mod it was opened from, else Settings.
+    pub(super) fn leave_explorer(&mut self) {
+        let from = self.explorer.take().and_then(|e| e.from).map(|(id, _)| id);
+        self.view = if from.is_some() { View::Home } else { View::Settings };
+        self.chosen = from;
+    }
+
+    pub(super) fn explorer_screen(&mut self, ui: &mut egui::Ui, m: &Measure) {
+        let game = self.game.clone().or_else(|| self.session.game());
+        let names = self.session.names();
+        let inputs = self.inputs();
+        let Some(ex) = self.explorer.as_mut() else {
+            self.view = View::Settings;
+            return;
+        };
+        if ex.poll() {
+            ui.ctx().request_repaint();
+        }
+        if !ex.loaded.contains_key(&ex.kind) {
+            ex.start(ex.kind, game, names, text::language().to_string());
+        }
+        let area = m.area;
+        let painter = ui.painter().clone();
+        let header = Rect::from_min_size(m.full.min, vec2(m.full.width(), (m.bar * 0.56).round()));
+        chrome::header(&painter, header);
+        let title = painter.layout_no_wrap(say!("LumaLink.Explore.Title"), chrome::bold((header.height() * 0.36).round()), INK);
+        painter.galley(pos2(area.left() + m.margin, header.center().y - title.size().y / 2.0), title, INK);
+
+        // The kinds and the search, under the header.
+        let side = m.margin;
+        let width = area.width() - 2.0 * side;
+        let strip = Rect::from_min_size(pos2(area.left() + side, header.bottom() + m.gap), vec2(width, 36.0));
+        let mut strip_ui = ui.new_child(UiBuilder::new().max_rect(strip));
+        strip_ui.horizontal_centered(|ui| {
+            for kind in Category::ALL {
+                let words = RichText::new(kind.word()).size(16.0).color(if ex.kind == kind { BLUE_INK } else { INK });
+                if ui.selectable_label(ex.kind == kind, words).clicked() && ex.kind != kind {
+                    ex.kind = kind;
+                    ex.chosen = None;
+                    ex.said = None;
+                }
+            }
+            ui.add_space(m.gap);
+            let search = egui::TextEdit::singleline(&mut ex.search).hint_text(say!("LumaLink.Explore.Search")).desired_width(f32::INFINITY);
+            ui.add(search);
+        });
+
+        // The list at the left, the chosen thing at the right.
+        let top = strip.bottom() + m.gap;
+        let bottom = m.bar_top() - m.gap;
+        let list_width = (width * 0.56).round();
+        let list = Rect::from_min_max(pos2(strip.left(), top), pos2(strip.left() + list_width, bottom));
+        let detail = Rect::from_min_max(pos2(list.right() + 2.0 * m.gap, top), pos2(strip.right(), bottom));
+        let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
+        let mut chosen_thing: Option<Thing> = None;
+        match ex.loaded.get(&ex.kind) {
+            None | Some(Loaded::Working(_)) => {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                list_ui.label(RichText::new(say!("LumaLink.Explore.Reading")).size(15.0).color(SOFT));
+            }
+            Some(Loaded::Failed(why)) => {
+                list_ui.add(Label::new(RichText::new(why.as_str()).size(15.0).color(RED)).wrap());
+            }
+            Some(Loaded::Ready(things)) => {
+                let matching: Vec<&Thing> = things.iter().filter(|t| t.matches(&ex.search)).collect();
+                let shown = matching.len().min(MOST_SHOWN);
+                let count = if shown < matching.len() {
+                    say!("LumaLink.Explore.More", shown = shown, count = matching.len())
+                } else {
+                    say!("LumaLink.Explore.Count", count = matching.len())
+                };
+                list_ui.label(RichText::new(count).size(14.0).color(SOFT));
+                list_ui.add_space(m.gap / 2.0);
+                let row = vec2(list_width - 12.0, 64.0);
+                list_ui.spacing_mut().item_spacing.y = m.gap / 2.0;
+                egui::ScrollArea::vertical().id_salt(("explore", ex.kind as u8)).auto_shrink([false, false]).show_rows(&mut list_ui, row.y, shown, |ui, range| {
+                    for at in range {
+                        let thing = matching[at];
+                        let here = ex.chosen.as_deref() == Some(thing.name.as_str());
+                        let end = if here { End::Chosen } else { End::Nothing };
+                        if chrome::row(ui, row, Id::new(("explore-row", ex.kind as u8, at)), &thing.name, Some(&thing.detail), end, true).clicked() {
+                            ex.chosen = Some(thing.name.clone());
+                            ex.said = None;
+                        }
+                    }
+                });
+                chosen_thing = ex.chosen.as_ref().and_then(|name| things.iter().find(|t| &t.name == name)).cloned();
+            }
+        }
+
+        // The chosen thing: its name, what it is and more, Copy, and a table's patch in the mod.
+        let mut detail_ui = ui.new_child(UiBuilder::new().max_rect(detail));
+        let mut patch = None;
+        match &chosen_thing {
+            None => {
+                detail_ui.add(Label::new(RichText::new(say!("LumaLink.Explore.Pick")).size(15.0).color(SOFT)).wrap());
+            }
+            Some(thing) => {
+                chrome::card().show(&mut detail_ui, |ui| {
+                    ui.set_width(detail.width() - 44.0);
+                    ui.add(Label::new(RichText::new(&thing.name).font(chrome::bold(18.0)).color(INK)).wrap());
+                    ui.add(Label::new(RichText::new(&thing.detail).size(15.0).color(SOFT)).wrap());
+                    if !thing.more.is_empty() {
+                        ui.add_space(m.gap / 2.0);
+                        egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() * 0.5).max(80.0)).show(ui, |ui| {
+                            for line in &thing.more {
+                                ui.add(Label::new(RichText::new(line).size(14.0).color(INK)).wrap());
+                            }
+                        });
+                    }
+                    ui.add_space(m.gap / 2.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(say!("LumaLink.Explore.Copy")).clicked() {
+                            ui.ctx().copy_text(thing.name.clone());
+                            ex.said = Some((say!("LumaLink.Explore.Copied", name = thing.name), GREEN));
+                        }
+                        if let (Some(table), Some((_, folder))) = (&thing.table, &ex.from) {
+                            if ui.button(say!("LumaLink.Explore.Patch", name = name_of(folder))).clicked() {
+                                patch = Some((table.clone(), folder.clone()));
+                            }
+                        }
+                    });
+                    if let Some((words, color)) = &ex.said {
+                        ui.add_space(m.gap / 2.0);
+                        ui.add(Label::new(RichText::new(words.as_str()).size(14.0).color(*color)).wrap());
+                    }
+                });
+            }
+        }
+        if let Some((table, folder)) = patch {
+            let part = lumalink_core::add::Part::Patch { at: table, layer: "base".into() };
+            ex.said = Some(match lumalink_core::add::add(&folder, &part, &inputs) {
+                Ok(lumalink_core::add::Added::Done { lines, .. }) => (lines.join("\n"), GREEN),
+                Ok(lumalink_core::add::Added::Refused { errors }) => (errors.iter().map(jobs::finding_line).collect::<Vec<_>>().join("\n"), RED),
+                Err(e) => (format!("{e:#}"), RED),
+            });
+        }
+
+        // The bar: Back at its left.
+        chrome::bar(&painter, m.full, m.bar_top(), 0.0, &[]);
+        let size = m.big_button();
+        let back = Rect::from_min_size(pos2(area.left() + m.margin, m.bar_middle() - size.y / 2.0), size);
+        if chrome::big_button(ui, back, Id::new("back"), &say!("LumaLink.Window.Back"), true).clicked() {
+            self.leave_explorer();
+        }
+    }
+}

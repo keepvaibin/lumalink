@@ -129,9 +129,15 @@ mod tests {
     fn every_id_has_a_row_and_every_row_is_said() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut said = BTreeSet::new();
-        for dir in [root.join("lumalink-core/src"), root.join("lumalink/src"), root.join("lumalink-gui/src"), root.join("lumalink-setup/src")] {
+        // Every source file, in the crates' folders and the folders under them.
+        let mut dirs = vec![root.join("lumalink-core/src"), root.join("lumalink/src"), root.join("lumalink-gui/src"), root.join("lumalink-setup/src")];
+        while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
                 let code = path.extension().is_some_and(|e| e == "rs");
                 if !code || path.ends_with("text.rs") {
                     continue;
