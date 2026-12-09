@@ -90,7 +90,7 @@ fn uses_name_modules_that_exist_and_are_needed() {
 
 #[test]
 fn names_taken_from_a_library_are_its_pub_ones() {
-    let kit = Library { id: "lumakit".into(), modules: vec![source("hud", "pub struct Meter { max: int }\nstruct Inner { }\n")] };
+    let kit = Library { id: "lumakit".into(), modules: vec![source("hud", "pub struct Meter { max: int }\nstruct Inner { }\n")], ..Default::default() };
     let main = source("main", "use kit.hud.{Meter, Inner, Nothing}\nuse lumakit.gone\nlet m: Meter? = none\nlet h: hud.Meter? = none\n");
     let got = said(&[main], &[kit], &["lumakit"], &[], &[]);
     assert_eq!(

@@ -841,7 +841,8 @@ impl Builder<'_> {
 
     /// Dolphin's game settings (`GameSettings/<id>.ini`): every code by its name, as a setting of Nebula's, a code to
     /// write again, or its writes read as a patch's; a code that is off, and each of Dolphin's own settings, named as
-    /// not converted. A popular code's memory writes mean nothing to the native game, so they are not read.
+    /// not converted. A popular code's memory writes mean nothing to the native game, so they are never a patch: those
+    /// of a code to write again are listed for its code-patches.lum, under its name (MODQA-017).
     fn dolphin_settings(&mut self, root: &Path, file: &str, text: &str) {
         let mut left = crate::gecko::LIST_BYTES;
         for one in crate::gecko::ini_codes(text) {
@@ -851,6 +852,18 @@ impl Builder<'_> {
             }
             if let Some(known) = crate::gecko::known_code(&one.name) {
                 self.advise(&one.name, known);
+                if matches!(known.route, crate::gecko::Route::Example(_)) {
+                    self.naming = CodeName { code: one.name.clone(), list: String::new() };
+                    match one.kind {
+                        crate::gecko::CodeKind::Gecko => {
+                            let list = crate::gecko::from_pairs(&one.pairs, &mut left);
+                            self.listed_writes(list.writes);
+                        }
+                        crate::gecko::CodeKind::OnFrame => self.listed_writes(one.writes),
+                        crate::gecko::CodeKind::ActionReplay => {}
+                    }
+                    self.naming = CodeName::default();
+                }
                 continue;
             }
             self.naming = CodeName { code: one.name.clone(), list: String::new() };
@@ -873,6 +886,19 @@ impl Builder<'_> {
                 None => say!("LumaLink.Gecko.DolphinSetting", section = section, key = key, value = value),
             };
             self.plan.note(Level::Info, text);
+        }
+    }
+
+    /// The writes of a code to write again as mod code, listed in code-patches.lum each with the game function it
+    /// changes and a hook to start from (MODQA-017); never read as a patch, since the code is written again whole.
+    fn listed_writes(&mut self, writes: Vec<(u32, Vec<u8>)>) {
+        for (own, value) in writes {
+            // A code both in the settings and in a code list: its writes once.
+            if self.plan.unknown_code.iter().any(|u| u.own == own && u.value == value && u.code.code == self.naming.code) {
+                continue;
+            }
+            let address = if matches!(self.version, 'P' | 'J' | 'K') { crate::region_map::to_first_release(own, self.version) } else { own };
+            self.plan.unknown_code.push(UnknownCode { address, bytes: value.len(), kind: "memory", release: self.version, own, value, original: Vec::new(), code: self.naming.clone() });
         }
     }
 
@@ -1250,16 +1276,20 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
         }
         if builder.plan.for_another_game.is_none() {
             // A code list (.gct) names none of its codes; Dolphin's game settings beside it name the same codes.
-            let mut named_in_settings: Vec<(String, crate::gecko::CodeList)> = Vec::new();
+            // Each with the settings file and whether the settings have it on.
+            let mut named_in_settings: Vec<(String, crate::gecko::CodeList, String, bool)> = Vec::new();
             for code in layout.wii_code.iter().filter(|c| c.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini"))) {
+                let ini = code.strip_prefix(&layout.root).unwrap_or(code).to_string_lossy().replace('\\', "/");
                 for one in fs::read_to_string(code).map(|text| crate::gecko::ini_codes(&text)).unwrap_or_default() {
                     if one.kind == crate::gecko::CodeKind::Gecko && !one.name.starts_with('[') {
                         let mut left = usize::MAX;
                         let list = crate::gecko::from_pairs(&one.pairs, &mut left);
-                        named_in_settings.push((one.name, list));
+                        named_in_settings.push((one.name, list, ini.clone(), one.enabled));
                     }
                 }
             }
+            // A code the settings have off that a code list runs anyway (Dolphin applies a .gct whatever they say).
+            let mut on_in_list: Vec<(String, String, String)> = Vec::new();
             for code in &layout.wii_code {
                 let name = code.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let lower = name.to_ascii_lowercase();
@@ -1273,16 +1303,41 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
                             for _ in 0..list.other {
                                 builder.plan.unknown_code.push(UnknownCode { kind: "code list", code: CodeName { code: String::new(), list: shown.clone() }, ..Default::default() });
                             }
+                            // The list names none of its codes: each write by the settings' name for it, counted.
+                            let mut by_code: Vec<(String, usize)> = Vec::new();
+                            let mut unnamed = 0;
                             for write in list.writes {
-                                let name = named_in_settings.iter().find(|(_, list)| list.writes.contains(&write)).map(|(name, _)| name.clone());
+                                let named = named_in_settings.iter().find(|(_, list, _, _)| list.writes.contains(&write));
+                                match named {
+                                    Some((name, _, ini, enabled)) => {
+                                        match by_code.iter_mut().find(|(n, _)| n == name) {
+                                            Some((_, count)) => *count += 1,
+                                            None => by_code.push((name.clone(), 1)),
+                                        }
+                                        if !enabled && !on_in_list.iter().any(|(n, _, _)| n == name) {
+                                            on_in_list.push((name.clone(), ini.clone(), shown.clone()));
+                                        }
+                                    }
+                                    None => unnamed += 1,
+                                }
+                                let name = named.map(|(name, ..)| name.clone());
                                 if let Some((name, known)) = name.as_ref().and_then(|n| crate::gecko::known_code(n).map(|k| (n, k))) {
                                     builder.advise(name, known);
+                                    if matches!(known.route, crate::gecko::Route::Example(_)) {
+                                        builder.naming = CodeName { code: name.clone(), list: shown.clone() };
+                                        builder.listed_writes(vec![write]);
+                                    }
                                     continue;
                                 }
                                 builder.naming = CodeName { code: name.unwrap_or_default(), list: shown.clone() };
                                 builder.writes(&layout.root, &layout.root, vec![write]);
                             }
                             builder.naming = CodeName::default();
+                            let mut codes: Vec<String> = by_code.iter().map(|(name, count)| say!("LumaLink.Gecko.ListCode", code = name, count = count)).collect();
+                            if unnamed > 0 {
+                                codes.push(say!("LumaLink.Gecko.ListUnnamed", count = unnamed));
+                            }
+                            builder.plan.note(Level::Info, say!("LumaLink.Gecko.ListHas", file = shown, count = by_code.iter().map(|(_, c)| c).sum::<usize>() + unnamed, codes = codes.join(", ")));
                             continue;
                         }
                     }
@@ -1298,6 +1353,13 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
                     continue;
                 }
                 builder.plan.note(Level::Lost, say!("LumaLink.Plan.CompiledCode", name = name));
+            }
+            // A code off in the settings but in a code list: Dolphin runs it, so it is read as on, and the settings'
+            // "off, so not converted" is not said of it (MODQA-017).
+            for (code, ini, list) in on_in_list {
+                let off = say!("LumaLink.Gecko.Off", code = code, file = ini);
+                builder.plan.notes.retain(|n| n.text != off);
+                builder.plan.note(Level::Info, say!("LumaLink.Gecko.OnInList", code = code, file = ini, list = list));
             }
         }
     }
@@ -1517,6 +1579,49 @@ mod tests {
         assert!(text.iter().any(|t| t.contains("Moon Jump") && t.contains("rise while jump is held") && t.contains("source/")), "{text:?}");
         assert!(!text.iter().any(|t| t.contains("HUD hidden")), "a code that is off says nothing: {text:?}");
         assert!(plan.unknown_code.is_empty(), "{:?}", plan.unknown_code);
+    }
+
+    /// MODQA-017: a popular code to write again keeps its writes, each by its code's name, for code-patches.lum to
+    /// list under it; none of them is a patch of the mod.
+    #[test]
+    fn a_popular_codes_writes_are_listed_under_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = ["[Gecko]", "$Moon Jump", "042B0778 38600002", "[Gecko_Enabled]", "$Moon Jump"].join("\n");
+        write(dir.path(), "RMGE01.ini", &ini);
+        let store = store();
+        let plan = build(&Layout::of(dir.path()), "RMGE01", Some(&store)).unwrap();
+        assert_eq!(plan.unknown_code.len(), 1, "{:?}", plan.unknown_code);
+        let u = &plan.unknown_code[0];
+        assert_eq!((u.address | 0x8000_0000, u.own | 0x8000_0000, u.value.as_slice(), u.code.code.as_str(), u.code.list.as_str()), (0x802B_0778, 0x802B_0778, &[0x38, 0x60, 0, 2][..], "Moon Jump", ""));
+        assert!(plan.native_patches.is_empty() && plan.known_patches.is_empty(), "{:?} {:?}", plan.native_patches, plan.known_patches);
+    }
+
+    /// MODQA-017: a code list names none of its codes; the settings do, so the list's note counts its writes by them,
+    /// and a code the settings have off that the list runs is said to be on.
+    #[test]
+    fn a_code_lists_writes_are_counted_by_the_settings_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = ["[Gecko]", "$60 FPS", "04001000 00000001", "04001004 00000002", "$Max Star Bits", "04001008 00000003", "[Gecko_Enabled]", "$Max Star Bits"].join("\n");
+        write(dir.path(), "RMGE01.ini", &ini);
+        let mut gct = vec![0x00, 0xD0, 0xC0, 0xDE, 0x00, 0xD0, 0xC0, 0xDE];
+        for (a, v) in [(0x0400_1000u32, 1u32), (0x0400_1004, 2), (0x0400_1008, 3), (0x0400_100C, 4)] {
+            gct.extend(a.to_be_bytes());
+            gct.extend(v.to_be_bytes());
+        }
+        gct.extend([0xF0, 0, 0, 0, 0, 0, 0, 0]);
+        let path = dir.path().join("codes/RMGE01.gct");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, gct).unwrap();
+        let store = store();
+        let plan = build(&Layout::of(dir.path()), "RMGE01", Some(&store)).unwrap();
+        let text: Vec<_> = plan.notes.iter().map(|n| n.text.as_str()).collect();
+        let codes = [say!("LumaLink.Gecko.ListCode", code = "60 FPS", count = 2), say!("LumaLink.Gecko.ListCode", code = "Max Star Bits", count = 1), say!("LumaLink.Gecko.ListUnnamed", count = 1)].join(", ");
+        let has = say!("LumaLink.Gecko.ListHas", file = "codes/RMGE01.gct", count = 4, codes = codes);
+        assert!(text.contains(&has.as_str()), "{text:?}");
+        let on = say!("LumaLink.Gecko.OnInList", code = "60 FPS", file = "RMGE01.ini", list = "codes/RMGE01.gct");
+        assert!(text.contains(&on.as_str()), "{text:?}");
+        assert!(!text.contains(&say!("LumaLink.Gecko.Off", code = "60 FPS", file = "RMGE01.ini").as_str()), "{text:?}");
+        assert!(!text.iter().any(|t| t.contains("Max Star Bits") && t.contains("RMGE01.ini")), "on in the settings: no such note: {text:?}");
     }
 
     #[test]

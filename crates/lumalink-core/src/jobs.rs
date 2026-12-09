@@ -156,8 +156,10 @@ impl Checked {
                 None => bail!(say!("LumaLink.UnknownPlatform", value = p, list = luma_validate::PLATFORMS.join(", "))),
             }
         }
+        // None named: the platforms the game runs on, as `build` makes by default, so a default build checks clean
+        // (MODQA-021); a mod's code for another is checked when that platform is named.
         if platforms.is_empty() {
-            platforms = luma_validate::PLATFORMS.to_vec();
+            platforms = luma_validate::target::MOD_PLATFORMS.to_vec();
         }
         let names = match &inputs.names {
             Some(folder) => Some(Names::from_rows_folder(folder, 1).map_err(|e| rows_error(folder, e))?),
@@ -293,6 +295,15 @@ pub fn report_lines(report: &Report) -> Vec<String> {
         lines.push(say!("LumaLink.Finding", level = say!("LumaLink.Level.NotChecked"), code = n.code, message = message));
     }
     lines.push(summary_line(report));
+    lines
+}
+
+/// The lines of the check `convert` ends with, its count line naming the mod it checked (`Check of <name>: ...`), so
+/// that it is not read as a count of the convert's own notes above it (MODQA-019).
+pub fn check_of_lines(report: &Report, name: &str) -> Vec<String> {
+    let mut lines = report_lines(report);
+    lines.pop();
+    lines.push(say!("LumaLink.Convert.CheckOf", name = name, summary = summary_line(report)));
     lines
 }
 
@@ -1504,6 +1515,56 @@ mod tests {
 
     /// An id `build` refuses is said as check says it (L206), naming the mod's folder and the id.
     #[test]
+    fn check_by_default_takes_the_platforms_build_makes_by_default() {
+        // MODQA-021: check named all nine, so a default build was noted for two platforms the game does not run on.
+        let checked = Checked::read(&Inputs::none()).unwrap();
+        let built: Vec<&str> = crate::build::targets(&[]).unwrap().iter().map(|t| t.platform).collect();
+        assert_eq!(checked.platforms, built);
+        assert_eq!(checked.platforms, luma_validate::target::MOD_PLATFORMS);
+        let named = Checked::read(&Inputs { platforms: vec!["ios-arm64".into()], ..Inputs::none() }).unwrap();
+        assert_eq!(named.platforms, ["ios-arm64"]);
+    }
+
+    #[test]
+    fn converts_check_names_what_its_counts_are_of() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("f1");
+        assert!(matches!(new_mod(&folder, "test.f1", "F1", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let report = validate(&folder, &Inputs::none()).unwrap();
+        let lines = check_of_lines(&report, "f1");
+        assert_eq!(lines, [say!("LumaLink.Convert.CheckOf", name = "f1", summary = summary_line(&report))]);
+        assert!(lines[0].starts_with(&say!("LumaLink.Convert.CheckOf", name = "f1", summary = "")));
+        assert_eq!(report_lines(&report).len(), lines.len());
+    }
+
+    /// MODQA-047: `check` says the script checker's notes (S0164 for a call that needs a permission luma.json lacks)
+    /// and errors, counted on a line of their own. Needs a game's luma folder: LUMALINK_TEST_NAMES.
+    #[test]
+    #[ignore]
+    fn check_says_the_script_checkers_notes_and_errors() {
+        let names = PathBuf::from(std::env::var_os("LUMALINK_TEST_NAMES").expect("LUMALINK_TEST_NAMES: a game's luma folder"));
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("p24");
+        assert!(matches!(new_mod(&folder, "test.p24", "P24", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        std::fs::create_dir_all(folder.join("source")).unwrap();
+        std::fs::write(folder.join("source/main.lum"), "use svc.inspect\n\non start {\n    let ok = inspect.set_grand_stars(3)\n    log \"set {ok}\"\n}\n").unwrap();
+        let needs = NeedsFrom { mods: None, no_installed: true };
+        let lines = check_scripts(&folder, &names, Some(names.join("sdk")), &needs).unwrap();
+        let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        assert!(texts.iter().any(|t| t.contains("0164") && t.contains("inspect.progress") && t.contains("source/main.lum:4:22")), "{texts:#?}");
+        assert_eq!(texts.last().copied(), Some(say!("LumaLink.Check.Script", errors = 0, notes = 1).as_str()), "{texts:#?}");
+        assert!(lines.iter().all(|l| !l.error), "{texts:#?}");
+        // An error is one, and makes the line an error.
+        std::fs::write(folder.join("source/main.lum"), "on start {\n    let x: int = \"a\"\n}\n").unwrap();
+        let lines = check_scripts(&folder, &names, Some(names.join("sdk")), &needs).unwrap();
+        let last = lines.last().unwrap();
+        assert!(last.error && last.text == say!("LumaLink.Check.Script", errors = 1, notes = 0), "{:#?}", lines.iter().map(|l| &l.text).collect::<Vec<_>>());
+        // A mod of no scripts: nothing.
+        std::fs::remove_file(folder.join("source/main.lum")).unwrap();
+        assert!(check_scripts(&folder, &names, Some(names.join("sdk")), &needs).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_refused_id_is_said_in_checks_words() {
         let folder = Path::new("mods").join("moon");
         let said = id_error(&folder.join("luma.json"), "../../x".into()).to_string();
@@ -2326,6 +2387,46 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// was packed).
 pub fn has_source(folder: &Path) -> bool {
     has_code(folder)
+}
+
+/// What `check` adds for a mod of LumaScript (MODQA-047): the script checker's errors and notes (S-codes), as `build`
+/// says them, and a count line of its own; nothing for a mod of no scripts. The C is written to a folder thrown away,
+/// and no library is built.
+pub fn check_scripts(folder: &Path, names: &Path, sdk: Option<PathBuf>, needs: &NeedsFrom) -> Result<Vec<BuildLine>> {
+    use crate::build::{self, BuildError};
+    let mut rows = Names::from_rows_folder(names, 1).map_err(|e| rows_error(names, e))?;
+    rows.api = 1;
+    if rows.types.is_none() {
+        bail!(say!("LumaLink.Build.NoTypes", folder = names.display(), file = luma_validate::names::TYPES_FILE));
+    }
+    let Some(sdk) = sdk else {
+        bail!(say!("LumaLink.Build.NoSdk", folder = names.join("sdk").display()));
+    };
+    let (mut game, unread) = build::game_of(&rows, names, Some(&sdk)).map_err(game_error)?;
+    game.mods_folder = needs.mods.clone();
+    game.no_installed = needs.no_installed;
+    let mut out: Vec<BuildLine> = unread.iter().map(|e| BuildLine { text: say!("LumaLink.Build.ServiceUnread", why = e), error: true, to_stderr: true }).collect();
+    let work = tempfile::tempdir().context(say!("LumaLink.Build.NoWork"))?;
+    let (notes, errors) = match build::generate(folder, &game, work.path()) {
+        Ok((_, _, notes)) => (notes, Vec::new()),
+        Err(BuildError::Script(errors)) => {
+            let (errors, notes): (Vec<_>, Vec<_>) = errors.into_iter().partition(|(_, d)| !lumascript::diag::is_note(d.code));
+            (notes, errors)
+        }
+        Err(BuildError::NoScripts(_)) => return Ok(Vec::new()),
+        Err(BuildError::Read(path, e)) => return Err(anyhow::Error::new(e).context(say!("LumaLink.CannotRead", path = path.display()))),
+        Err(BuildError::Write(path, e)) => return Err(anyhow::Error::new(e).context(say!("LumaLink.Build.CannotWrite", path = path.display()))),
+        Err(BuildError::NoId(path)) => bail!(say!("LumaLink.Build.NoId", path = path.display())),
+        Err(BuildError::BadId { path, id }) => return Err(id_error(&path, id)),
+        Err(BuildError::Manifest { path, line, column, what, detail }) => return Err(manifest_error(&path, line, column, what, detail)),
+        // The rest are a library build's alone (platforms, clang, the SDK's linker script): none is the checker's.
+        Err(_) => return Ok(out),
+    };
+    for (file, d) in errors.iter().chain(&notes) {
+        out.push(BuildLine { text: crate::script::line(file, d), error: !lumascript::diag::is_note(d.code), to_stderr: false });
+    }
+    out.push(BuildLine { text: say!("LumaLink.Check.Script", errors = errors.len(), notes = notes.len()), error: !errors.is_empty(), to_stderr: false });
+    Ok(out)
 }
 
 /// Where [`build_mod`] takes the mods a mod needs from ([`crate::build::needed_folder`]).

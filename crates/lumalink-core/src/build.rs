@@ -747,7 +747,7 @@ impl CheckInputs {
                 continue;
             }
             match lumascript::lumi::read(text) {
-                Ok(modules) => libraries.push(check::Library { id: need.clone(), modules }),
+                Ok(modules) => libraries.push(check::Library { id: need.clone(), modules, permissions: lumascript::lumi::permissions(text) }),
                 Err(e) => errors.extend(e.into_iter().map(|(m, d)| (format!("{need}.lumi: module {m}"), d))),
             }
         }

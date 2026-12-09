@@ -261,6 +261,52 @@ fn a_call_that_needs_a_permission_luma_json_lacks_is_noted() {
     assert_eq!(notes(None), vec![], "outside a mod's build nothing is said");
 }
 
+/// MODQA-047: a library's function whose comment names a permission the game defines (LumaKit's
+/// progress.set_grand_stars, inspect.progress) is noted at the mod's call as the service's own would be; a word the
+/// game does not define as a permission is not.
+#[test]
+fn a_call_to_a_librarys_function_that_needs_a_permission_luma_json_lacks_is_noted() {
+    if common::sdk().is_none() {
+        eprintln!("not run: LUMA_SDK is not set");
+        return;
+    }
+    let lumi = "module progress\n// In dev mode, or for a calling mod the player granted the permission inspect.progress; false\n// otherwise.\npub fn set_grand_stars(count: u32) -> bool\n// Needs the permission made.up, which no service defines.\npub fn other() -> bool\npub fn shown() -> u32\n";
+    let modules = lumascript::lumi::read(lumi).unwrap_or_else(|e| panic!("{e:?}"));
+    let libraries = [check::Library { id: "lumakit".into(), modules, permissions: lumascript::lumi::permissions(lumi) }];
+    let text = "use lumakit.progress\n\non start {\n    let a = progress.set_grand_stars(3)\n    let b = progress.other()\n    let c = progress.shown()\n    log \"{a} {b} {c}\"\n}\n";
+    let needs = ["lumakit".to_string()];
+    let notes = |permissions: Option<&[String]>| -> Vec<(u16, Vec<String>)> {
+        let (module, diags) = lumascript::parse_module(text);
+        assert!(diags.is_empty(), "{diags:?}");
+        let sources = [Source { path: "main".into(), module }, check::std_source()];
+        let game = game();
+        lumascript::on_compiler_stack(|| {
+            let checked = check::check(&sources, &libraries, ModFacts { permissions, needs: &needs, ..ModFacts::of_game(&game) });
+            checked
+                .diags
+                .iter()
+                .map(|(_, d)| {
+                    let args = d.args.iter().map(|(_, a)| match a {
+                        lumascript::diag::Arg::Text(t) => t.clone(),
+                        lumascript::diag::Arg::Phrase(p) => p.to_string(),
+                        lumascript::diag::Arg::Phrased(p, _) => p.to_string(),
+                    });
+                    (d.code, args.collect())
+                })
+                .collect()
+        })
+        .unwrap()
+    };
+    let none: Vec<String> = vec!["net.local".into()];
+    assert_eq!(
+        notes(Some(&none)),
+        vec![(lumascript::diag::code::PERMISSION_NOT_ASKED, vec!["lumakit.progress.set_grand_stars".to_string(), "inspect.progress".into(), "Script.Why.PermissionOutsideDev".into()])]
+    );
+    let asked: Vec<String> = vec!["inspect.progress".into()];
+    assert_eq!(notes(Some(&asked)), vec![]);
+    assert_eq!(notes(None), vec![], "outside a mod's build nothing is said");
+}
+
 /// A plain test that reaches the game stops there, the name said; so does one that reaches a service. An option is
 /// its default as the runner gives it.
 #[test]

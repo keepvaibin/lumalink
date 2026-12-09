@@ -521,8 +521,34 @@ impl<'w, 'a> Walk<'w, 'a> {
         if let ast::ItemKind::Fn(f) = &self.item_of(item).kind {
             self.mod_needs(e.at, (item, String::new()), f.name.name.clone());
         }
+        self.library_permission(callee, item, &name);
         self.args_against(&name, &ps, args, e.at);
         r
+    }
+
+    /// A library's function that needs a permission the mod does not ask for: noted as a call to the service that
+    /// needs it would be (S0164, MODQA-047), when the game's services define that permission.
+    fn library_permission(&mut self, callee: &'a Expr, item: ItemRef, name: &str) {
+        let (crate::check::Owner::Library(l), Some(asked)) = (item.owner, self.c.facts.permissions) else {
+            return;
+        };
+        let library = &self.c.libraries[l];
+        let module = &library.modules[item.module].path;
+        let Some(p) = library.permissions.iter().find(|p| p.module == *module && p.name == name) else {
+            return;
+        };
+        if asked.contains(&p.permission) {
+            return;
+        }
+        let services = &self.game().services.faces;
+        let defined = services.values().any(|f| f.permission.as_ref() == Some(&p.permission) || f.functions.iter().any(|g| g.permission.as_ref().is_some_and(|(q, _)| *q == p.permission)));
+        if !defined {
+            return;
+        }
+        let when = if p.outside_dev { "Script.Why.PermissionOutsideDev" } else { "Script.Why.PermissionAlways" };
+        let call = format!("{}.{}.{name}", library.id, module.replace('/', "."));
+        let d = Diagnostic::new(code::PERMISSION_NOT_ASKED, callee.at).with("call", Arg::Text(call)).with("permission", Arg::Text(p.permission.clone())).with("when", Arg::Phrase(when));
+        self.say(d);
     }
 
     /// A function of the class or game record the body is in, called without `self.` (its `self` is this body's).

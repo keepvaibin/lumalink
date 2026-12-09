@@ -944,7 +944,7 @@ fn a_library_exports_and_a_caller_calls_through_kind_6() {
 
     // The caller, from the interface alone.
     let modules = lumascript::lumi::read(&lumi).unwrap_or_else(|e| panic!("{e:?}\n{lumi}"));
-    let libraries = [check::Library { id: "libmod".into(), modules }];
+    let libraries = [check::Library { id: "libmod".into(), modules, ..Default::default() }];
     let call_text = "use libmod.kit.one\n\non start {\n    let n = one.give(one.Gives.Coins(3))\n    let a = one.attack_of(1)\n    let s = one.area(one.Size { w: 2.0, h: 3.0 }, \"box\")\n    let k = one.all([1, 2])\n    let t = one.label(one.Size { w: 2.0, h: 3.0 }, [\"a\", \"b\"])\n    let z = one.size(\"ab\".bytes())\n    log \"{n} {s} {a == one.Attack.Spin} {k} {t} {z}\"\n}\n";
     let (module, d) = lumascript::parse_module(call_text);
     assert!(d.is_empty(), "{d:?}");
@@ -1152,7 +1152,7 @@ fn a_library_task_gives_its_caller_a_pending() {
     assert!(lumi.contains(&format!("pub task pick(wares: list<Ware>) -> Ware?  // {sig}")), "{lumi}");
     assert!(exports_c.contains("lm_out->ops = &lumart_pending_own;"), "{exports_c}");
     let modules = lumascript::lumi::read(&lumi).unwrap_or_else(|e| panic!("{e:?}\n{lumi}"));
-    let libraries = [check::Library { id: "libmod".into(), modules }];
+    let libraries = [check::Library { id: "libmod".into(), modules, ..Default::default() }];
     let call_text = "use libmod.shop\n\non start {\n    let w = wait shop.pick([shop.Ware { name: \"Mushroom\", price: 10 }])\n    if let x = w {\n        log \"{x.name}\"\n    }\n}\n";
     let (module, d) = lumascript::parse_module(call_text);
     assert!(d.is_empty(), "{d:?}");
@@ -1195,7 +1195,7 @@ fn a_result_less_task_gives_a_pending_of_nothing() {
     assert!(lib_c.contains("lumart_task_done(lm_f, "), "{lib_c}");
     assert_eq!(lib_c.matches("lumart_task_watch(").count(), 3, "{lib_c}");
     let modules = lumascript::lumi::read(&lumi).unwrap_or_else(|e| panic!("{e:?}\n{lumi}"));
-    let libraries = [check::Library { id: "libmod".into(), modules }];
+    let libraries = [check::Library { id: "libmod".into(), modules, ..Default::default() }];
     let call_text = "use libmod.kit\n\non start {\n    kit.message(\"Hi\")\n}\n\ntask t() {\n    wait kit.message(\"Bye\")\n}\n";
     let (module, d) = lumascript::parse_module(call_text);
     assert!(d.is_empty(), "{d:?}");
@@ -2124,7 +2124,7 @@ fn a_library_struct_gives_its_functions_and_made_defaults() {
     let sig = |n: &str| exports.iter().find(|(e, _)| e == n).unwrap().1.clone();
 
     let modules = lumascript::lumi::read(&lumi).unwrap_or_else(|e| panic!("{e:?}\n{lumi}"));
-    let libraries = [check::Library { id: "libmod".into(), modules }];
+    let libraries = [check::Library { id: "libmod".into(), modules, ..Default::default() }];
     let call_text = "use libmod.kit.one\n\non start {\n    let s = one.Shot { power: 3 }\n    let f = s.on_hit\n    log \"{s.scaled(2)} {f(1)} {s.tags.len()}\"\n}\n";
     let (module, d) = lumascript::parse_module(call_text);
     assert!(d.is_empty(), "{d:?}");

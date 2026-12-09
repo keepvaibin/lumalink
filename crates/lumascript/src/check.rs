@@ -88,10 +88,13 @@ pub fn std_source() -> Source {
 }
 
 /// A library mod the mod `use`s, by source (docs/modding/language/compiled-form.md): its id and its modules.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Library {
     pub id: String,
     pub modules: Vec<Source>,
+    /// The permissions its functions' comments name ([`crate::lumi::permissions`]): a call to one from a mod that
+    /// does not ask for it is noted (S0164) as a call to the service would be, when the game names the permission.
+    pub permissions: Vec<crate::lumi::Permission>,
 }
 
 /// An option of `luma.json` (luma-format `options`).

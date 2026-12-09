@@ -644,17 +644,36 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let report = validate(&path, &inputs)?;
             // Code checked against one game and built against another fails in ways (L505) that do not say so.
             let resolved = inputs.resolved();
+            let mut script = Vec::new();
             if let Some(names) = resolved.names.as_deref().filter(|_| path.is_dir() && jobs::has_source(&path)) {
-                if jobs::code_out_of_date(&path, names, sdk_folder(None, Some(names)).as_deref(), &jobs::NeedsFrom::from(&resolved)) {
+                let needs = jobs::NeedsFrom::from(&resolved);
+                if jobs::code_out_of_date(&path, names, sdk_folder(None, Some(names)).as_deref(), &needs) {
                     eprintln!("{}", say!("LumaLink.Check.CodeNotBuiltHere", folder = path.display(), names = names.display()));
                 }
+                // The script checker's notes and errors too, as build says them (MODQA-047). A game it cannot read
+                // is said; the validator's report stands.
+                match jobs::check_scripts(&path, names, sdk_folder(None, Some(names)), &needs) {
+                    Ok(lines) => script = lines,
+                    Err(e) => eprintln!("{e:#}"),
+                }
             }
+            let script_failed = script.iter().any(|l| l.error && !l.to_stderr);
             if json {
-                println!("{}", serde_json::to_string_pretty(&jobs::report_json(&report))?);
+                let mut value = jobs::report_json(&report);
+                let lines: Vec<serde_json::Value> = script.iter().map(|l| serde_json::json!({ "text": l.text, "error": l.error })).collect();
+                value["script"] = serde_json::Value::Array(lines);
+                println!("{}", serde_json::to_string_pretty(&value)?);
             } else {
+                for line in &script {
+                    if line.to_stderr {
+                        eprintln!("{}", line.text);
+                    } else {
+                        println!("{}", line.text);
+                    }
+                }
                 print_report(&report);
             }
-            Ok(if report.passed() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+            Ok(if report.passed() && !script_failed { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
         Command::Pack { folder, output, inputs } => pack(&folder, output, &inputs),
         Command::List { what, filter, game, self_description } => list(&what, game.as_deref(), self_description.as_deref(), filter.as_deref()),
@@ -1334,7 +1353,10 @@ fn convert(from: &Path, folder: &Path, game: Option<PathBuf>, name: Option<Strin
                 println!("  {}", say!("LumaLink.Convert.LeftOut", path = path, why = why));
             }
             println!("{}", lumalink_core::convert::done_line(folder, &converted));
-            print_report(&report);
+            let name = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+            for line in jobs::check_of_lines(&report, &name) {
+                println!("{line}");
+            }
             Ok(if report.passed() { ExitCode::SUCCESS } else { ExitCode::from(1) })
         }
     }

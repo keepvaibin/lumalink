@@ -425,18 +425,20 @@ fn apply(folder: &Path, part: &Part, c: &mut Change) -> Result<()> {
             let default = match o.kind.as_str() {
                 "number" => match o.default.parse::<f64>() {
                     Ok(x) if x.is_finite() => number(x),
-                    _ => bail!(say!("LumaLink.Add.BadDefault", value = o.default, kind = o.kind)),
+                    _ => bail!(say!("LumaLink.Add.BadDefault.Number", value = o.default)),
                 },
                 "toggle" => match o.default.as_str() {
                     "true" => json!(true),
                     "false" => json!(false),
-                    _ => bail!(say!("LumaLink.Add.BadDefault", value = o.default, kind = o.kind)),
+                    _ => bail!(say!("LumaLink.Add.BadDefault.Toggle", value = o.default)),
                 },
                 // A key's default for each device, written as luma.json has it (MODQA-007):
-                // '{"keyboard": "key:q", "pad": "dpad_up"}', each value a control's name.
+                // '{"keyboard": "key:q", "pad": "dpad_up"}', each value a control's name. Text that is no JSON says
+                // why, where (MODQA-048).
                 "key" if o.default.trim_start().starts_with('{') => match serde_json::from_str::<Value>(&o.default) {
                     Ok(Value::Object(per)) if !per.is_empty() && per.values().all(Value::is_string) => Value::Object(per),
-                    _ => bail!(say!("LumaLink.Add.BadDefault", value = o.default, kind = o.kind)),
+                    Ok(_) => bail!(say!("LumaLink.Add.BadDefault.Key", value = o.default)),
+                    Err(e) => bail!(say!("LumaLink.Add.BadDefault.KeyJson", value = o.default, why = e)),
                 },
                 "choice" | "text" | "key" => json!(o.default),
                 _ => bail!(say!("LumaLink.Add.BadKind", value = o.kind)),
@@ -692,6 +694,26 @@ mod tests {
         let at = |k: &str| text.find(&format!("\n  \"{k}\"")).unwrap();
         assert!(at("format") < at("id") && at("authors") < at("needs") && at("needs") < at("conflicts") && at("options") < at("layers"));
         assert_eq!(manifest_text(m.as_object().unwrap()), text);
+    }
+
+    #[test]
+    fn a_default_that_does_not_fit_its_kind_says_what_that_kind_takes() {
+        let (_d, folder) = new_mod();
+        let refused = |kind: &str, default: &str| {
+            let o = OptionPart { key: "k".into(), kind: kind.into(), default: default.into(), name: "K".into(), ..Default::default() };
+            add(&folder, &Part::Option(o), &Inputs::none()).err().expect("refused").to_string()
+        };
+        // Broken JSON for a key: read as JSON, with where it broke (MODQA-048).
+        let broken = r#"{"keyboard":"key:q","pad":"dpad_up""#;
+        let why = serde_json::from_str::<Value>(broken).unwrap_err();
+        assert_eq!(refused("key", broken), say!("LumaLink.Add.BadDefault.KeyJson", value = broken, why = why));
+        assert!(refused("key", broken).contains("line 1 column 35"), "{}", refused("key", broken));
+        assert_eq!(refused("key", r#"{"keyboard": 1}"#), say!("LumaLink.Add.BadDefault.Key", value = r#"{"keyboard": 1}"#));
+        assert_eq!(refused("number", r#"{"keyboard":"key:q"}"#), say!("LumaLink.Add.BadDefault.Number", value = r#"{"keyboard":"key:q"}"#));
+        assert_eq!(refused("toggle", "yes"), say!("LumaLink.Add.BadDefault.Toggle", value = "yes"));
+        // Each names its own kind's forms only.
+        assert!(!refused("key", broken).contains("toggle") && !refused("number", "x").contains("toggle") && !refused("toggle", "x").contains("number"));
+        assert!(!folder.join("luma.json").exists() || !std::fs::read_to_string(folder.join("luma.json")).unwrap().contains("\"k\""));
     }
 
     #[test]

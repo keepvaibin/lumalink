@@ -25,6 +25,13 @@ pub fn text(name: &str, unknown: &[UnknownCode], named: &[(String, String)]) -> 
         said += 1;
         out.push_str("//\n");
         let _ = writeln!(out, "// {}", say!("LumaLink.Stub.Popular", code = code, what = crate::text::say(what, &[])));
+        // Its writes under it, each with the function it changes and a hook to start from (MODQA-017).
+        for u in unknown.iter().filter(|u| u.code.code == *code && !u.value.is_empty()) {
+            if seen.insert((u.release, u.own, u.kind, u.value.clone(), u.original.clone(), u.code.clone())) {
+                out.push_str("//\n");
+                one(&mut out, u);
+            }
+        }
     }
     for u in unknown {
         if u.value.is_empty() && (u.kind == "code list" || u.kind == "code file") {
@@ -213,5 +220,14 @@ mod tests {
         assert!(text.contains(&say!("LumaLink.Stub.CodeList", code = "codes/RMGE01.gct", count = 1)), "{text}");
         assert!(!text.contains("1 codes"), "{text}");
         assert!(super::text("Test", &[], &popular).is_some(), "a popular code alone still gets its stub");
+        // A popular code to write again keeps its changes under its line: the function each changes and a hook to
+        // start from, as any code's (MODQA-017: drop 5 gave the line alone).
+        let moon = UnknownCode { value: vec![0x38, 0x60, 0, 2], code: named("Moon Jump (Hold A)", ""), ..UnknownCode { address: 0x802B_0778, bytes: 4, kind: "memory", release: 'E', own: 0x802B_0778, ..Default::default() } };
+        let (text, count) = super::text("Test", std::slice::from_ref(&moon), &popular).unwrap();
+        assert_eq!(count, 1, "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        let at = lines.iter().position(|l| *l == format!("// {stub}")).unwrap();
+        let after = lines[at + 1..].join("\n");
+        assert!(after.contains("MarioActor::control()") && after.contains("0x802B0778  li r3, 0x2") && after.contains("// hook before MarioActor::control("), "{text}");
     }
 }
