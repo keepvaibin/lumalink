@@ -343,6 +343,112 @@ fn table_patches(files: &BTreeMap<String, PlannedFile>, failed: &BTreeSet<String
     Ok(done)
 }
 
+/// A layer's whole message files (`<Language>/MessageData/Message.arc`) as messages merges in `merge` (L303: a file with
+/// rows is never replaced), so another mod's lines in the same files stay: the lines each changes, in its language's
+/// merge, and its new lines in `MessageData/messages.json` for every language (English words where a language has none
+/// of the mod's). Each is applied as the game applies it before it is kept, and a line that does not come back as the
+/// mod has it is named. The paths done so, which are not copied as files. A file that reads as no message archive, or a
+/// language the game lacks, stays a file, for the validator to name.
+fn message_merges(files: &BTreeMap<String, PlannedFile>, failed: &BTreeSet<String>, store: &GameStore, merge: &Path, notes: &mut Vec<Note>) -> Result<BTreeSet<String>> {
+    use crate::messages::{self, Archive};
+    use nebula_import::cook::store as game_store;
+    struct Found {
+        language: String,
+        path: String,
+        mods: messages::Lines,
+        game_file: Vec<u8>,
+        game_ids: Vec<u8>,
+        made: messages::Merge,
+    }
+    let mut done = BTreeSet::new();
+    let mut found = Vec::new();
+    for file in files.values() {
+        let relative = file.disc.trim_start_matches('/');
+        let Some(language) = messages::archive_language(relative).filter(|_| !failed.contains(relative)) else { continue };
+        let bytes = fs::read(&file.host).with_context(|| say!("LumaLink.CannotRead", path = file.host.display()))?;
+        let Ok(Archive::Lines(mods)) = messages::read_archive(&bytes) else { continue };
+        let Ok(game_files) = game_store::read_folder(&store.path, &format!("{language}/MessageData/Message")) else { continue };
+        let find = |name: &str| game_files.iter().find(|(p, _)| p.eq_ignore_ascii_case(name)).map(|(_, b)| b.clone());
+        let (Some(game_file), Some(game_ids)) = (find("message.bmg"), find("messageid.tbl")) else { continue };
+        let game = messages::read_lines(&game_file, &game_ids)?;
+        done.insert(relative.to_string());
+        // A file with flows of its own (one with none leaves the game's as they are) that differ from the game's.
+        if mods.nodes > 0 && (mods.nodes, mods.branches) != (game.nodes, game.branches) {
+            notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.MessagesFlows", path = relative) });
+        }
+        let made = messages::merge_of(&game, &mods);
+        found.push(Found { language, path: relative.to_string(), mods, game_file, game_ids, made });
+    }
+    // English first: its words are the new lines' default.
+    found.sort_by_key(|f| !f.language.to_ascii_lowercase().ends_with("english"));
+    let languages: Vec<(&str, &[messages::NewLine])> = found.iter().map(|f| (f.language.as_str(), f.made.added.as_slice())).collect();
+    let new_lines = messages::new_lines_json(&languages);
+    let new_count = new_lines["lines"].as_object().map_or(0, Map::len);
+    let mut new_json = (new_count > 0).then(|| serde_json::to_vec_pretty(&new_lines)).transpose()?;
+    const NEW_PATH: &str = "MessageData/messages.json";
+    // The new lines alone, in each language the mod has a file for: one the game refuses is left out whole.
+    if let Some(json) = &new_json {
+        if let Some(error) = found.iter().find_map(|f| messages::lines_not_kept(&f.game_file, &f.game_ids, &[json], &f.language, &f.mods).err()) {
+            notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.MessagesRefused", path = NEW_PATH, why = format!("{error:#}")) });
+            new_json = None;
+        }
+    }
+    for f in &found {
+        let changed = (!f.made.changed.is_empty()).then(|| serde_json::to_vec_pretty(&messages::lines_json(&f.made.changed))).transpose()?;
+        if changed.is_none() && f.made.added.is_empty() {
+            notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.MessagesSame", path = f.path) });
+            continue;
+        }
+        let jsons: Vec<&[u8]> = changed.iter().chain(new_json.iter()).map(Vec::as_slice).collect();
+        match messages::lines_not_kept(&f.game_file, &f.game_ids, &jsons, &f.language, &f.mods) {
+            Ok(0) => {}
+            Ok(count) => notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.MessagesNotKept", path = f.path, count = count) }),
+            Err(error) => {
+                notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.MessagesRefused", path = f.path, why = format!("{error:#}")) });
+                continue;
+            }
+        }
+        if let Some(json) = &changed {
+            let Some(safe) = crate::source::safe_relative(&f.path) else {
+                bail!(say!("LumaLink.Convert.NotAPlace", path = f.path));
+            };
+            let target = merge.join(safe).join("message.bmg.json");
+            fs::create_dir_all(target.parent().unwrap_or(merge))?;
+            fs::write(&target, json).with_context(|| say!("LumaLink.CannotMake", path = target.display()))?;
+        }
+        let added = if new_json.is_some() { f.made.added.len() } else { 0 };
+        notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.MessagesMerged", path = f.path, changed = f.made.changed.len(), added = added) });
+    }
+    if let Some(json) = &new_json {
+        let target = merge.join(NEW_PATH);
+        fs::create_dir_all(target.parent().unwrap_or(merge))?;
+        fs::write(&target, json).with_context(|| say!("LumaLink.CannotMake", path = target.display()))?;
+        let language = found.first().map(|f| f.language.as_str()).unwrap_or_default();
+        notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.MessagesNew", count = new_count, language = language) });
+    }
+    Ok(done)
+}
+
+/// The layers' message archives with no ids (no messageid.tbl): in the game such a file stands for all of its
+/// language's lines, of which it could find none. (file, why) pairs, left out as files the cook refuses are.
+fn message_losses(layers: &[OutLayer]) -> Result<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for (_, _, files, _) in layers {
+        for file in files.values() {
+            let relative = file.disc.trim_start_matches('/');
+            if crate::messages::archive_language(relative).is_none() {
+                continue;
+            }
+            let bytes = fs::read(&file.host).with_context(|| say!("LumaLink.CannotRead", path = file.host.display()))?;
+            if let Ok(crate::messages::Archive::NoIds(words)) = crate::messages::read_archive(&bytes) {
+                let shown: Vec<String> = words.iter().filter(|w| !w.is_empty()).take(5).map(|w| w.chars().take(60).collect()).collect();
+                out.push((relative.to_string(), say!("LumaLink.Convert.MessagesNoIds", words = shown.join(" / "))));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Copies a layer's files the game can use to `<folder>/layers/<layer>/files/<game path>`; the count written.
 fn copy_files(files: &BTreeMap<String, PlannedFile>, failed: &BTreeSet<String>, folder: &Path, layer: &str) -> Result<usize> {
     let mut written = 0;
@@ -504,7 +610,12 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
 
     // The files the game cannot use, found by cooking each layer as it will.
     let jobs: Vec<(String, Vec<Change>)> = layers.iter().map(|(n, _, files, _)| (n.clone(), changes(files))).collect();
-    let failed = cook_check(&jobs, game_id, store, &building.join(".checking"))?;
+    let mut failed = cook_check(&jobs, game_id, store, &building.join(".checking"))?;
+    for loss in message_losses(&layers)? {
+        if !failed.iter().any(|(path, _)| *path == loss.0) {
+            failed.push(loss);
+        }
+    }
     if !failed.is_empty() && !given.accept_losses {
         return Err(Losses(failed).into());
     }
@@ -514,6 +625,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         let mut skip = failed_paths.clone();
         if let Some(store) = store {
             skip.extend(table_patches(files, &failed_paths, store, &building.join("layers").join(name).join("patches"), &mut out.notes)?);
+            skip.extend(message_merges(files, &failed_paths, store, &building.join("layers").join(name).join("merge"), &mut out.notes)?);
         }
         out.files += copy_files(files, &skip, building, name)?;
     }
