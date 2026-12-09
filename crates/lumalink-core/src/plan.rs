@@ -654,6 +654,16 @@ impl Builder<'_> {
                 Ok(Some(bytes)) => bytes,
                 // A new file the patch makes from nothing.
                 Ok(None) if f.create && self.store.is_none_or(|s| !s.has(&path)) => Vec::new(),
+                // Neither the game given nor the disc named has a file of that name (MODQA-019: a Galaxy 2 path).
+                Ok(None) if self.store.is_some_and(|s| !s.has(&path)) || crate::source::base_game_given() => {
+                    self.plan.note(Level::Lost, say!("LumaLink.Plan.NoSuchFile", path = path));
+                    continue;
+                }
+                // The game given has the file, but as the import made it (cooked), not the disc's bytes.
+                Ok(None) if self.store.is_some() => {
+                    self.plan.note(Level::Lost, say!("LumaLink.Plan.PartCooked", path = path));
+                    continue;
+                }
                 Ok(None) => {
                     self.plan.note(Level::Lost, say!("LumaLink.Plan.PartNoBase", path = path));
                     continue;
@@ -1584,8 +1594,15 @@ mod tests {
         assert_eq!(plan.layers[1].when.version, ['P']);
         let text: Vec<_> = plan.notes.iter().map(|n| n.text.as_str()).collect();
         assert!(text.iter().any(|t| t.contains("/ObjectData/New.arc") && t.contains("does not create")), "{text:?}");
-        // A part of a file, with no game bytes to write it into: named, with how to give them.
-        assert!(text.iter().any(|t| *t == say!("LumaLink.Plan.PartNoBase", path = "/ObjectData/Part.arc")), "{text:?}");
+        // A part of a file the game has no file of (MODQA-019: a path of another game): said so, not "give the bytes".
+        assert!(text.iter().any(|t| *t == say!("LumaLink.Plan.NoSuchFile", path = "/ObjectData/Part.arc")), "{text:?}");
+        assert!(!text.iter().any(|t| t.contains("/ObjectData/Part.arc") && t.contains("--base")), "{text:?}");
+        // The game has it, as its import made it: the disc's bytes are needed, named with --base.
+        let cooked = GameStore::from_paths("RMGE01", &["ObjectData", "ObjectData/Kuribo.arc", "ObjectData/Part.arc", "StageData", "UsEnglish"]);
+        let plan = build(&Layout::of(dir.path()), "RMGE01", Some(&cooked)).unwrap();
+        assert!(plan.notes.iter().any(|n| n.text == say!("LumaLink.Plan.PartCooked", path = "/ObjectData/Part.arc")), "{:?}", plan.notes);
+        let plan = build(&Layout::of(dir.path()), "RMGE01", Some(&store)).unwrap();
+        let text: Vec<_> = plan.notes.iter().map(|n| n.text.as_str()).collect();
         assert!(text.iter().any(|t| t.contains("/M/none.arc")), "{text:?}");
         assert_eq!(plan.native_patches[&known_patches::id::SKELETAL_FISH_BABY_NO_BUBBLE], 1);
         assert_eq!(plan.known_patches.len(), 2);

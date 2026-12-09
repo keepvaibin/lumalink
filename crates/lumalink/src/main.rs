@@ -1321,9 +1321,11 @@ fn convert(from: &Path, folder: &Path, game: Option<PathBuf>, name: Option<Strin
         }
         jobs::Convert::Done { converted, report } => {
             for note in &converted.notes {
+                // A loss here was accepted (--accept-losses): it is left out, not an error (MODQA-019).
                 let level = match note.level {
                     lumalink_core::plan::Level::Info => say!("LumaLink.Level.Note"),
-                    _ => say!("LumaLink.Level.Error"),
+                    lumalink_core::plan::Level::Lost => say!("LumaLink.Level.LeftOut"),
+                    lumalink_core::plan::Level::Blocked => say!("LumaLink.Level.Error"),
                 };
                 println!("  {level}: {}", note.text);
             }

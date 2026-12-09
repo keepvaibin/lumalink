@@ -393,6 +393,9 @@ pub fn convert(input: &Path, folder: &Path, store: Option<&GameStore>, given: &G
     if folder.exists() {
         bail!(say!("LumaLink.AlreadyThere", path = folder.display()));
     }
+    if let Some(base) = &given.base {
+        crate::source::check_base_game(base)?;
+    }
     let game_id = store.map_or(crate::plan::ANY_VERSION, |s| s.game_id.as_str());
     let work = tempfile::tempdir()?;
     // The player's own bytes for partial patches and the program: the disc named, else the imported game's record.
@@ -760,6 +763,13 @@ mod tests {
   <file disc="/StageData/note.txt.bin" external="/Pack/whole.bin" create="true"/></patch></wiidisc>"#).unwrap();
         let done = convert(&source, &dir.path().join("out2"), None, &given).unwrap();
         assert!(done.notes.iter().any(|n| n.level == Level::Lost && n.text == say!("LumaLink.Plan.PartNoBase", path = "/StageData/Part.bin")), "{:?}", done.notes);
+        // MODQA-019: a --base that can't be read stops the conversion before anything is written.
+        let given = Given { authors: vec!["Someone".into()], accept_losses: true, base: Some(dir.path().join("no-disc.iso")), ..Given::default() };
+        let error = convert(&source, &dir.path().join("out3"), None, &given).unwrap_err();
+        assert!(format!("{error:#}").contains(&say!("LumaLink.Source.NotThisGame", path = dir.path().join("no-disc.iso").display())), "{error:#}");
+        assert!(!dir.path().join("out3").exists());
+        let given = Given { authors: vec!["Someone".into()], accept_losses: true, base: Some(source.join("Pack")), ..Given::default() };
+        assert!(convert(&source, &dir.path().join("out4"), None, &given).is_err(), "a folder that isn't a game");
     }
 
     #[test]

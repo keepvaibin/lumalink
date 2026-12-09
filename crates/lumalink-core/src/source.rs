@@ -286,6 +286,25 @@ pub fn clear_base(store: bool, base: bool) {
     }
 }
 
+/// Whether `--base` named a game for this conversion.
+pub fn base_game_given() -> bool {
+    BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+/// The disc or extracted game `--base` names, opened once before anything is converted: a path that isn't there or
+/// isn't the game stops the conversion (MODQA-019), as any other input the person named does.
+pub fn check_base_game(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        let data = if path.join("DATA").join("files").is_dir() { path.join("DATA") } else { path.to_path_buf() };
+        if data.join("files").is_dir() {
+            return Ok(());
+        }
+        bail!(say!("LumaLink.Source.NotThisGame", path = path.display()));
+    }
+    nebula_import::ChangedGame::open(path).with_context(|| say!("LumaLink.Source.NotThisGame", path = path.display()))?;
+    Ok(())
+}
+
 /// What `--base` names, when it's a whole game.
 pub fn set_base_game(path: Option<PathBuf>) {
     *BASE_GAME.lock().unwrap_or_else(|e| e.into_inner()) = path;

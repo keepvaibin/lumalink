@@ -330,7 +330,8 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                         .iter()
                         .map(|n| match n.level {
                             lumalink_core::plan::Level::Info => Line::words(format!("{}: {}", say!("LumaLink.Level.Note"), n.text), SOFT),
-                            _ => Line::words(format!("{}: {}", say!("LumaLink.Level.Error"), n.text), RED),
+                            lumalink_core::plan::Level::Lost => Line::words(format!("{}: {}", say!("LumaLink.Level.LeftOut"), n.text), AMBER),
+                            lumalink_core::plan::Level::Blocked => Line::words(format!("{}: {}", say!("LumaLink.Level.Error"), n.text), RED),
                         })
                         .collect();
                     lines.extend(converted.left_out.iter().map(|(p, why)| Line::words(say!("LumaLink.Convert.LeftOut", path = p, why = why), AMBER)));
@@ -356,7 +357,10 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                         .notes
                         .iter()
                         .filter(|n| n.level != lumalink_core::plan::Level::Info)
-                        .map(|n| Line::words(format!("{}: {}", say!("LumaLink.Level.Error"), n.text), RED))
+                        .map(|n| match n.level {
+                            lumalink_core::plan::Level::Lost => Line::words(format!("{}: {}", say!("LumaLink.Level.LeftOut"), n.text), AMBER),
+                            _ => Line::words(format!("{}: {}", say!("LumaLink.Level.Error"), n.text), RED),
+                        })
                         .collect();
                     lines.extend(converted.left_out.iter().map(|(p, why)| Line::words(say!("LumaLink.Convert.LeftOut", path = p, why = why), AMBER)));
                     let (r, outcome) = jobs::pack(&folder, Some(luma.clone()), inputs)?;
