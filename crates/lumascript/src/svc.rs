@@ -36,6 +36,8 @@ pub struct Decl {
     pub ty: CT,
     pub name: String,
     pub array: Option<u64>,
+    /// A second length (`char stars[8][96]`: 8 arrays of 96): a struct field's rows.
+    pub inner: Option<u64>,
     /// The comment after it on its line (a field's), or before it (a table member's).
     pub comment: String,
 }
@@ -665,17 +667,22 @@ impl Header {
             // `T a, b;` and `char x[8];`
             let Some(Tok::Ident(first)) = words.pop() else { return p.err("a field with no name") };
             let Some(ty) = ct_of(&words) else { return p.err(format!("the type of {first} is not in the form")) };
-            let mut names = vec![(first, None)];
+            let mut names = vec![(first, None, None)];
             loop {
-                if p.is_punct('[') {
+                while p.is_punct('[') {
                     p.next_code();
                     let Some(len) = p.next_code().and_then(|t| length_of(&t, numbers)) else { return p.err("an array's length is no whole number nor a #define above it") };
                     p.punct(']')?;
-                    names.last_mut().expect("one name at least").1 = Some(len);
+                    let last = names.last_mut().expect("one name at least");
+                    match (last.1, last.2) {
+                        (None, _) => last.1 = Some(len),
+                        (Some(_), None) => last.2 = Some(len),
+                        _ => return p.err("an array of more than two lengths"),
+                    }
                 }
                 if p.is_punct(',') {
                     p.next_code();
-                    names.push((p.ident()?, None));
+                    names.push((p.ident()?, None, None));
                     continue;
                 }
                 break;
@@ -684,8 +691,8 @@ impl Header {
             p.punct(';')?;
             let trail = p.trailing(end);
             let comment = if trail.is_empty() { lead } else { trail };
-            for (name, array) in names {
-                members.push(Member::Field(Decl { ty: ty.clone(), name, array, comment: comment.clone() }));
+            for (name, array, inner) in names {
+                members.push(Member::Field(Decl { ty: ty.clone(), name, array, inner, comment: comment.clone() }));
             }
         }
     }
@@ -721,7 +728,7 @@ impl Header {
                         }
                     }
                     let base = format!("{}{} (*)()", if r.konst { "const " } else { "" }, r.base) + &"*".repeat(r.ptrs as usize);
-                    fn_param = Some(Decl { ty: CT { base, konst: false, ptrs: 0 }, name: pname, array: None, comment: String::new() });
+                    fn_param = Some(Decl { ty: CT { base, konst: false, ptrs: 0 }, name: pname, array: None, inner: None, comment: String::new() });
                     words.clear();
                 }
                 Some(Tok::Punct(c @ (',' | ')'))) if fn_param.is_some() => {
@@ -746,7 +753,7 @@ impl Header {
                         }
                         let Some(Tok::Ident(pname)) = words.pop() else { return p.err(format!("{name}: a parameter with no name")) };
                         let Some(ty) = ct_of(&words) else { return p.err(format!("{name}: the type of {pname} is not in the form")) };
-                        params.push(Decl { ty, name: pname, array, comment: String::new() });
+                        params.push(Decl { ty, name: pname, array, inner: None, comment: String::new() });
                     }
                     words.clear();
                     if c == ')' {
@@ -881,6 +888,25 @@ pub fn length_out(ps: &[Decl], i: usize) -> bool {
 /// (`input.text_peek`, `assets.entry`): read as the `uint64_t` one, its length asked first with a size of 0.
 pub fn length_out_32(ps: &[Decl], i: usize) -> bool {
     size_32(ps.get(i + 1)) && is_u32(ps.get(i + 2), 1, &["length", "needed"])
+}
+
+/// An event's `data` is text: "UTF-8 text", or text of a kind in UTF-8 ending with a NUL ("JSON in UTF-8 with a NUL",
+/// watch_reload's RELOAD).
+pub fn says_text(comment: &str) -> bool {
+    comment.contains("UTF-8 text") || comment.contains("in UTF-8 with a NUL")
+}
+
+/// A text of a size the comment gives (`char* buf, uint32_t size`, an `int32_t` status, "... and a NUL (15 bytes)"):
+/// its room, the bytes with the NUL. mods.session_hash.
+pub fn fixed_text_room(comment: &str, ps: &[Decl], i: usize, result: &CT) -> Option<u64> {
+    let d = ps.get(i)?;
+    if !(d.ty.base == "char" && d.ty.ptrs == 1 && !d.ty.konst && d.array.is_none() && size_32(ps.get(i + 1)) && result.base == "int32_t" && result.ptrs == 0) {
+        return None;
+    }
+    let end = comment.find(" bytes)")?;
+    let open = comment[..end].rfind('(')?;
+    let room: u64 = comment[open + 1..end].parse().ok()?;
+    (2..=4096).contains(&room).then_some(room)
 }
 
 /// A `uint32_t size` or `uint32_t <x>_size` (a buffer's room or length in 32 bits).
@@ -1884,7 +1910,7 @@ impl Face {
         for n in names {
             let ty = match n.as_str() {
                 "socket" => handle.cloned().ok_or_else(|| format!("events: {up}'s socket, and the member gives no handle"))?,
-                "data" if data_said.contains("UTF-8 text") => STy::Text,
+                "data" if says_text(&data_said) => STy::Text,
                 // A struct of the header (`data, a LumaCaptureCameraFrame (valid during the call)`): the script's copy.
                 "data" => match data_said.find("data, a Luma").map(|at| &data_said[at + "data, a ".len()..]) {
                     Some(rest) => {
@@ -1983,6 +2009,19 @@ impl Face {
                     }
                     continue;
                 }
+            }
+            // Rows of a fixed count (`char stars[8][96]`, `float v[3][3]`): a list of texts or vectors, read whole.
+            if let (Some(n), Some(m)) = (d.array, d.inner) {
+                let item = match &d.ty {
+                    CT { base, ptrs: 0, .. } if base == "char" => Some(STy::Text),
+                    CT { base, ptrs: 0, .. } if base == "float" && (2..=4).contains(&m) => Some(STy::Vec(m as u8)),
+                    _ => None,
+                };
+                match item.filter(|_| (1..=64).contains(&n)) {
+                    Some(item) => fields.push((d.name.clone(), STy::List(Box::new(item)))),
+                    None => self.unreadable.push((format!("{name}.{}", d.name), format!("an array of {n} arrays of {m} {}", d.ty.base))),
+                }
+                continue;
             }
             let ty = match (&d.ty, d.array) {
                 (CT { base, ptrs: 0, .. }, Some(_)) if base == "char" => STy::Text,
@@ -2160,6 +2199,11 @@ impl Face {
                     i += 2;
                     continue;
                 }
+                if buffer && fixed_text_room(&f.comment, ps, i, &f.result).is_some() {
+                    outs.push(STy::Text);
+                    i += 2;
+                    continue;
+                }
                 if buffer {
                     if !next_is_size && !length_out_32(ps, i) {
                         return unfit(&d.name, ParamWhy::Buffer, format!("{}*", t.base));
@@ -2324,7 +2368,7 @@ impl Face {
         }
         let comment = &self.events.get(kind)?.1;
         let says = comment.contains("`data`") || comment.contains("data the ") || comment.contains("data its ") || (comment.contains("data: ") && !comment.contains("data: none"));
-        says.then(|| (if comment.contains("UTF-8 text") { STy::Text } else { STy::Bytes }, None))
+        says.then(|| (if says_text(comment) { STy::Text } else { STy::Bytes }, None))
     }
 
     pub fn function(&self, name: &str) -> Option<&SFn> {

@@ -57,6 +57,8 @@ enum Form {
     LengthOut { narrow: bool, nul: bool },
     /// An array: the `uint32_t*` count after the capacity, with an `int32_t` status (`mods.needing`).
     Count,
+    /// A text of the room the comment gives, with its NUL (`mods.session_hash`): one call, the text up to its 0.
+    Room(u64),
 }
 
 /// Where an out buffer's arguments go in the argument list, filled when the call is written (twice: once to ask the
@@ -395,6 +397,81 @@ impl Gen<'_> {
                 }
                 continue;
             }
+            // Rows of a fixed count in the struct (`char stars[8][96]`, `float v[3][3]`): every row read, as text up to
+            // its first 0 or as a vector; written back row by row, no more rows than the struct has, a text with its
+            // 0 fitting its row (S0908).
+            if let STy::List(item) = t {
+                let ct = self.c_type(&service_sty(service, t))?;
+                let desc = self.desc(&service_sty(service, item))?;
+                members.push(format!("    {ct} {f};"));
+                parts.push((f.clone(), ct.clone()));
+                let rows = format!("(sizeof s->{f} / sizeof s->{f}[0])");
+                let rows_d = format!("(sizeof d->{f} / sizeof d->{f}[0])");
+                let (fname, len) = (c_string(&shown), c_string(&format!("{f}.len()")));
+                match &**item {
+                    STy::Text => {
+                        body.push_str(&format!(
+                            "    for (uint64_t i = 0; i < {rows}; i++) {{
+        lumart_text e = 0;
+        uint64_t n = 0;
+        while (n < sizeof s->{f}[i] && s->{f}[i][n] != 0) n++;
+        if (lumart_text_make(&e, s->{f}[i], n, file, line) != 0 || lumart_list_push(&d->{f}, {desc}, &e, file, line) != 0) {{ lm_rel_lumart_text(&e); return 1; }}
+        lm_rel_lumart_text(&e);
+    }}
+"
+                        ));
+                        let (param, whole) = (c_string(f), c_string(&format!("{shown}.{f}")));
+                        back.push_str(&format!(
+                            "    {{
+        const uint64_t rows = lumart_list_n(s->{f});
+        if (rows > {rows_d}) return lumart_wrong_length(file, line, {fname}, {len}, rows, {rows_d});
+        for (uint64_t i = 0; i < rows; i++) {{
+            const lumart_text one = *(const lumart_text*)lumart_list_at(s->{f}, i);
+            const char* t = lumart_text_cstr(one, file, line, {fname}, {param});
+            if (t == 0) return 1;
+            const uint64_t n = lumart_text_n(one);
+            if (n >= sizeof d->{f}[i]) {{
+                char room[32] = \"char[\";
+                uint64_t v = sizeof d->{f}[i], k = 5, w = 1;
+                while (w * 10 <= v) w *= 10;
+                for (; w > 0; w /= 10) room[k++] = (char)('0' + (v / w) % 10);
+                room[k] = ']';
+                const char* const a[2] = {{{whole}, room}};
+                return lumart_raise(file, line, 908, 2, a);
+            }}
+            __builtin_memcpy(d->{f}[i], t, n);
+        }}
+    }}
+"
+                        ));
+                    }
+                    STy::Vec(n) => {
+                        let parts_of: Vec<String> = (0..usize::from(*n)).map(|k| format!("s->{f}[i][{k}]")).collect();
+                        body.push_str(&format!(
+                            "    for (uint64_t i = 0; i < {rows}; i++) {{
+        lm_vec{n} e = {{{}}};
+        if (lumart_list_push(&d->{f}, {desc}, &e, file, line) != 0) return 1;
+    }}
+",
+                            parts_of.join(", ")
+                        ));
+                        let sets: String = (0..usize::from(*n)).map(|k| format!("            d->{f}[i][{k}] = e->{};
+", ["x", "y", "z", "w"][k])).collect();
+                        back.push_str(&format!(
+                            "    {{
+        const uint64_t rows = lumart_list_n(s->{f});
+        if (rows > {rows_d}) return lumart_wrong_length(file, line, {fname}, {len}, rows, {rows_d});
+        for (uint64_t i = 0; i < rows; i++) {{
+            const lm_vec{n}* e = (const lm_vec{n}*)lumart_list_at(s->{f}, i);
+{sets}        }}
+    }}
+"
+                        ));
+                    }
+                    _ => return None,
+                }
+                continue;
+            }
             // An actor is kept as a handle (a view is not kept, language rule 3): read back as the view while the object
             // lives, S0903 once it has gone; given to the service as null then (the service refuses it, reported).
             let ct = if *t == STy::Actor { "lumart_ref".to_string() } else { self.c_type(&service_sty(service, t))? };
@@ -480,9 +557,10 @@ impl Gen<'_> {
     pub(super) fn text_struct_fields(&self, service: &str, name: &str) -> Option<Vec<(String, STy)>> {
         let fields = self.game.services.faces.get(service)?.structs.get(name)?;
         // A list field's items are this face's structs, plain or text structs themselves (svc::FieldPtr::List).
+        // Rows of a fixed count in the struct itself (`char stars[8][96]`, `float v[3][3]`): texts or vectors.
         let item_ok = |t: &STy| match t {
             STy::Struct(n) => self.service_struct(service, n).is_some() || self.text_struct_fields(service, n).is_some(),
-            STy::Number(_) => true,
+            STy::Number(_) | STy::Text | STy::Vec(_) => true,
             _ => false,
         };
         let plain = fields.iter().all(|(_, t)| match t {
@@ -943,6 +1021,12 @@ impl Gen<'_> {
                 Gives::Request { handle, .. } | Gives::Stream { handle: Some(handle) } => Ok(handle.clone()),
                 _ => Err(lost()),
             };
+            if let Some(room) = buffer.then(|| crate::svc::fixed_text_room(&f.comment, ps, i, &f.c.result)).flatten() {
+                let ty = out_ty(&passes)?;
+                passes.push(Pass::Buffer { ty, form: Form::Room(room) });
+                i += 2;
+                continue;
+            }
             if buffer {
                 // The twin of make_fn's buffer: a `uint64_t* length` after the size is the buffer's, no out.
                 let length = length_out(ps, i);
@@ -1584,10 +1668,23 @@ impl Gen<'_> {
             fx.emit("}".into());
             return Ok((st, l));
         }
+        if let Form::Room(room) = form {
+            if *ty != STy::Text || !(result.base == "int32_t" && result.ptrs == 0) {
+                return Err(lost());
+            }
+            let (b, n) = (fx.fresh("lumart_bytes"), fx.fresh("uint64_t"));
+            fx.fail_if(&format!("lumart_list_own(&{b}, &lumart_u8, {room}u, {file}, {line}u) != 0"));
+            let st = fx.temp("int32_t", &call(&format!("(char*)lumart_bytes_p({b}), {room}u")));
+            let p = format!("((const char*)lumart_bytes_p({b}))");
+            fx.emit(format!("if ({st} == LUMA_OK) {{ {n} = 0; while ({n} < {room}u && {p}[{n}] != 0) {n}++; }}"));
+            let t = fx.fresh("lumart_text");
+            fx.fail_if(&format!("{st} == LUMA_OK && lumart_text_make(&{t}, {p}, {n}, {file}, {line}u) != 0"));
+            return Ok((st, t));
+        }
         let (length, nul, narrow) = match form {
             Form::Result { nul } => (false, nul, false),
             Form::LengthOut { narrow, nul } => (true, nul, narrow),
-            Form::Count => return Err(lost()),
+            Form::Count | Form::Room(_) => return Err(lost()),
         };
         let b = fx.fresh("lumart_bytes");
         let width = if narrow { "uint32_t" } else { "uint64_t" };

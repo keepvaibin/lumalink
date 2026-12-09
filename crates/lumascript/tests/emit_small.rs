@@ -3214,3 +3214,116 @@ fn a_hooks_optional_text_compares_with_a_text_either_way_round() {
     let c = build(text).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(c.matches("lumart_text_keep16(").count(), 3, "{c}");
 }
+
+/// The contract's services (CONTRACT-M1-M2: ui 1.4, input 1.5, system 1.2, mods 1.2, inspect 1.0), each new function
+/// called from a script: corner panels and the title badge, the mouse and input capture, Dev Mode in the facts, the
+/// mods' numbers, the session's fingerprint (a text of the room its comment gives), hot reload events (JSON text), and
+/// every inspect call, with rows of a fixed count read as lists (a stage's star names, a triangle's corners). The C
+/// compiles against the headers. Headers: data/svc/c9 (the contract's, unchanged).
+#[test]
+fn the_contract_services_are_written() {
+    let dir = format!("{}/tests/data/svc/c9", env!("CARGO_MANIFEST_DIR"));
+    let names = ["luma_services.h", "luma_ui.h", "luma_input.h", "luma_system.h", "luma_mods.h", "luma_inspect.h"];
+    let mut headers = std::collections::BTreeMap::new();
+    for f in names {
+        headers.insert(f.to_string(), std::fs::read_to_string(format!("{dir}/{f}")).unwrap());
+    }
+    let (services, errors) = lumascript::svc::Services::of_sdk(&headers);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(services.unreachable().iter().all(|(f, _)| !f.starts_with("inspect.") && !f.starts_with("mods.session_hash")), "{:?}", services.unreachable());
+    let text = r#"use svc.ui
+use svc.input
+use svc.system
+use svc.mods
+use svc.inspect
+
+var reloads: int = 0
+var last: text = ""
+
+fn reloaded(e: mods.Event) {
+    match e {
+        mods.Event.Reload(data) => {
+            reloads += 1
+            last = data
+        }
+        else => return
+    }
+}
+
+on start {
+    let p = ui.panel_open(ui.Corner.TopRight)
+    ui.panel_rows(p, [ui.PanelRow { kind: ui.RowKind.Keys, label: "Reload", value: "", fill: 0.0, accent: color(1, 0.8, 0.2, 1), keys: "key:f5" }])
+    ui.panel_visible(p, true)
+    ui.panel_close(p)
+    ui.set_title_badge("dev", color(1, 1, 1, 1))
+    let w = input.mouse_wheel()
+    let m = input.mouse_state()
+    input.capture_game_input(1)
+    log "{system.facts().dev_mode}"
+    let s = mods.stats()
+    let h = mods.session_hash()
+    mods.watch_reload(reloaded)
+    for st in inspect.stage_list() {
+        log "{st.name} {st.stars[0]}"
+    }
+    let now = inspect.stage_current()
+    inspect.stage_reload()
+    let g = inspect.grand_stars()
+    inspect.set_grand_stars(6)
+    let actors = inspect.scene_actors()
+    let a = inspect.pick_actor(vec3(0, 0, 0), vec3(0, 1, 0), 500.0)
+    if let tris = inspect.collision_near(vec3(0, 0, 0), 100.0) {
+        for t in tris {
+            log "{t.v[0].x}"
+        }
+    }
+    let gs = inspect.gravity_fields(vec3(0, 0, 0), 100.0)
+}
+"#;
+    let (module, d) = lumascript::parse_module(text);
+    assert!(d.is_empty(), "{d:?}");
+    let sources = [Source { path: "main".into(), module }];
+    let mut game = game();
+    game.services = services;
+    lumascript::on_compiler_stack(|| {
+        let checked = check::check(&sources, &[], ModFacts::of_game(&game));
+        let errors: Vec<_> = checked.diags.iter().filter(|(_, d)| !lumascript::diag::is_note(d.code)).collect();
+        assert!(errors.is_empty(), "the checker refuses: {errors:?}");
+        let out = emit::emit("small", &sources, &checked, &game).unwrap_or_else(|d| panic!("{d:?}"));
+        let main = out.files.iter().find(|(p, _)| p == "lum/main.c").map(|(_, c)| c.clone()).unwrap();
+        for want in [
+            "->panel_open(luma_rt_self, ",
+            "->panel_rows(luma_rt_self, ",
+            "->set_title_badge(luma_rt_self, ",
+            "->mouse_wheel(luma_rt_self, ",
+            "->mouse_state(luma_rt_self, ",
+            "->capture_game_input(luma_rt_self, ",
+            "->stats(luma_rt_self, ",
+            // The fingerprint's room, from its comment: "LUMA-XXXX-XXXX" and its NUL.
+            "->session_hash(luma_rt_self, (char*)lumart_bytes_p(",
+            ", 15u);",
+            "->watch_reload(luma_rt_self, ",
+            "->stage_list(luma_rt_self, ",
+            "->stage_current(luma_rt_self, ",
+            "->stage_reload(luma_rt_self",
+            "->grand_stars(luma_rt_self, ",
+            "->set_grand_stars(luma_rt_self, ",
+            "->scene_actors(luma_rt_self, ",
+            "->pick_actor(luma_rt_self, ",
+            "->collision_near(luma_rt_self, ",
+            "->gravity_fields(luma_rt_self, ",
+            // Rows of a fixed count: each star name up to its 0, each corner a vec3.
+            "while (n < sizeof s->stars[i] && s->stars[i][n] != 0) n++;",
+            "lm_vec3 e = {s->v[i][0], s->v[i][1], s->v[i][2]};",
+        ] {
+            assert!(main.contains(want), "{want} in
+{main}");
+        }
+        let mut files = out.files.clone();
+        for f in &names[1..] {
+            files.push((format!("lum/{f}"), headers[*f].clone()));
+        }
+        compiles(&files);
+    })
+    .unwrap();
+}
