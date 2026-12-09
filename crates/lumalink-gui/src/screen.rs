@@ -885,12 +885,23 @@ impl App {
                                             job = Some((id, Job::Pack { to: None }));
                                         }
                                         if install(ui) {
-                                            job = Some((id, Job::Install { play: false }));
+                                            job = Some((id, Job::Install { play: false, saves: self.dev_saves, toolkit: self.dev_toolkit }));
                                         }
                                         if button(ui, "LumaLink.Window.Verify") {
                                             if let Some(luma) = rfd::FileDialog::new().add_filter("luma", &["luma"]).pick_file() {
                                                 add = Some((luma, Job::Verify { folder: path.clone() }));
                                             }
+                                        }
+                                        // Play's Dev Mode choices, where the installed Nebula has Dev Mode.
+                                        if self.session.installed().is_some_and(|f| f.dev_mode()) {
+                                            ui.end_row();
+                                            ui.label(RichText::new(say!("LumaLink.Window.DevSaves")).color(SOFT));
+                                            egui::ComboBox::from_id_salt("dev-saves").selected_text(self.dev_saves.label()).show_ui(ui, |ui| {
+                                                for s in lumalink_core::dev::Saves::ALL {
+                                                    ui.selectable_value(&mut self.dev_saves, s, s.label());
+                                                }
+                                            });
+                                            switch(ui, &mut self.dev_toolkit, &say!("LumaLink.Window.DevToolkit"));
                                         }
                                     }
                                     Kind::Luma => {
@@ -898,7 +909,7 @@ impl App {
                                             job = Some((id, Job::Check));
                                         }
                                         if install(ui) {
-                                            job = Some((id, Job::Install { play: false }));
+                                            job = Some((id, Job::Install { play: false, saves: self.dev_saves, toolkit: self.dev_toolkit }));
                                         }
                                         if button(ui, "LumaLink.Window.List") {
                                             job = Some((id, Job::List));
@@ -1042,7 +1053,7 @@ impl App {
         let main_on = !busy && (ready || !matches!(kind, Kind::Folder | Kind::Luma));
         if chrome::primary_button(ui, main, Id::new("main"), &main_words, main_on, false).clicked() {
             match kind {
-                Kind::Folder | Kind::Luma => job = Some((id, Job::Install { play: true })),
+                Kind::Folder | Kind::Luma => job = Some((id, Job::Install { play: true, saves: self.dev_saves, toolkit: self.dev_toolkit })),
                 Kind::Modpack if path.is_dir() => job = Some((id, Job::PackModpack)),
                 Kind::Modpack => job = Some((id, Job::Check)),
                 Kind::Model => job = Some((id, Job::CharacterMod { replaces: self.replaces.clone() })),

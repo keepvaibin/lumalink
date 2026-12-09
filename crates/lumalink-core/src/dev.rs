@@ -393,13 +393,32 @@ pub enum Saves {
 
 impl Saves {
     pub const WORDS: [&'static str; 3] = ["isolated", "main", "preset:120stars"];
+    pub const ALL: [Saves; 3] = [Saves::Isolated, Saves::Main, Saves::Preset120];
+
+    /// Its name in a list of choices (the LumaLink window's).
+    pub fn label(self) -> String {
+        match self {
+            Saves::Isolated => crate::say!("LumaLink.Window.DevSaves.isolated"),
+            Saves::Main => crate::say!("LumaLink.Window.DevSaves.main"),
+            Saves::Preset120 => crate::say!("LumaLink.Window.DevSaves.preset"),
+        }
+    }
 
     pub fn word(self) -> &'static str {
         Saves::WORDS[self as usize]
     }
 
     pub fn named(word: &str) -> Option<Saves> {
-        [Saves::Isolated, Saves::Main, Saves::Preset120].into_iter().find(|s| s.word() == word)
+        Saves::ALL.into_iter().find(|s| s.word() == word)
+    }
+}
+
+/// What LumaLink says when the game took a session on `saves`.
+pub fn session_words(saves: Saves) -> String {
+    match saves {
+        Saves::Isolated => crate::say!("LumaLink.Run.DevSession.isolated"),
+        Saves::Main => crate::say!("LumaLink.Run.DevSession.main"),
+        Saves::Preset120 => crate::say!("LumaLink.Run.DevSession.preset"),
     }
 }
 

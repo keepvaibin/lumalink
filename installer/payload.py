@@ -24,6 +24,10 @@ GAME_STEMS = {"nebula", "nebulad11", "nebulavk", "smg_game", "smg_game_plain", "
 PROGRAM_ENDINGS = {"", "exe", "dll", "so", "dylib", "pdb"}
 GAME_SUFFIXES = (".pak", ".cso", ".dxil", ".spv", ".metallib", ".apk", ".ipa", ".appimage")
 FIELDS = {"id": str, "name": str, "nebula": str, "min_nebula": str, "store_version": int, "luma_api": int}
+# Schema 2 (crates/lumalink-core/src/targets.rs, SCHEMA): what export-target-sdk.py writes now.
+FIELDS_2 = {"schema": int, "id": str, "display_name": str, "nebula_range": str, "min_nebula": str, "bundled_nebula": str,
+            "store_schema": dict, "lumacore_api": str, "lumakit_version": (str, type(None)), "sdk_dir": str,
+            "names_dir": str, "capabilities_file": (str, type(None))}
 
 
 def fail(why):
@@ -44,13 +48,30 @@ def game_files_in(folder: Path) -> list:
 
 
 def read_manifest(folder: Path) -> dict:
+    """The target's id, name, min_nebula, store_version, luma_api and names_dir, from either form of target.json, as
+    targets.rs reads them."""
     try:
         manifest = json.loads((folder / "target.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         fail(f"{folder / 'target.json'} does not read: {e}")
-    if set(manifest) != set(FIELDS) or any(not isinstance(manifest[k], t) or isinstance(manifest[k], bool) for k, t in FIELDS.items()):
+    if not isinstance(manifest, dict):
+        fail(f"{folder / 'target.json'} is not a target's")
+    fields = FIELDS_2 if "schema" in manifest else FIELDS
+    if set(manifest) != set(fields) or any(not isinstance(manifest[k], t) or isinstance(manifest[k], bool) for k, t in fields.items()):
         fail(f"{folder / 'target.json'} is not a target's: it holds {sorted(manifest)}")
-    return manifest
+    if fields is FIELDS:
+        return dict(manifest, names_dir="luma")
+    if manifest["schema"] != 2:
+        fail(f"{folder / 'target.json'} is schema {manifest['schema']}; this LumaLink reads 2")
+    api = manifest["lumacore_api"].split(".")
+    store = manifest["store_schema"]
+    if len(api) != 2 or not all(x.isdigit() for x in api) or not isinstance(store.get("major"), int):
+        fail(f"{folder / 'target.json'} is not a target's: lumacore_api {manifest['lumacore_api']!r}, store_schema {store}")
+    names = Path(manifest["names_dir"])
+    if names.is_absolute() or ".." in names.parts:
+        fail(f"{folder / 'target.json'} names a folder outside it: {manifest['names_dir']}")
+    return {"id": manifest["id"], "name": manifest["display_name"], "min_nebula": manifest["min_nebula"],
+            "store_version": store["major"], "luma_api": int(api[0]), "names_dir": manifest["names_dir"]}
 
 
 NEBULA = Path(__file__).resolve().parent.parent / "nebula"
@@ -88,8 +109,10 @@ def stage_target(sdk: Path, payload: Path):
             sdk = inner[0] if len(inner) == 1 and inner[0].is_dir() and not (unpacked / "target.json").is_file() else unpacked
         manifest = read_manifest(sdk)
         of_the_tree(manifest, NEBULA)
-        if not (sdk / "luma" / "sdk" / "luma.h").is_file() or not any((sdk / "luma").rglob("*.rows")):
-            fail(f"{sdk} has no self-description: luma/ with its function rows and luma/sdk/luma.h")
+        names = sdk / manifest["names_dir"]
+        if not (names / "sdk" / "luma.h").is_file() or not any(names.rglob("*.rows")):
+            fail(f"{sdk} has no self-description: {manifest['names_dir']}/ with its function rows and "
+                 f"{manifest['names_dir']}/sdk/luma.h")
         place = payload / "targets" / manifest["id"]
         if place.exists():
             shutil.rmtree(place)

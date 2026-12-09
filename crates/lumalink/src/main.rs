@@ -799,9 +799,12 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
         if dev_mode {
             let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], saves, mandatory: vec![] };
             if !no_toolkit {
-                if let Some(kit) = session().target.folder.as_deref().and_then(dev::toolkit) {
-                    println!("{}", say!("LumaLink.Run.Toolkit", file = kit.display()));
-                    plan.mandatory.push(kit);
+                match session().target.folder.as_deref().and_then(dev::toolkit) {
+                    Some(kit) => {
+                        println!("{}", say!("LumaLink.Run.Toolkit", file = kit.display()));
+                        plan.mandatory.push(kit);
+                    }
+                    None => println!("{}", say!("LumaLink.Run.NoToolkit")),
                 }
             }
             let written = dev::Session::write(&dev::sessions_folder(), &plan)?;
@@ -817,7 +820,7 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
     let mut served = found.reload_kinds();
     if let Some(written) = dev_session {
         match written.wait(&mut game, dev::TAKE_WITHIN) {
-            dev::Took::Taken => println!("{}", dev_session_line(saves)),
+            dev::Took::Taken => println!("{}", lumalink_core::dev::session_words(saves)),
             _ => {
                 eprintln!("{}", say!("LumaLink.Run.DevSessionOff"));
                 served = [dev::Kind::Code].into();
@@ -845,16 +848,6 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
         }
     }
     Ok(ExitCode::SUCCESS)
-}
-
-/// The line that says Dev Mode took its session, on which saves.
-fn dev_session_line(saves: lumalink_core::dev::Saves) -> String {
-    use lumalink_core::dev::Saves;
-    match saves {
-        Saves::Isolated => say!("LumaLink.Run.DevSession.isolated"),
-        Saves::Main => say!("LumaLink.Run.DevSession.main"),
-        Saves::Preset120 => say!("LumaLink.Run.DevSession.preset"),
-    }
 }
 
 /// One thing dev mode saw, said (`lumalink run`).

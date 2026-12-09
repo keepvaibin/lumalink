@@ -238,6 +238,34 @@ fn said(text: &str) -> Vec<u16> {
     codes(text).into_iter().map(|c| c.0).collect()
 }
 
+/// `task` and `pending<>` take no type, `pending` one at most: a wrong count is TYPE_ARG_COUNT; written right, they
+/// are what `start` and a call give.
+#[test]
+fn a_task_and_a_pending_are_written_types() {
+    assert_eq!(said("task f() {
+    wait 1 frames
+}
+var t: task? = none
+var p: pending<>? = none
+on start {
+    t = start f()
+    p = f()
+}
+"), Vec::<u16>::new());
+    assert_eq!(said("var t: task<int>? = none
+"), vec![code::TYPE_ARG_COUNT]);
+    assert_eq!(said("var p: pending<int, int>? = none
+"), vec![code::TYPE_ARG_COUNT]);
+    assert_eq!(said("task f() {
+    wait 1 frames
+}
+var p: pending<int>? = none
+on start {
+    p = f()
+}
+"), vec![code::TYPE_MISMATCH]);
+}
+
 #[test]
 fn a_clean_program_says_nothing() {
     let text = r#"struct Point {

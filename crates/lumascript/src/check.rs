@@ -529,7 +529,7 @@ pub fn why_phrase(why: &NotCrossing) -> &'static str {
 }
 
 /// The language's own type names and how many type arguments each takes.
-const BUILTIN_TYPES: [(&str, usize); 29] = [
+const BUILTIN_TYPES: [(&str, usize); 30] = [
     ("bool", 0),
     ("i8", 0),
     ("i16", 0),
@@ -551,6 +551,8 @@ const BUILTIN_TYPES: [(&str, usize); 29] = [
     ("color", 0),
     ("text", 0),
     ("bytes", 0),
+    // A task's handle (`start f()`); `task` is a keyword, and the parser gives it here as this name.
+    ("task", 0),
     ("list", 1),
     ("set", 1),
     // Content values: a name of the mod's content (`model "x"`), a text at run time.
@@ -1133,6 +1135,10 @@ impl Checker<'_> {
                 }
                 if parts.len() == 1 {
                     let name = parts[0].name.as_str();
+                    if name == "pending" && args.is_empty() {
+                        // A task without a result, called: `pending<>`.
+                        return Ty::Pending(Box::new(Ty::Unit));
+                    }
                     if let Some(n) = arity(name) {
                         if args.len() != n {
                             return self.arg_count(m, t.at, name, n);
@@ -1431,6 +1437,7 @@ impl Checker<'_> {
             "color" => Ty::Value(Value::Color),
             "text" => Ty::Text,
             "bytes" => Ty::Bytes,
+            "task" => Ty::Task,
             "model" | "effect" | "sound" | "layout" | "font" | "movie" => Ty::Content(name.to_string()),
             "list" => Ty::List(Box::new(a.remove(0))),
             "set" | "map" => {

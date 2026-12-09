@@ -140,7 +140,9 @@ enum Job {
     Pack { to: Option<PathBuf> },
     /// A modpack folder as a .lumas beside it.
     PackModpack,
-    Install { play: bool },
+    /// Into the installed game, and with `play` started with it: a folder in Dev Mode on `saves`, with the dev
+    /// toolkit when `toolkit` (and the target has one).
+    Install { play: bool, saves: lumalink_core::dev::Saves, toolkit: bool },
     /// A published mod as a mod folder, to work on.
     Convert { folder: PathBuf, accept_losses: bool },
     /// A published mod as a .luma: converted in a folder of its own that goes away, then packed to `luma`.
@@ -239,7 +241,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
             lines.extend(packed);
             (lines, made)
         }
-        Job::Install { play } => {
+        Job::Install { play, saves, toolkit } => {
             // Installing and playing need the installed Nebula the target is for; checking, building and packing do not.
             let Some(found) = session.installed() else {
                 return Ok((vec![Line::words(session.link.refusal().unwrap_or_else(|| session.no_game()), RED)], None));
@@ -275,10 +277,15 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                 let mut dev_session = None;
                 if let Some(id) = &dev {
                     if dev_mode {
-                        let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], ..dev::Plan::default() };
-                        if let Some(kit) = session.target.folder.as_deref().and_then(dev::toolkit) {
-                            lines.push(Line::words(say!("LumaLink.Run.Toolkit", file = kit.display()), SOFT));
-                            plan.mandatory.push(kit);
+                        let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], saves, ..dev::Plan::default() };
+                        if toolkit {
+                            match session.target.folder.as_deref().and_then(dev::toolkit) {
+                                Some(kit) => {
+                                    lines.push(Line::words(say!("LumaLink.Run.Toolkit", file = kit.display()), SOFT));
+                                    plan.mandatory.push(kit);
+                                }
+                                None => lines.push(Line::words(say!("LumaLink.Run.NoToolkit"), AMBER)),
+                            }
                         }
                         let written = dev::Session::write(&dev::sessions_folder(), &plan)?;
                         args.extend(written.args());
@@ -295,7 +302,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                     if let Some(written) = dev_session {
                         more(std::mem::take(&mut lines));
                         if written.wait(&mut game, dev::TAKE_WITHIN) == dev::Took::Taken {
-                            lines.push(Line::words(say!("LumaLink.Run.DevSession.isolated"), GREEN));
+                            lines.push(Line::words(dev::session_words(saves), GREEN));
                         } else {
                             lines.push(Line::words(say!("LumaLink.Run.DevSessionOff"), AMBER));
                             served = [dev::Kind::Code].into();
@@ -727,6 +734,9 @@ struct App {
     target_said: Option<(String, Color32)>,
     replaces: String,
     accept_losses: bool,
+    /// Play's Dev Mode choices for a mod folder: the saves, and whether the dev toolkit is loaded.
+    dev_saves: lumalink_core::dev::Saves,
+    dev_toolkit: bool,
     new_form: Option<NewForm>,
     /// The Add mods choices (files, a folder, a new mod) are open.
     add_menu: bool,
@@ -763,6 +773,8 @@ impl App {
             target_said: None,
             replaces: "mario".into(),
             accept_losses: false,
+            dev_saves: lumalink_core::dev::Saves::Isolated,
+            dev_toolkit: true,
             new_form: None,
             add_menu: false,
             sender,

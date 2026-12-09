@@ -434,6 +434,45 @@ fn bytes_are_a_counted_block_written_in_place() {
 }
 
 /// K4 (11.1): a task is a frame and a step function; each `wait` parks (step set, frame kept) and resumes at its own
+/// A module keeps a task's handle and a task's pending in variables of its own (`task?`, `pending<>?`,
+/// `pending<int>?`), stops each through them, and the C compiles.
+#[test]
+fn a_module_variable_keeps_a_task_and_a_pending() {
+    let c = build("var t: task? = none
+var p: pending<>? = none
+var q: pending<int>? = none
+
+task tick() {
+    wait 1 frames
+}
+
+task two() -> int {
+    wait 1 frames
+    return 2
+}
+
+on start {
+    t = start tick()
+    p = tick()
+    q = two()
+}
+
+on stop {
+    if let a = t {
+        a.stop()
+    }
+    if let b = p {
+        b.stop()
+    }
+    if let d = q {
+        d.stop()
+    }
+}
+").unwrap();
+    assert!(c.contains("lumart_task"), "the handle is kept as the run time's task:
+{c}");
+}
+
 /// label through the gotos at the top; `start` calls the start function, which takes the handle's address last.
 #[test]
 fn a_task_parks_at_each_wait_and_resumes_at_its_label() {

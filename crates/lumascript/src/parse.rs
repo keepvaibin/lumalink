@@ -982,6 +982,12 @@ impl<'a> Parser<'a> {
         } else if self.at("ref") {
             self.take();
             TypeKind::Ref(self.type_args()?)
+        } else if self.at("task") {
+            // A task's handle, as `start` gives it: the keyword names its type.
+            let t = self.take();
+            // Arguments are read so a `task<T>` is refused by its count (TYPE_ARG_COUNT), not as a stray `<`.
+            let args = if self.at("<") { self.type_args()? } else { Vec::new() };
+            TypeKind::Named { parts: vec![Ident { name: t.text, at: t.at }], seps: Vec::new(), quoted: false, args }
         } else {
             let t = self.peek(0).clone();
             let (mut parts, mut seps, quoted) = (Vec::new(), Vec::new(), t.kind == Kind::Game);
@@ -1008,6 +1014,11 @@ impl<'a> Parser<'a> {
 
     fn type_args(&mut self) -> R<Vec<Type>> {
         self.expect("<")?;
+        if self.at(">") {
+            // `pending<>`: no type (the resolver says which names take none).
+            self.take();
+            return Ok(Vec::new());
+        }
         let mut out = vec![self.ty()?];
         while self.at(",") {
             self.take();
