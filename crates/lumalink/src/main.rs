@@ -171,6 +171,10 @@ enum Command {
         /// Who made it (repeat for several).
         #[arg(long = "author", value_name = "AUTHOR", required = true)]
         authors: Vec<String>,
+        /// The starter: blank (the default), texture-pack, music-pack, gameplay-script, custom-actor, custom-galaxy,
+        /// hud-overlay, library or modpack.
+        #[arg(long, value_name = "TEMPLATE", default_value = "blank", value_parser = lumalink_core::templates::NAMES)]
+        template: String,
     },
     /// Check a mod folder or a .luma with the game's own validator and list every problem.
     Check {
@@ -604,7 +608,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         return Ok(ExitCode::from(1));
     }
     match cli.command {
-        Command::New { folder, id, name, summary, authors } => new_mod(&folder, &id, &name, &summary, &authors),
+        Command::New { folder, id, name, summary, authors, template } => new_mod(&folder, &template, &id, &name, &summary, &authors),
         Command::Check { path, inputs, json } if lumalink_core::modpack::is_modpack(&path) => {
             let report = lumalink_core::modpack::check(&path, &inputs.resolved())?;
             if json {
@@ -1268,10 +1272,18 @@ fn print_report(report: &Report) {
     }
 }
 
-fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[String]) -> Result<ExitCode> {
-    match jobs::new_mod(folder, id, name, summary, authors)? {
+fn new_mod(folder: &Path, template: &str, id: &str, name: &str, summary: &str, authors: &[String]) -> Result<ExitCode> {
+    use lumalink_core::templates;
+    match jobs::new_from(folder, template, id, name, summary, authors)? {
         NewMod::Made(folder) => {
-            println!("{}", say!("LumaLink.Made", folder = folder.display()));
+            if template == templates::DEFAULT {
+                println!("{}", say!("LumaLink.Made", folder = folder.display()));
+            } else {
+                println!("{}", say!("LumaLink.New.FromTemplate", folder = folder.display(), template = template, about = templates::about(template)));
+            }
+            if templates::spec(template)?.pack {
+                println!("{}", say!("LumaLink.New.ModpackNext", id = id));
+            }
             Ok(ExitCode::SUCCESS)
         }
         NewMod::Refused(report) => {

@@ -1,0 +1,11 @@
+{
+  "about": "A new character, placed in Good Egg Galaxy, who greets Mario when he talks to it.",
+  "luma": {
+    "needs": [
+      {
+        "id": "lumakit",
+        "version": "^1.0.0"
+      }
+    ]
+  }
+}

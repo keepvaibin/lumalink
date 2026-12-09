@@ -1,0 +1,30 @@
+{
+  "lines": {
+    "{{stage}}": {
+      "default": "{{name}}",
+      "fr": "{{name}}",
+      "es": "{{name}}",
+      "de": "{{name}}",
+      "it": "{{name}}",
+      "nl": "{{name}}",
+      "pt": "{{name}}",
+      "ja": "{{name}}",
+      "ko": "{{name}}",
+      "zh-Hans": "{{name}}",
+      "zh-Hant": "{{name}}"
+    },
+    "{{stage}}_Star1": {
+      "default": "The Planet's Star",
+      "fr": "L'étoile de la planète",
+      "es": "La estrella del planeta",
+      "de": "Der Stern des Planeten",
+      "it": "La stella del pianeta",
+      "nl": "De ster van de planeet",
+      "pt": "A estrela do planeta",
+      "ja": "惑星のスター",
+      "ko": "행성의 스타",
+      "zh-Hans": "星球之星",
+      "zh-Hant": "星球之星"
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "harness": 1,
+  "name": "{{id}}-visit",
+  "about": "Entering the galaxy: Mario stands on the planet and the galaxy's own music plays",
+  "proves": [
+    "kit.stage"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "{{stage}}",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "fact": "stage.ready",
+      "has": {
+        "name": "{{stage}}"
+      }
+    }
+  ]
+}

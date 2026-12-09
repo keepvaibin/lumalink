@@ -1,0 +1,37 @@
+{
+  "harness": 1,
+  "name": "{{id}}-jump",
+  "about": "One jump in Good Egg Galaxy writes jump 1 to the mod log",
+  "proves": [
+    "script.build"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 30,
+      "hold": [
+        "A"
+      ],
+      "frames": 8
+    },
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "jump 1"
+    }
+  ]
+}

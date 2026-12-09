@@ -27,6 +27,7 @@ pub mod layout;
 pub mod lsp;
 pub mod luma_file;
 pub mod modpack;
+pub mod templates;
 pub mod messages;
 pub mod numbers_code;
 pub mod plan;

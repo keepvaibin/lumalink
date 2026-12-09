@@ -1,0 +1,11 @@
+// {{name}}: functions for other mods. A mod that needs "{{id}}" in its luma.json uses them with `use {{id}}.tools`.
+
+// The distance between two points, in game units.
+pub fn distance(a: vec3, b: vec3) -> f32 {
+    let d = a - b
+    return sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+}
+
+pub fn greeting(who: text) -> text {
+    return "Hello, {who}!"
+}

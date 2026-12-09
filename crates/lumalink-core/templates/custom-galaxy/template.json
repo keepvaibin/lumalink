@@ -1,0 +1,14 @@
+{
+  "about": "A new galaxy: a planet to walk around, its own music, and a star on the far side.",
+  "luma": {
+    "needs": [
+      {
+        "id": "lumakit",
+        "version": "^1.0.0"
+      }
+    ]
+  },
+  "made": {
+    "layers/base/assets/{{camel}}Theme.wav": "wav-loop"
+  }
+}

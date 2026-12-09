@@ -1,0 +1,26 @@
+{
+  "harness": 1,
+  "name": "{{id}}-placed",
+  "about": "Good Egg Galaxy with the new character standing near the start",
+  "proves": [
+    "kit.actor"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": []
+}

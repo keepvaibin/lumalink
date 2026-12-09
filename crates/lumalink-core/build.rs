@@ -82,6 +82,36 @@ fn main() {
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lumalink_text.rs");
     std::fs::write(dest, out).unwrap();
     release(&manifest);
+    templates(&manifest);
+}
+
+/// The project templates (`templates/<name>/`, src/templates.rs) built in: every file of each, in path order.
+fn templates(manifest: &std::path::Path) {
+    let root = manifest.join("templates");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let mut files: Vec<(String, String, PathBuf)> = vec![];
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        for entry in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            println!("cargo:rerun-if-changed={}", path.display());
+            let rel: Vec<String> = path.strip_prefix(&root).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            files.push((rel[0].clone(), rel[1..].join("/"), path));
+        }
+    }
+    files.sort();
+    let mut out = String::from("static FILES: &[(&str, &str, &[u8])] = &[\n");
+    for (template, path, full) in &files {
+        let _ = writeln!(out, "    ({template:?}, {path:?}, include_bytes!({:?})),", full.display().to_string());
+    }
+    out.push_str("];\n");
+    let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("templates.rs");
+    std::fs::write(dest, out).unwrap();
 }
 
 /// The Nebula release of the tree LumaLink links (`project(Nebula VERSION x.y.z` in nebula/CMakeLists.txt): the

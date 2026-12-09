@@ -1,0 +1,7 @@
+{
+  "about": "A mod with nothing in it yet: luma.json, an empty layer and a test that starts the game with it.",
+  "luma": {},
+  "folders": [
+    "layers/base/files"
+  ]
+}

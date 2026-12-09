@@ -1,0 +1,29 @@
+use kit.ui.panel
+use kit.stage
+use kit.player
+
+option show_panel: bool
+
+var board: panel.Panel? = none
+
+on start {
+    board = panel.open(panel.Corner.TopLeft)
+    if let b = board { b.show(show_panel) }
+    log "panel open"
+}
+
+// The option changed in the mod's settings: the panel shows or hides at once.
+on option show_panel {
+    if let b = board { b.show(show_panel) }
+}
+
+on frame {
+    guard let b = board else { return }
+    var rows: list<panel.Row> = [panel.title("{{name}}")]
+    if let now = stage.current() {
+        rows.push(panel.value(now.title, "{now.scenario}"))
+    }
+    rows.push(panel.value("Coins", "{player.coins()}"))
+    rows.push(panel.value("Star bits", "{player.star_bits()}"))
+    b.set_rows(rows)
+}

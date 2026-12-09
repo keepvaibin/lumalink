@@ -1,0 +1,7 @@
+{
+  "about": "Music that replaces the game's tracks. It starts with a quiet loop over the Comet Observatory's music.",
+  "luma": {},
+  "made": {
+    "layers/base/assets/Observatory.wav": "wav-loop"
+  }
+}

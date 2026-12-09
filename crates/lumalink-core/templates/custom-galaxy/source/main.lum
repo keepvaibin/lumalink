@@ -1,0 +1,28 @@
+use kit.stage
+use kit.actor
+use kit.gravity
+
+let galaxy = "{{stage}}"
+var star_out = false
+
+on start {
+    stage.define_galaxy(stage.Galaxy { name: galaxy, title: text "{{stage}}", dome: stage.Dome.Terrace,
+        stars: [stage.Star { scenario: 1, title: text "{{stage}}_Star1" }] })
+    stage.music(galaxy, none, sound "{{camel}}Theme")
+    // An unseen marker on the far side of the planet: the star appears when Mario reaches it.
+    actor.define(actor.Kind { name: "StarSpot", on_frame: star_spot })
+    stage.build(galaxy, fn(b: stage.Builder) {
+        stage.planet(b, model "{{camel}}Planet", model "{{camel}}Planet", vec3(0.0, 0.0, 0.0))
+        stage.field(b, gravity.Field.Point { at: vec3(0.0, 0.0, 0.0) })   // everything falls toward the planet's centre
+        stage.place(b, "{{id}}/StarSpot", vec3(0.0, -1100.0, 0.0))
+    })
+}
+
+fn star_spot(a: LiveActor) {
+    if not holds("stage") { return }
+    if not star_out and actor.near_player(a, 600.0) {
+        star_out = true
+        stage.appear_star(a.mPosition, 1)
+        log "the star appears"
+    }
+}

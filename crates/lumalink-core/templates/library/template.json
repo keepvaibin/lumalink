@@ -1,0 +1,7 @@
+{
+  "about": "A library: functions other mods use with `use <id>.tools`. A small mod in its test uses it.",
+  "luma": {
+    "library": true
+  },
+  "word_id": true
+}

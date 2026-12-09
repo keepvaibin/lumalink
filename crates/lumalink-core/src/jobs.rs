@@ -326,35 +326,64 @@ pub enum NewMod {
     Refused(Box<Report>),
 }
 
-/// A new mod folder: its luma.json, checked before anything is written, and an empty base layer.
+/// A new mod folder from the blank template ([`new_from`]).
 pub fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[String]) -> Result<NewMod> {
+    new_from(folder, crate::templates::DEFAULT, id, name, summary, authors)
+}
+
+/// A new mod folder from a template (`crate::templates`): its luma.json with the template's fields, checked before
+/// anything is written, then the template's files. The modpack template makes `pack/` (pack.json and `mods/`) and
+/// `members/` (a member's source) instead.
+pub fn new_from(folder: &Path, template: &str, id: &str, name: &str, summary: &str, authors: &[String]) -> Result<NewMod> {
+    use crate::templates;
     if folder.exists() {
         bail!(say!("LumaLink.AlreadyThere", path = folder.display()));
     }
+    let spec = templates::spec(template)?;
+    if spec.word_id && !templates::word_id_ok(id) {
+        bail!(say!("LumaLink.Template.WordId", id = id));
+    }
     // In the order of docs/modding/reference/luma-json.md, so the file reads as the page shows it. The mod is for the
     // Nebula release this LumaLink is made for and those after it.
-    let fields: [(&str, serde_json::Value); 8] = [
-        ("format", format!("{}.{}", luma_validate::FORMAT.0, luma_validate::FORMAT.1).into()),
-        ("id", id.into()),
-        ("version", "0.1.0".into()),
-        ("name", name.into()),
-        ("summary", summary.into()),
-        ("authors", authors.into()),
-        ("game", serde_json::json!({ "id": "RMG", "regions": luma_validate::REGIONS })),
-        ("nebula", format!(">={}", crate::targets::floor()).into()),
+    let mut fields: Vec<(String, serde_json::Value)> = vec![
+        ("format".into(), format!("{}.{}", luma_validate::FORMAT.0, luma_validate::FORMAT.1).into()),
+        ("id".into(), id.into()),
+        ("version".into(), "0.1.0".into()),
+        ("name".into(), name.into()),
+        ("summary".into(), summary.into()),
+        ("authors".into(), authors.into()),
+        ("game".into(), serde_json::json!({ "id": "RMG", "regions": luma_validate::REGIONS })),
+        ("nebula".into(), format!(">={}", crate::targets::floor()).into()),
     ];
+    if spec.pack {
+        // A modpack's pack.json: its members are listed by file; pack-modpack fills in each one's id, version and sum.
+        fields.truncate(6);
+        fields[0].1 = "1.0".into(); // pack.json's own form (CONTRACT-M1-M2 6)
+        fields.push(("game".into(), serde_json::json!({ "id": "RMG" })));
+        fields.push(("mods".into(), serde_json::json!([{ "file": format!("mods/{id}-textures.luma") }])));
+    } else {
+        fields.extend(spec.luma.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
     let lines: Vec<String> = fields.iter().map(|(k, v)| format!("  \"{k}\": {}", serde_json::to_string(v).expect("JSON"))).collect();
     let text = format!("{{\n{}\n}}\n", lines.join(",\n"));
+    let fill = templates::Fill { id, name, author: authors.first().map(String::as_str).unwrap_or_default() };
     // Checked before anything is written: a wrong id or name is said now, not at pack. In the system's temporary folder,
-    // not beside the new one: its parent may not be there yet (N-4058).
+    // not beside the new one: its parent may not be there yet (N-4058). A modpack's member is checked as its own mod.
     let staging = tempfile::tempdir()?;
-    std::fs::write(staging.path().join("luma.json"), &text)?;
-    let report = validate(staging.path(), &Inputs::none())?;
+    let checked = if spec.pack {
+        templates::write(template, staging.path(), &fill)?;
+        staging.path().join("members").join(format!("{id}-textures"))
+    } else {
+        std::fs::write(staging.path().join("luma.json"), &text)?;
+        staging.path().to_path_buf()
+    };
+    let report = validate(&checked, &Inputs::none())?;
     if !report.passed() {
         return Ok(NewMod::Refused(Box::new(report)));
     }
-    std::fs::create_dir_all(folder.join("layers/base/files")).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
-    let json = folder.join("luma.json");
+    std::fs::create_dir_all(folder).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
+    let json = if spec.pack { folder.join("pack").join(crate::modpack::PACK_JSON) } else { folder.join("luma.json") };
+    templates::write(template, folder, &fill)?;
     std::fs::write(&json, text).with_context(|| say!("LumaLink.CannotWrite", path = json.display()))?;
     Ok(NewMod::Made(folder.to_path_buf()))
 }

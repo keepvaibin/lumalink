@@ -1,0 +1,23 @@
+{
+  "harness": 1,
+  "name": "{{id}}-smoke",
+  "about": "Good Egg Galaxy with the mod's textures; the picture shows the coins",
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": []
+}

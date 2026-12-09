@@ -1,0 +1,31 @@
+{
+  "harness": 1,
+  "name": "{{id}}-used",
+  "about": "A mod that needs the library calls it at start",
+  "proves": [
+    "script.library"
+  ],
+  "mods": [
+    "../..",
+    "user"
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "Hello, library!"
+    }
+  ]
+}

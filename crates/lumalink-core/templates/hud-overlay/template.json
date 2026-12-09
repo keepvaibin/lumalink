@@ -1,0 +1,19 @@
+{
+  "about": "A panel in a corner of the screen with live facts: the stage, coins and star bits. An option hides it.",
+  "luma": {
+    "needs": [
+      {
+        "id": "lumakit",
+        "version": "^1.1.0"
+      }
+    ],
+    "options": [
+      {
+        "key": "show_panel",
+        "kind": "toggle",
+        "name": "Show the panel",
+        "default": true
+      }
+    ]
+  }
+}

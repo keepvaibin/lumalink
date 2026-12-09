@@ -1,0 +1,17 @@
+{
+  "lines": {
+    "{{camel}}_Hello": {
+      "default": "Hello, [player]! Nice day for a walk among the stars.",
+      "fr": "Bonjour, [player] ! Belle journée pour une promenade dans les étoiles.",
+      "es": "¡Hola, [player]! Buen día para pasear entre las estrellas.",
+      "de": "Hallo, [player]! Schöner Tag für einen Spaziergang zwischen den Sternen.",
+      "it": "Ciao, [player]! Bella giornata per una passeggiata tra le stelle.",
+      "nl": "Hallo, [player]! Mooie dag voor een wandeling tussen de sterren.",
+      "pt": "Olá, [player]! Belo dia para um passeio entre as estrelas.",
+      "ja": "やあ、[player]! 星のあいだを歩くにはいい日だね。",
+      "ko": "안녕, [player]! 별 사이를 걷기 좋은 날이야.",
+      "zh-Hans": "你好，[player]！今天很适合在星星之间散步。",
+      "zh-Hant": "你好，[player]！今天很適合在星星之間散步。"
+    }
+  }
+}

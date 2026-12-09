@@ -1,0 +1,6 @@
+use {{id}}.tools
+
+on start {
+    let g = tools.greeting("library")
+    log "{g}"
+}

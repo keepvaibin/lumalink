@@ -1,0 +1,30 @@
+{
+  "harness": 1,
+  "name": "{{id}}-panel",
+  "about": "Good Egg Galaxy with the panel in the top left corner",
+  "proves": [
+    "kit.ui.panel"
+  ],
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "EggStarGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": [
+    {
+      "log": "panel open"
+    }
+  ]
+}

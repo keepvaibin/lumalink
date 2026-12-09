@@ -1,0 +1,13 @@
+{
+  "format": "1.0",
+  "id": "{{id}}.textures",
+  "version": "0.1.0",
+  "name": "{{name}}: textures",
+  "summary": "The modpack's textures.",
+  "authors": [
+    "{{author}}"
+  ],
+  "game": {
+    "id": "RMG"
+  }
+}

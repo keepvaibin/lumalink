@@ -1,0 +1,23 @@
+{
+  "harness": 1,
+  "name": "{{id}}-smoke",
+  "about": "The Comet Observatory with the mod's music",
+  "mods": [
+    "../.."
+  ],
+  "stage": {
+    "name": "AstroGalaxy",
+    "scenario": 1
+  },
+  "steps": [
+    {
+      "at": 90,
+      "picture": "after"
+    },
+    {
+      "at": 100,
+      "end": true
+    }
+  ],
+  "expect": []
+}

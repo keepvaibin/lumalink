@@ -1,0 +1,19 @@
+{
+  "format": "1.0",
+  "id": "{{id}}.user",
+  "version": "0.1.0",
+  "name": "{{name}} test user",
+  "summary": "Uses {{id}} in its test.",
+  "authors": [
+    "test"
+  ],
+  "game": {
+    "id": "RMG"
+  },
+  "needs": [
+    {
+      "id": "{{id}}",
+      "version": "*"
+    }
+  ]
+}

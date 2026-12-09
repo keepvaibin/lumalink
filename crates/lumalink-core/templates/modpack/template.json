@@ -1,0 +1,10 @@
+{
+  "about": "A modpack: several mods in one .lumas, with their order and defaults. It starts with one member to pack.",
+  "pack": true,
+  "folders": [
+    "pack/mods"
+  ],
+  "made": {
+    "members/{{id}}-textures/layers/base/textures/Coin/CoinBody.png": "png-coin"
+  }
+}

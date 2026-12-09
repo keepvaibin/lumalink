@@ -1,0 +1,9 @@
+// {{name}}: each jump is counted and written to the mod log.
+// Run it with `lumalink run {{id}}`: each change you save is built and reloaded in the game.
+
+var jumps: i64 = 0
+
+hook before Mario::tryJump() {
+    jumps += 1
+    log "jump {jumps}"
+}
