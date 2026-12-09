@@ -36,6 +36,35 @@ const ASIDE: &str = ".lumalink-old";
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.zip"));
 
 /// LumaLink's icon as a PNG of `size` (128, 256 or 512; build.rs draws them), for Linux's menu and macOS's bundle.
+/// Text in a property list or XML file.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn plist_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// .luma and .lumas: Nebula's types (CONTRACT-M1-M2 10), declared as imported (Nebula owns them) and opened
+    /// by LumaLink at the rank "Alternate", so it is in "Open With" and never the default.
+    pub(crate) fn document_types() -> String {
+        let types = [("dev.nebula.luma", "luma", "LumaLink.Setup.FileType"), ("dev.nebula.lumas", "lumas", "LumaLink.Setup.FileTypePack")];
+        let mut out = String::from("\t<key>CFBundleDocumentTypes</key>\n\t<array>\n");
+        for (uti, _, row) in types {
+            out.push_str(&format!(
+                "\t\t<dict>\n\t\t\t<key>CFBundleTypeName</key>\n\t\t\t<string>{}</string>\n\t\t\t<key>CFBundleTypeRole</key>\n\t\t\t<string>Editor</string>\n\t\t\t<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>\n\t\t\t<key>LSItemContentTypes</key>\n\t\t\t<array>\n\t\t\t\t<string>{uti}</string>\n\t\t\t</array>\n\t\t</dict>\n",
+                plist_text(&lumalink_core::text::say_in(0, row, &[]))
+            ));
+        }
+        out.push_str("\t</array>\n\t<key>UTImportedTypeDeclarations</key>\n\t<array>\n");
+        for (uti, ending, row) in types {
+            out.push_str(&format!(
+                "\t\t<dict>\n\t\t\t<key>UTTypeIdentifier</key>\n\t\t\t<string>{uti}</string>\n\t\t\t<key>UTTypeDescription</key>\n\t\t\t<string>{}</string>\n\t\t\t<key>UTTypeConformsTo</key>\n\t\t\t<array>\n\t\t\t\t<string>public.zip-archive</string>\n\t\t\t</array>\n\t\t\t<key>UTTypeTagSpecification</key>\n\t\t\t<dict>\n\t\t\t\t<key>public.filename-extension</key>\n\t\t\t\t<array>\n\t\t\t\t\t<string>{ending}</string>\n\t\t\t\t</array>\n\t\t\t</dict>\n\t\t</dict>\n",
+                plist_text(&lumalink_core::text::say_in(0, row, &[]))
+            ));
+        }
+        out.push_str("\t</array>\n");
+        out
+    }
+
 #[cfg(unix)]
 fn icon_png(size: u32) -> &'static [u8] {
     match size {
@@ -397,6 +426,10 @@ pub mod system {
     // Each name split where it would read as a text row's id (text::tests).
     /// LumaLink's file type for "Open with".
     const PROG_ID: &str = concat!("LumaLink", ".Mod");
+    /// The modpack's (CONTRACT-M1-M2 10: Nebula's own is `Nebula.LumaPack`).
+    const PACK_PROG_ID: &str = concat!("LumaLink", ".Modpack");
+    /// Each file type LumaLink is in "Open with" for: its ending, LumaLink's ProgID for it and the type's name row.
+    const TYPES: [(&str, &str, &str); 2] = [(".luma", PROG_ID, "LumaLink.Setup.FileType"), (".lumas", PACK_PROG_ID, "LumaLink.Setup.FileTypePack")];
     /// The shortcuts' file name.
     const SHORTCUT: &str = concat!("LumaLink", ".lnk");
 
@@ -449,14 +482,16 @@ pub mod system {
         key.set_value("EstimatedSize", &((size / 1024).min(u64::from(u32::MAX)) as u32))?;
         key.set_value("NoRepair", &1u32)?;
 
-        // .luma: LumaLink in "Open with"; the default (Nebula's, when it is installed) stays.
+        // .luma and .lumas: LumaLink in "Open with"; the default (Nebula's, when it is installed) stays.
         let classes = r"Software\Classes";
-        let (progid, _) = hkcu().create_subkey(format!(r"{classes}\{PROG_ID}"))?;
-        progid.set_value("", &say!("LumaLink.Setup.FileType"))?;
-        progid.create_subkey("DefaultIcon")?.0.set_value("", &format!("{},0", gui.display()))?;
-        progid.create_subkey(r"shell\open\command")?.0.set_value("", &format!("{} \"%1\"", quoted(&gui)))?;
-        let (open_with, _) = hkcu().create_subkey(format!(r"{classes}\.luma\OpenWithProgids"))?;
-        open_with.set_raw_value(PROG_ID, &RegValue { bytes: vec![], vtype: RegType::REG_NONE })?;
+        for (ending, prog_id, name) in TYPES {
+            let (progid, _) = hkcu().create_subkey(format!(r"{classes}\{prog_id}"))?;
+            progid.set_value("", &lumalink_core::text::say(name, &[]))?;
+            progid.create_subkey("DefaultIcon")?.0.set_value("", &format!("{},0", gui.display()))?;
+            progid.create_subkey(r"shell\open\command")?.0.set_value("", &format!("{} \"%1\"", quoted(&gui)))?;
+            let (open_with, _) = hkcu().create_subkey(format!(r"{classes}\{ending}\OpenWithProgids"))?;
+            open_with.set_raw_value(prog_id, &RegValue { bytes: vec![], vtype: RegType::REG_NONE })?;
+        }
         shell::associations_changed();
 
         set_path(folder, choices.path)?;
@@ -479,15 +514,18 @@ pub mod system {
         for link in [shell::programs_folder(), shell::desktop_folder()].into_iter().flatten() {
             let _ = std::fs::remove_file(link.join(SHORTCUT));
         }
-        let _ = hkcu().delete_subkey_all(format!(r"Software\Classes\{PROG_ID}"));
-        if let Ok(key) = hkcu().open_subkey_with_flags(r"Software\Classes\.luma\OpenWithProgids", winreg::enums::KEY_ALL_ACCESS) {
-            let _ = key.delete_value(PROG_ID);
-        }
-        // The keys LumaLink's entry was in go once nothing else is in them (Nebula keeps its own there).
-        for key in [r"Software\Classes\.luma\OpenWithProgids", r"Software\Classes\.luma"] {
-            let empty = hkcu().open_subkey(key).and_then(|k| k.query_info()).is_ok_and(|info| info.values == 0 && info.sub_keys == 0);
-            if empty {
-                let _ = hkcu().delete_subkey(key);
+        for (ending, prog_id, _) in TYPES {
+            let _ = hkcu().delete_subkey_all(format!(r"Software\Classes\{prog_id}"));
+            let open_with = format!(r"Software\Classes\{ending}\OpenWithProgids");
+            if let Ok(key) = hkcu().open_subkey_with_flags(&open_with, winreg::enums::KEY_ALL_ACCESS) {
+                let _ = key.delete_value(prog_id);
+            }
+            // The keys LumaLink's entry was in go once nothing else is in them (Nebula keeps its own there).
+            for key in [open_with, format!(r"Software\Classes\{ending}")] {
+                let empty = hkcu().open_subkey(&key).and_then(|k| k.query_info()).is_ok_and(|info| info.values == 0 && info.sub_keys == 0);
+                if empty {
+                    let _ = hkcu().delete_subkey(&key);
+                }
             }
         }
         shell::associations_changed();
@@ -719,6 +757,9 @@ pub mod system {
     /// Nebula's type for a .luma (Nebula's platform/linux/dev.nebula.galaxy.xml).
     #[cfg(not(target_os = "macos"))]
     const LUMA_TYPE: &str = "application/x-nebula-luma";
+    /// Nebula's type for a .lumas modpack (CONTRACT-M1-M2 10).
+    #[cfg(not(target_os = "macos"))]
+    const LUMAS_TYPE: &str = "application/x-nebula-lumas";
 
     fn home() -> PathBuf {
         std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).unwrap_or_else(|| PathBuf::from("/"))
@@ -1037,7 +1078,7 @@ pub mod system {
                 out.push_str(&format!("Comment[{locale}]={}\n", value(&text)));
             }
             out.push_str(&format!("Icon={APP_ID}\nExec={} %F\nTerminal=false\nCategories=Development;\n", exec_argument(&folder.join(GUI))));
-            out.push_str(&format!("MimeType={LUMA_TYPE};\nStartupWMClass={APP_ID}\n"));
+            out.push_str(&format!("MimeType={LUMA_TYPE};{LUMAS_TYPE};\nStartupWMClass={APP_ID}\n"));
             if !in_menu {
                 // Only "Open with" lists it.
                 out.push_str("NoDisplay=true\n");
@@ -1050,14 +1091,17 @@ pub mod system {
         }
 
         pub fn type_definition() -> String {
-            let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- LumaLink Setup: Nebula's type of a .luma, for \"Open with\". -->\n");
+            let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- LumaLink Setup: Nebula's types of a .luma and a .lumas, for \"Open with\". -->\n");
             out.push_str("<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n");
-            out.push_str(&format!("  <mime-type type=\"{LUMA_TYPE}\">\n"));
-            out.push_str(&format!("    <comment>{}</comment>\n", xml(&lumalink_core::text::say_in(0, "LumaLink.Setup.FileType", &[]))));
-            for (locale, text) in translations("LumaLink.Setup.FileType") {
-                out.push_str(&format!("    <comment xml:lang=\"{locale}\">{}</comment>\n", xml(&text)));
+            for (kind, row, glob) in [(LUMA_TYPE, "LumaLink.Setup.FileType", "*.luma"), (LUMAS_TYPE, "LumaLink.Setup.FileTypePack", "*.lumas")] {
+                out.push_str(&format!("  <mime-type type=\"{kind}\">\n"));
+                out.push_str(&format!("    <comment>{}</comment>\n", xml(&lumalink_core::text::say_in(0, row, &[]))));
+                for (locale, text) in translations(row) {
+                    out.push_str(&format!("    <comment xml:lang=\"{locale}\">{}</comment>\n", xml(&text)));
+                }
+                out.push_str(&format!("    <sub-class-of type=\"application/zip\"/>\n    <glob pattern=\"{glob}\"/>\n  </mime-type>\n"));
             }
-            out.push_str("    <sub-class-of type=\"application/zip\"/>\n    <glob pattern=\"*.luma\"/>\n  </mime-type>\n</mime-info>\n");
+            out.push_str("</mime-info>\n");
             out
         }
 
@@ -1152,8 +1196,9 @@ pub mod system {
                  \t<key>CFBundleShortVersionString</key>\n\t<string>{numbers}</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\
                  \t<key>CFBundleExecutable</key>\n\t<string>LumaLink</string>\n\t<key>CFBundleIconFile</key>\n\t<string>LumaLink</string>\n\
                  \t<key>LSMinimumSystemVersion</key>\n\t<string>11.0</string>\n\t<key>NSHighResolutionCapable</key>\n\t<true/>\n\
-                 \t<key>NSHumanReadableCopyright</key>\n\t<string>{}</string>\n</dict>\n</plist>\n",
-                xml(&lumalink_core::text::say_in(0, "LumaLink.Setup.Tagline", &[]))
+                 \t<key>NSHumanReadableCopyright</key>\n\t<string>{}</string>\n{}</dict>\n</plist>\n",
+                xml(&lumalink_core::text::say_in(0, "LumaLink.Setup.Tagline", &[])),
+                crate::install::document_types()
             )
         }
 
@@ -1291,18 +1336,35 @@ pub mod system {
         fn the_desktop_entry_quotes_its_program_and_names_the_type() {
             let entry = desktop::entry(Path::new("/home/a/my $tools/lumalink"), false);
             assert!(entry.contains(r#"Exec="/home/a/my \\$tools/lumalink/lumalink-gui" %F"#), "{entry}");
-            assert!(entry.contains("MimeType=application/x-nebula-luma;") && entry.contains("NoDisplay=true"), "{entry}");
+            assert!(entry.contains("MimeType=application/x-nebula-luma;application/x-nebula-lumas;") && entry.contains("NoDisplay=true"), "{entry}");
             assert!(entry.contains("Comment[de]=") && entry.contains("Comment[ja]="), "{entry}");
             assert!(!desktop::entry(Path::new("/x"), true).contains("NoDisplay"));
             assert_eq!(desktop::exec_argument(Path::new("/a/100%")), r#""/a/100%%""#);
             let types = desktop::type_definition();
             assert!(types.contains("<glob pattern=\"*.luma\"/>") && types.contains("xml:lang=\"zh_TW\""), "{types}");
+            assert!(types.contains("<mime-type type=\"application/x-nebula-lumas\">") && types.contains("<glob pattern=\"*.lumas\"/>"), "{types}");
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    /// macOS: both types declared as Nebula's, LumaLink at the rank "Alternate" (Open With, never the default), and
+    /// the property list's tags balanced.
+    #[test]
+    fn the_bundle_opens_both_types_as_an_alternate() {
+        let types = super::document_types();
+        assert_eq!(types.matches("<string>Alternate</string>").count(), 2, "{types}");
+        for (uti, ending) in [("dev.nebula.luma", "luma"), ("dev.nebula.lumas", "lumas")] {
+            assert_eq!(types.matches(&format!("<string>{uti}</string>")).count(), 2, "{uti}: {types}");
+            assert!(types.contains(&format!("<string>{ending}</string>")), "{types}");
+        }
+        for tag in ["array", "dict", "key", "string"] {
+            assert_eq!(types.matches(&format!("<{tag}>")).count(), types.matches(&format!("</{tag}>")).count(), "{tag}: {types}");
+        }
+        assert!(!types.contains("Owner") && !types.contains("Default"), "{types}");
+    }
+
     use super::*;
 
     /// M-163: only plain relative lines of the install's list are taken as its files; an absolute path, a drive, `..`

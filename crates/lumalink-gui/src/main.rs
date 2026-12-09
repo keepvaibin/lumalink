@@ -30,6 +30,8 @@ enum Kind {
     Folder,
     /// A .luma file.
     Luma,
+    /// A modpack: a .lumas file, or a folder with pack.json.
+    Modpack,
     /// A rigged model (.glb, .gltf): added to a mod as a character.
     Model,
     /// Anything else: a published mod to convert (Riivolution pack, disc-layout folder, archive, texture pack...).
@@ -41,6 +43,8 @@ impl Kind {
         let lower = path.to_string_lossy().to_ascii_lowercase();
         if path.is_dir() && path.join("luma.json").is_file() {
             Kind::Folder
+        } else if lumalink_core::modpack::is_modpack(path) {
+            Kind::Modpack
         } else if lower.ends_with(".luma") {
             Kind::Luma
         } else if lower.ends_with(".glb") || lower.ends_with(".gltf") {
@@ -54,6 +58,7 @@ impl Kind {
         match self {
             Kind::Folder => say!("LumaLink.Window.Kind.Folder"),
             Kind::Luma => say!("LumaLink.Window.Kind.Luma"),
+            Kind::Modpack => say!("LumaLink.Window.Kind.Modpack"),
             Kind::Model => say!("LumaLink.Window.Kind.Model"),
             Kind::Other => say!("LumaLink.Window.Kind.Other"),
         }
@@ -96,6 +101,18 @@ fn report(r: &Report, root: Option<&Path>) -> Vec<Line> {
     out
 }
 
+/// A modpack's check, its members after its findings.
+fn modpack_report(r: &lumalink_core::modpack::PackReport) -> Vec<Line> {
+    let mut out: Vec<Line> = r.findings.iter().map(|f| finding(f, None)).collect();
+    for m in &r.members {
+        let place = m.file.clone().or_else(|| m.url.clone()).unwrap_or_default();
+        out.push(Line::words(say!("LumaLink.Modpack.Member", id = m.id, version = m.version, place = place), SOFT));
+    }
+    let lines = lumalink_core::modpack::report_lines(r);
+    out.push(Line::words(lines.last().cloned().unwrap_or_default(), if r.passed() { GREEN } else { RED }));
+    out
+}
+
 /// A pack's report and what came of it; the .luma written, when one was.
 fn pack_lines(r: &Report, outcome: PackOutcome, root: Option<&Path>) -> (Vec<Line>, Option<PathBuf>) {
     let mut lines = report(r, root);
@@ -121,6 +138,8 @@ enum Job {
     Build,
     /// The .luma at `to` (beside the folder when None), its code built first when it changed.
     Pack { to: Option<PathBuf> },
+    /// A modpack folder as a .lumas beside it.
+    PackModpack,
     Install { play: bool },
     /// A published mod as a mod folder, to work on.
     Convert { folder: PathBuf, accept_losses: bool },
@@ -142,6 +161,7 @@ impl Job {
             Job::Check => "check",
             Job::Build => "build",
             Job::Pack { .. } => "pack",
+            Job::PackModpack => "pack-modpack",
             Job::Install { .. } => "install",
             Job::Convert { .. } => "convert",
             Job::MakeLuma { .. } => "make-luma",
@@ -169,7 +189,39 @@ struct Done {
 fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<(Vec<Line>, Option<PathBuf>)> {
     let root = path.is_dir().then_some(path);
     Ok(match job {
+        Job::Check if lumalink_core::modpack::is_modpack(path) => (modpack_report(&lumalink_core::modpack::check(path, inputs)?), None),
         Job::Check => (report(&jobs::validate(path, inputs)?, root), None),
+        Job::PackModpack => {
+            let (r, packed) = lumalink_core::modpack::pack_modpack(path, None, inputs)?;
+            let mut lines = modpack_report(&r);
+            match packed {
+                Some(p) => {
+                    lines.push(Line::words(say!("LumaLink.Modpack.Packed", file = p.file.display(), members = p.members, bytes = p.bytes), GREEN));
+                    (lines, Some(p.file))
+                }
+                None => {
+                    lines.push(Line::words(say!("LumaLink.Modpack.NotPacked"), RED));
+                    (lines, None)
+                }
+            }
+        }
+        Job::Verify { folder } if lumalink_core::modpack::is_modpack(path) => {
+            if lumalink_core::modpack::verify(path, &folder)? {
+                let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+                (vec![Line::words(say!("LumaLink.Verify.Same", luma = path.display(), folder = folder.display(), bytes = bytes), GREEN)], None)
+            } else {
+                (vec![Line::words(say!("LumaLink.Verify.Not", luma = path.display(), folder = folder.display()), RED)], None)
+            }
+        }
+        Job::List if lumalink_core::modpack::is_modpack(path) => {
+            let (stored, deflate) = (say!("LumaLink.Method.Stored"), say!("LumaLink.Method.Deflate"));
+            let mut lines: Vec<Line> = lumalink_core::luma_file::list(path)?
+                .iter()
+                .map(|e| Line::words(format!("{:>10} {:>10}  {}  {}", e.unpacked, e.packed, if e.stored { &stored } else { &deflate }, e.name), INK))
+                .collect();
+            lines.extend(modpack_report(&lumalink_core::modpack::check(path, inputs)?));
+            (lines, None)
+        }
         Job::Build => {
             let (mut lines, ok) = build_lines(path, session)?;
             if ok {
@@ -755,7 +807,7 @@ impl App {
                 item.made = done.made;
             }
             // A mod folder a job made is a mod to work on next: a tile of its own.
-            if let Some(made) = made.filter(|m| matches!(Kind::of(m), Kind::Folder | Kind::Luma)) {
+            if let Some(made) = made.filter(|m| matches!(Kind::of(m), Kind::Folder | Kind::Luma | Kind::Modpack)) {
                 self.add(made);
             }
         }

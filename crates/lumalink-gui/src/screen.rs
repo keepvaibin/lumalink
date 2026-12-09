@@ -81,6 +81,7 @@ impl Kind {
         match self {
             Kind::Folder => (Color32::from_rgb(92, 196, 244), Color32::from_rgb(32, 136, 214), Icon::Folder),
             Kind::Luma => (Color32::from_rgb(128, 150, 248), Color32::from_rgb(78, 92, 214), Icon::Package),
+            Kind::Modpack => (Color32::from_rgb(120, 214, 170), Color32::from_rgb(44, 160, 120), Icon::Package),
             Kind::Model => (Color32::from_rgb(212, 140, 232), Color32::from_rgb(150, 82, 196), Icon::Figure),
             Kind::Other => (Color32::from_rgb(252, 188, 92), Color32::from_rgb(234, 132, 42), Icon::Archive),
         }
@@ -913,6 +914,35 @@ impl App {
                                             }
                                         }
                                     }
+                                    Kind::Modpack => {
+                                        if button(ui, "LumaLink.Window.Check") {
+                                            job = Some((id, Job::Check));
+                                        }
+                                        if path.is_dir() {
+                                            if button(ui, "LumaLink.Window.PackModpack") {
+                                                job = Some((id, Job::PackModpack));
+                                            }
+                                            if button(ui, "LumaLink.Window.Verify") {
+                                                if let Some(lumas) = rfd::FileDialog::new().add_filter("lumas", &["lumas"]).pick_file() {
+                                                    add = Some((lumas, Job::Verify { folder: path.clone() }));
+                                                }
+                                            }
+                                        } else {
+                                            if button(ui, "LumaLink.Window.List") {
+                                                job = Some((id, Job::List));
+                                            }
+                                            if button(ui, "LumaLink.Window.Extract") {
+                                                if let Some(place) = rfd::FileDialog::new().set_title(say!("LumaLink.Window.ChoosePlace")).pick_folder() {
+                                                    job = Some((id, Job::Extract { into: free_folder(&place, &stem_of(&path)) }));
+                                                }
+                                            }
+                                            if button(ui, "LumaLink.Window.Verify") {
+                                                if let Some(folder) = rfd::FileDialog::new().set_title(say!("LumaLink.Window.ChooseModpackFolder")).pick_folder() {
+                                                    job = Some((id, Job::Verify { folder }));
+                                                }
+                                            }
+                                        }
+                                    }
                                     Kind::Model => {
                                         ui.label(RichText::new(say!("LumaLink.Window.Replaces")).color(SOFT));
                                         let shown = |who: &str| if who == "luigi" { say!("LumaLink.Window.Luigi") } else { say!("LumaLink.Window.Mario") };
@@ -1004,6 +1034,8 @@ impl App {
         }
         let main_words = match kind {
             Kind::Folder | Kind::Luma => say!("LumaLink.Window.Play"),
+            Kind::Modpack if path.is_dir() => say!("LumaLink.Window.PackModpack"),
+            Kind::Modpack => say!("LumaLink.Window.Check"),
             Kind::Model => say!("LumaLink.Window.CharacterMod"),
             Kind::Other => say!("LumaLink.Window.MakeLuma"),
         };
@@ -1011,6 +1043,8 @@ impl App {
         if chrome::primary_button(ui, main, Id::new("main"), &main_words, main_on, false).clicked() {
             match kind {
                 Kind::Folder | Kind::Luma => job = Some((id, Job::Install { play: true })),
+                Kind::Modpack if path.is_dir() => job = Some((id, Job::PackModpack)),
+                Kind::Modpack => job = Some((id, Job::Check)),
                 Kind::Model => job = Some((id, Job::CharacterMod { replaces: self.replaces.clone() })),
                 Kind::Other => {
                     if let Some(luma) = save_luma(&path) {
