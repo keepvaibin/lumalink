@@ -16,7 +16,9 @@ source, and none of the game: no program, game module, shader, renderer file or 
 
 The SDK is laid out as an installed Nebula's version folder is, so LumaLink reads it the same way:
 
-    <id>/target.json      id, name, the Nebula releases it is for, the first of them, store version, LUMA_API
+    <id>/target.json      schema 2 (CONTRACT-M1-M2 2.1): id, display_name, the Nebula releases it is for, the first of
+                          them, the release it was made from, the store's form and additions, the LumaCore line,
+                          LumaKit's version, and where the self-description and headers are
     <id>/luma/            the self-description, with sdk/ (luma*.h) and mods/ (lumakit.luma)
     <id>/lumakit/         LumaKit's source, from this repository
 """
@@ -60,6 +62,44 @@ def store_version_of(nebula: Path) -> int:
     return int(numbers[0])
 
 
+def store_minor_of(nebula: Path) -> int:
+    path = nebula / "runtime/include/galaxy/store_minor.inc"
+    if not path.is_file():
+        return 0
+    numbers = re.findall(r"^\s*(\d+)u?\s*$", path.read_text(encoding="utf-8"), re.M)
+    if len(numbers) != 1:
+        fail("store_minor.inc does not hold one number")
+    return int(numbers[0])
+
+
+def lumacore_api_of(services: Path, api: int) -> str:
+    """`<api>.<the highest minor of a service of that major>` (luma-validate target::lumacore_api)."""
+    rows = json.loads(services.read_text(encoding="utf-8")).get("services", [])
+    minors = [int(r["minor"]) for r in rows if int(r.get("major", 0)) == api]
+    return f"{api}.{max(minors, default=0)}"
+
+
+def lumakit_version_of(luma_file: Path):
+    """The version in lumakit.luma's own luma.json, or None when it has none."""
+    try:
+        with zipfile.ZipFile(luma_file) as z:
+            return json.loads(z.read("luma.json").decode("utf-8")).get("version")
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+
+
+def target_text(manifest: dict) -> str:
+    """target.json as Nebula writes it (luma-validate target_json): two spaces, store_schema on one line, LF."""
+    lines = []
+    for key, value in manifest.items():
+        if key == "store_schema":
+            text = '{ "major": %d, "minor": %d }' % (value["major"], value["minor"])
+        else:
+            text = json.dumps(value, ensure_ascii=False)
+        lines.append(f'  "{key}": {text}')
+    return "{\n" + ",\n".join(lines) + "\n}\n"
+
+
 def luma_api_of(nebula: Path) -> int:
     text = (nebula / "native/include/luma.h").read_text(encoding="utf-8")
     found = re.search(r"#define LUMA_API (\d+)u", text)
@@ -88,16 +128,10 @@ def copy_self_description(names: Path, luma: Path):
 def export(names: Path, nebula: Path, out: Path) -> dict:
     release = release_of(nebula)
     major, minor, _ = (int(p) for p in release.split("."))
-    manifest = {
-        "id": f"nebula-{major}.{minor}",
-        "name": f"Nebula {major}.{minor}",
-        "nebula": f">={major}.{minor}.0 <{major + 1}.0.0",
-        "min_nebula": release,
-        "store_version": store_version_of(nebula),
-        "luma_api": luma_api_of(nebula),
-    }
     luma = out / "luma"
     copy_self_description(names, luma)
+    # An install's own target.json is the install's; the SDK's is written below.
+    (luma / "target.json").unlink(missing_ok=True)
     for name in SELF_FILES + ["luma_services.json"]:
         if not (luma / name).is_file():
             fail(f"the self-description has no {name}")
@@ -113,8 +147,25 @@ def export(names: Path, nebula: Path, out: Path) -> dict:
     mods = luma / "mods"
     mods.mkdir()
     shutil.copy2(nebula / "installer/lumakit/lumakit.luma", mods / "lumakit.luma")
-    shutil.copytree(REPO / "lumakit", out / "lumakit")
-    (out / "target.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
+    shutil.copytree(REPO / "lumakit", out / "lumakit", ignore=shutil.ignore_patterns("code"))
+    api = luma_api_of(nebula)
+    # Keys in the contract's order (CONTRACT-M1-M2 2.1); the self-description and headers in luma/, and what the game
+    # serves beside them when the self-description came with it (an install's capabilities.json).
+    manifest = {
+        "schema": 2,
+        "id": f"nebula-{major}.{minor}",
+        "display_name": f"Nebula {major}.{minor}",
+        "nebula_range": f">={major}.0.0 <{major + 1}.0.0",
+        "min_nebula": f"{major}.0.0",
+        "bundled_nebula": release,
+        "store_schema": {"major": store_version_of(nebula), "minor": store_minor_of(nebula)},
+        "lumacore_api": lumacore_api_of(luma / "luma_services.json", api),
+        "lumakit_version": lumakit_version_of(mods / "lumakit.luma"),
+        "sdk_dir": "luma/sdk",
+        "names_dir": "luma",
+        "capabilities_file": "luma/capabilities.json" if (luma / "capabilities.json").is_file() else None,
+    }
+    (out / "target.json").write_text(target_text(manifest), encoding="utf-8", newline="\n")
     game = game_files_in(out)
     if game:
         fail(f"a part of the game is in the SDK: {game[0]}")
@@ -139,7 +190,7 @@ def main():
             if args.folder.exists():
                 shutil.rmtree(args.folder)
             shutil.copytree(staged, args.folder)
-            print(f"{manifest['name']} ({manifest['id']}): {args.folder}")
+            print(f"{manifest['display_name']} ({manifest['id']}): {args.folder}")
         if zip_path:
             part = zip_path.with_name(zip_path.name + ".part")
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -147,7 +198,7 @@ def main():
                     if path.is_file():
                         z.write(path, f"{manifest['id']}/{path.relative_to(staged).as_posix()}")
             part.replace(zip_path)
-            print(f"{manifest['name']} ({manifest['id']}): {zip_path} ({zip_path.stat().st_size} bytes)")
+            print(f"{manifest['display_name']} ({manifest['id']}): {zip_path} ({zip_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

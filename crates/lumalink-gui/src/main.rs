@@ -658,7 +658,7 @@ impl App {
 
     /// The validator's inputs: the game.pak chosen, else the target's, with its self-description.
     fn inputs(&self) -> Inputs {
-        Inputs { names: None, platforms: vec![], game: self.game.clone(), no_installed: false, mods: None }.resolved(&self.session)
+        Inputs { names: None, platforms: vec![], game: self.game.clone(), no_installed: false, nebula: None, mods: None }.resolved(&self.session)
     }
 
     /// `target` chosen, saved in the settings, with the installed game found again against it.

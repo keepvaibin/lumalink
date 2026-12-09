@@ -62,7 +62,7 @@ impl Inputs {
     /// These inputs as the jobs take them, the installed game's game.pak and self-description folder in place of the
     /// ones not named, each one used said once on stderr (stdout may be a report as JSON).
     fn resolved(&self) -> jobs::Inputs {
-        let given = jobs::Inputs { names: self.names.clone(), platforms: self.platforms.clone(), game: self.game.clone(), no_installed: self.no_installed, mods: self.mods.clone() };
+        let given = jobs::Inputs { names: self.names.clone(), platforms: self.platforms.clone(), game: self.game.clone(), no_installed: self.no_installed, nebula: None, mods: self.mods.clone() };
         if self.no_installed || (self.game.is_some() && self.names.is_some()) {
             return given;
         }

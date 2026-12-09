@@ -22,46 +22,149 @@
 use crate::say;
 use anyhow::{bail, Context, Result};
 use luma_validate::semver::{Range, Version};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 /// A target's description file.
 pub const MANIFEST: &str = "target.json";
 
+include!(concat!(env!("OUT_DIR"), "/nebula_release.rs"));
+
+/// The first Nebula release the chosen target is for (its `min_nebula`): what a new or converted mod's `nebula` range
+/// starts at and what a mod's own range is checked against. This LumaLink's own release when no target is there.
+pub fn floor() -> String {
+    chosen(None).map_or_else(|_| RELEASE.to_string(), |t| t.manifest.min_nebula)
+}
+
 /// The mod API of the luma.h this LumaLink builds against (`#define LUMA_API` in Nebula's native/include/luma.h; a
 /// test reads it there).
 pub const LUMA_API: u32 = 1;
 
-/// `target.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// `target.json`: schema 2 (CONTRACT-M1-M2 2.1, what Nebula installs write in `luma/` and LumaLink's SDKs carry), or
+/// the first form, with no `schema` (LumaLink 1.0's SDKs).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     /// `nebula-<major>.<minor>`: 3 to 64 of a-z, 0-9, '-' and '.', starting with a letter.
     pub id: String,
-    /// As people read it: `Nebula 2.0`.
+    /// As people read it: `Nebula 2.0` (schema 2's `display_name`).
     pub name: String,
-    /// The Nebula versions it is for, as a range (`>=2.0.0 <3.0.0`).
+    /// The Nebula versions it is for, as a range (`>=2.0.0 <3.0.0`; schema 2's `nebula_range`).
     pub nebula: String,
     /// The first Nebula version it is for.
     pub min_nebula: String,
-    /// The game store version of its game files (the game's store_version.inc when the SDK was made).
+    /// The game store's form of its game files (store_version.inc; schema 2's `store_schema.major`).
     pub store_version: u32,
-    /// The mod API of its luma.h.
+    /// Additions to that form a reader of it reads all the same (store_minor.inc; schema 2's `store_schema.minor`, 0
+    /// in the first form). An installed game is ready for the target when its minor is this or more.
+    pub store_minor: u32,
+    /// The mod API of its luma.h (the first form's `luma_api`; schema 2's `lumacore_api` major).
     pub luma_api: u32,
+    /// The LumaCore line, `1.<highest service minor>` (schema 2).
+    pub lumacore_api: Option<String>,
+    /// The Nebula release the SDK was made from (schema 2).
+    pub bundled_nebula: Option<String>,
+    /// The version of the LumaKit in its `mods` (schema 2; none when it has none).
+    pub lumakit_version: Option<String>,
+    /// The self-description folder, from target.json's own folder: `luma` in LumaLink's SDKs, `.` in an install's
+    /// `luma/` (schema 2's `names_dir`). The SDK headers are its `sdk` folder.
+    pub names_dir: String,
+    /// What the game serves, beside target.json (schema 2's `capabilities_file`).
+    pub capabilities_file: Option<String>,
 }
+
+/// target.json's schema this LumaLink writes; it reads 2 and the first form.
+pub const SCHEMA: u32 = 2;
 
 /// Why a target.json is refused: the field, in the manifest's own words.
 fn bad_field(path: &Path, field: &str) -> anyhow::Error {
     anyhow::anyhow!(say!("LumaLink.Target.Bad.Field", path = path.display(), field = field))
 }
 
+/// A path in target.json: relative, `/` between its parts, no `..`, `.` alone for target.json's own folder.
+fn inner_path(text: &str) -> bool {
+    text == "." || (!text.is_empty() && !text.starts_with('/') && !text.contains('\\') && !text.contains(':') && text.split('/').all(|p| !p.is_empty() && p != "." && p != ".."))
+}
+
 impl Manifest {
     /// Reads and checks a target.json.
     pub fn read(path: &Path) -> Result<Manifest> {
         let bytes = std::fs::read(path).with_context(|| say!("LumaLink.CannotRead", path = path.display()))?;
-        let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|e| anyhow::anyhow!(say!("LumaLink.Target.Bad.Manifest", path = path.display(), why = e)))?;
+        let bad = |why: String| anyhow::anyhow!(say!("LumaLink.Target.Bad.Manifest", path = path.display(), why = why));
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+        let manifest = match value.get("schema") {
+            None => {
+                let first: FirstForm = serde_json::from_value(value).map_err(|e| bad(e.to_string()))?;
+                Manifest {
+                    id: first.id,
+                    name: first.name,
+                    nebula: first.nebula,
+                    min_nebula: first.min_nebula,
+                    store_version: first.store_version,
+                    store_minor: 0,
+                    luma_api: first.luma_api,
+                    lumacore_api: None,
+                    bundled_nebula: None,
+                    lumakit_version: None,
+                    names_dir: "luma".into(),
+                    capabilities_file: None,
+                }
+            }
+            Some(schema) if schema.as_u64() == Some(u64::from(SCHEMA)) => {
+                let two: SchemaTwo = serde_json::from_value(value).map_err(|e| bad(e.to_string()))?;
+                let api = two.lumacore_api.split('.').next().and_then(|m| m.parse::<u32>().ok()).filter(|_| two.lumacore_api.split('.').count() == 2 && two.lumacore_api.split('.').all(|p| p.parse::<u32>().is_ok()));
+                let Some(luma_api) = api else { return Err(bad_field(path, "lumacore_api")) };
+                // The SDK headers are the self-description's `sdk` folder, as every reader of a target finds them.
+                let sdk_is_names = Path::new(&two.names_dir).join("sdk") == Path::new(&two.sdk_dir) || (two.names_dir == "." && two.sdk_dir == "sdk");
+                if !inner_path(&two.names_dir) {
+                    return Err(bad_field(path, "names_dir"));
+                }
+                if !inner_path(&two.sdk_dir) || !sdk_is_names {
+                    return Err(bad_field(path, "sdk_dir"));
+                }
+                if two.capabilities_file.as_deref().is_some_and(|c| !inner_path(c) || c == ".") {
+                    return Err(bad_field(path, "capabilities_file"));
+                }
+                Manifest {
+                    id: two.id,
+                    name: two.display_name,
+                    nebula: two.nebula_range,
+                    min_nebula: two.min_nebula,
+                    store_version: two.store_schema.major,
+                    store_minor: two.store_schema.minor,
+                    luma_api,
+                    lumacore_api: Some(two.lumacore_api),
+                    bundled_nebula: Some(two.bundled_nebula),
+                    lumakit_version: two.lumakit_version,
+                    names_dir: two.names_dir,
+                    capabilities_file: two.capabilities_file,
+                }
+            }
+            Some(_) => return Err(bad_field(path, "schema")),
+        };
         manifest.check(path)?;
         Ok(manifest)
+    }
+
+    /// As schema 2 writes it: keys in the contract's order, LF, a final newline. `lumacore_api` and
+    /// `bundled_nebula` the first form lacks are its `luma_api`.0 and its `min_nebula`.
+    pub fn to_json(&self) -> String {
+        let text = |s: &str| serde_json::Value::String(s.to_string()).to_string();
+        let lumakit = self.lumakit_version.as_deref().map_or_else(|| "null".to_string(), text);
+        let caps = self.capabilities_file.as_deref().map_or_else(|| "null".to_string(), text);
+        let sdk = if self.names_dir == "." { "sdk".to_string() } else { format!("{}/sdk", self.names_dir) };
+        format!(
+            "{{\n  \"schema\": {SCHEMA},\n  \"id\": {},\n  \"display_name\": {},\n  \"nebula_range\": {},\n  \"min_nebula\": {},\n  \"bundled_nebula\": {},\n  \"store_schema\": {{ \"major\": {}, \"minor\": {} }},\n  \"lumacore_api\": {},\n  \"lumakit_version\": {lumakit},\n  \"sdk_dir\": {},\n  \"names_dir\": {},\n  \"capabilities_file\": {caps}\n}}\n",
+            text(&self.id),
+            text(&self.name),
+            text(&self.nebula),
+            text(&self.min_nebula),
+            text(self.bundled_nebula.as_deref().unwrap_or(&self.min_nebula)),
+            self.store_version,
+            self.store_minor,
+            text(self.lumacore_api.as_deref().unwrap_or(&format!("{}.0", self.luma_api))),
+            text(&sdk),
+            text(&self.names_dir),
+        )
     }
 
     fn check(&self, path: &Path) -> Result<()> {
@@ -80,7 +183,15 @@ impl Manifest {
             return Err(bad_field(path, "store_version"));
         }
         if self.luma_api == 0 {
-            return Err(bad_field(path, "luma_api"));
+            return Err(bad_field(path, if self.lumacore_api.is_some() { "lumacore_api" } else { "luma_api" }));
+        }
+        if let Some(bundled) = &self.bundled_nebula {
+            if !Version::parse(bundled).is_some_and(|v| range.holds(&v) && v >= first) {
+                return Err(bad_field(path, "bundled_nebula"));
+            }
+        }
+        if self.lumakit_version.as_deref().is_some_and(|k| Version::parse(k).is_none()) {
+            return Err(bad_field(path, "lumakit_version"));
         }
         Ok(())
     }
@@ -98,6 +209,44 @@ impl Manifest {
         let first = Version::parse(&self.min_nebula);
         !range.holds(&v) && first.is_some_and(|f| v > f)
     }
+}
+
+/// target.json's first form (no `schema`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FirstForm {
+    id: String,
+    name: String,
+    nebula: String,
+    min_nebula: String,
+    store_version: u32,
+    luma_api: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoreSchema {
+    major: u32,
+    minor: u32,
+}
+
+/// target.json schema 2 (CONTRACT-M1-M2 2.1).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SchemaTwo {
+    #[allow(dead_code)]
+    schema: u32,
+    id: String,
+    display_name: String,
+    nebula_range: String,
+    min_nebula: String,
+    bundled_nebula: String,
+    store_schema: StoreSchema,
+    lumacore_api: String,
+    lumakit_version: Option<String>,
+    sdk_dir: String,
+    names_dir: String,
+    capabilities_file: Option<String>,
 }
 
 /// A target id: 3 to 64 of a-z, 0-9, '-' and '.', starting with a letter, with no ".." and not ending in '.'; a
@@ -130,17 +279,23 @@ pub struct Target {
 }
 
 impl Target {
-    /// This LumaLink's own target: the Nebula release its validator and cooker come from (`jobs::NEBULA`) and the
-    /// store version its cooker writes, with no SDK folder.
+    /// This LumaLink's own target: the Nebula release its validator and cooker come from ([`RELEASE`], the linked
+    /// tree's) and the store version its cooker writes, with no SDK folder.
     pub fn own() -> Target {
-        let release = Version::parse(crate::jobs::NEBULA).expect("jobs::NEBULA is a version");
+        let release = Version::parse(RELEASE).expect("the linked tree's release is a version");
         let manifest = Manifest {
             id: format!("nebula-{}.{}", release.major, release.minor),
             name: format!("Nebula {}.{}", release.major, release.minor),
             nebula: format!(">={}.{}.0 <{}.0.0", release.major, release.minor, release.major + 1),
-            min_nebula: crate::jobs::NEBULA.to_string(),
+            min_nebula: format!("{}.{}.0", release.major, release.minor),
             store_version: nebula_import::cook::store::VERSION,
+            store_minor: nebula_import::cook::store::MINOR,
             luma_api: LUMA_API,
+            lumacore_api: None,
+            bundled_nebula: None,
+            lumakit_version: None,
+            names_dir: "luma".into(),
+            capabilities_file: None,
         };
         Target { manifest, folder: None, origin: Origin::Own }
     }
@@ -155,7 +310,8 @@ impl Target {
 
     /// The SDK's self-description folder (function rows, types, luma/sdk, luma/mods), when it has one.
     pub fn self_description(&self) -> Option<PathBuf> {
-        let folder = self.folder.as_ref()?.join("luma");
+        let folder = self.folder.as_ref()?;
+        let folder = if self.manifest.names_dir == "." { folder.clone() } else { folder.join(&self.manifest.names_dir) };
         folder.is_dir().then_some(folder)
     }
 
@@ -322,7 +478,7 @@ pub fn add_into(from: &Path, root: &Path) -> Result<Target> {
         }
     };
     let manifest = Manifest::read(&top.join(MANIFEST))?;
-    let luma = top.join("luma");
+    let luma = if manifest.names_dir == "." { top.clone() } else { top.join(&manifest.names_dir) };
     let has_rows = walkdir::WalkDir::new(&luma).into_iter().flatten().any(|e| e.path().extension().is_some_and(|x| x == "rows"));
     if !has_rows {
         bail!(say!("LumaLink.Target.Bad.NoRows", path = from.display()));
@@ -594,7 +750,20 @@ mod tests {
     }
 
     fn manifest(id: &str, min: &str) -> Manifest {
-        Manifest { id: id.into(), name: format!("Nebula {}", id.trim_start_matches("nebula-")), nebula: format!(">={min} <9.0.0"), min_nebula: min.into(), store_version: 7, luma_api: 1 }
+        Manifest {
+            id: id.into(),
+            name: format!("Nebula {}", id.trim_start_matches("nebula-")),
+            nebula: format!(">={min} <9.0.0"),
+            min_nebula: min.into(),
+            store_version: 7,
+            store_minor: 0,
+            luma_api: 1,
+            lumacore_api: Some("1.5".into()),
+            bundled_nebula: Some(min.into()),
+            lumakit_version: Some("1.0.0".into()),
+            names_dir: "luma".into(),
+            capabilities_file: None,
+        }
     }
 
     fn put(root: &Path, m: &Manifest) -> PathBuf {
@@ -603,7 +772,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("luma").join("sdk")).unwrap();
         std::fs::write(folder.join("luma").join("Game").join("a.rows"), "x\n").unwrap();
         std::fs::write(folder.join("luma").join("sdk").join("luma.h"), "/* */\n").unwrap();
-        std::fs::write(folder.join(MANIFEST), serde_json::to_vec_pretty(m).unwrap()).unwrap();
+        std::fs::write(folder.join(MANIFEST), m.to_json()).unwrap();
         folder
     }
 
@@ -633,7 +802,9 @@ mod tests {
             ("nebula", Manifest { nebula: "soon".into(), ..good.clone() }),
             ("min_nebula", Manifest { min_nebula: "1.0.0".into(), ..good.clone() }),
             ("store_version", Manifest { store_version: 0, ..good.clone() }),
-            ("luma_api", Manifest { luma_api: 0, ..good.clone() }),
+            ("lumacore_api", Manifest { luma_api: 0, ..good.clone() }),
+            ("bundled_nebula", Manifest { bundled_nebula: Some("1.9.0".into()), ..good.clone() }),
+            ("lumakit_version", Manifest { lumakit_version: Some("one".into()), ..good.clone() }),
         ] {
             let why = bad.check(Path::new("t")).unwrap_err().to_string();
             assert!(why.contains(field), "{field}: {why}");
@@ -642,6 +813,26 @@ mod tests {
         let file = dir.path().join(MANIFEST);
         std::fs::write(&file, r#"{"id":"nebula-2.0","name":"Nebula 2.0","nebula":">=2.0.0 <3.0.0","min_nebula":"2.0.0","store_version":1,"luma_api":1,"extra":1}"#).unwrap();
         assert!(Manifest::read(&file).is_err(), "an unknown field is refused");
+        // The first form still reads, as LumaLink 1.0's SDKs have it.
+        std::fs::write(&file, r#"{"id":"nebula-2.0","name":"Nebula 2.0","nebula":">=2.0.0 <3.0.0","min_nebula":"2.0.0","store_version":1,"luma_api":1}"#).unwrap();
+        let first = Manifest::read(&file).unwrap();
+        assert_eq!((first.store_minor, first.names_dir.as_str(), first.lumacore_api.as_deref()), (0, "luma", None));
+        // Schema 2 as a Nebula install writes it (luma-validate target_json), and as this LumaLink writes it.
+        let install = "{\n  \"schema\": 2,\n  \"id\": \"nebula-2.0\",\n  \"display_name\": \"Nebula 2.0\",\n  \"nebula_range\": \">=2.0.0 <3.0.0\",\n  \"min_nebula\": \"2.0.0\",\n  \"bundled_nebula\": \"2.0.0\",\n  \"store_schema\": { \"major\": 61, \"minor\": 2 },\n  \"lumacore_api\": \"1.5\",\n  \"lumakit_version\": \"1.0.0\",\n  \"sdk_dir\": \"sdk\",\n  \"names_dir\": \".\",\n  \"capabilities_file\": \"capabilities.json\"\n}\n";
+        std::fs::write(&file, install).unwrap();
+        let two = Manifest::read(&file).unwrap();
+        assert_eq!((two.store_version, two.store_minor, two.luma_api, two.names_dir.as_str()), (61, 2, 1, "."));
+        assert_eq!(two.to_json(), install, "written as Nebula writes it");
+        for (from, to, field) in [
+            ("\"names_dir\": \".\"", "\"names_dir\": \"../up\"", "names_dir"),
+            ("\"sdk_dir\": \"sdk\"", "\"sdk_dir\": \"headers\"", "sdk_dir"),
+            ("\"lumacore_api\": \"1.5\"", "\"lumacore_api\": \"one\"", "lumacore_api"),
+            ("\"schema\": 2", "\"schema\": 3", "schema"),
+        ] {
+            std::fs::write(&file, install.replace(from, to)).unwrap();
+            let why = Manifest::read(&file).unwrap_err().to_string();
+            assert!(why.contains(field), "{field}: {why}");
+        }
     }
 
     /// Added ones come before bundled ones of their id; newest first; a name, a short id or an id finds one; a saved

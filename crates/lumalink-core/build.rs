@@ -81,4 +81,23 @@ fn main() {
     out.push_str("];\n");
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("lumalink_text.rs");
     std::fs::write(dest, out).unwrap();
+    release(&manifest);
+}
+
+/// The Nebula release of the tree LumaLink links (`project(Nebula VERSION x.y.z` in nebula/CMakeLists.txt): the
+/// release its validator, cooker and own target are, never a number kept by hand.
+fn release(manifest: &std::path::Path) {
+    let cmake = manifest.join("../../nebula/CMakeLists.txt");
+    println!("cargo:rerun-if-changed={}", cmake.display());
+    let text = std::fs::read_to_string(&cmake).unwrap_or_else(|e| panic!("{}: {e}", cmake.display()));
+    let at = text.find("project(Nebula VERSION ").unwrap_or_else(|| panic!("{}: no project(Nebula VERSION", cmake.display()));
+    let rest = &text[at + "project(Nebula VERSION ".len()..];
+    let version: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    if version.split('.').count() != 3 || version.split('.').any(|p| p.is_empty()) {
+        panic!("{}: the Nebula release {version:?} is not major.minor.patch", cmake.display());
+    }
+    let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("nebula_release.rs");
+    std::fs::write(dest, format!("/// The Nebula release of the linked tree.
+pub const RELEASE: &str = {version:?};
+")).unwrap();
 }

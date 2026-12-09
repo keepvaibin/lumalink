@@ -529,10 +529,8 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     }
     // A mod that adds galaxies, or brought a save of its own, plays on a save of its own (luma.json 1.1 save_mode).
     let save_mode = (plan.save_folder.is_some() || plan.adds_galaxy).then_some(if plan.save_clone { "copy" } else { "own" });
-    if save_mode.is_some() {
-        if plan.save_folder.as_ref().is_some_and(|s| s.is_dir()) {
-            out.notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.SaveFiles") });
-        }
+    if save_mode.is_some() && plan.save_folder.as_ref().is_some_and(|s| s.is_dir()) {
+        out.notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.SaveFiles") });
     }
     let rows: Map<String, Value> = layers.iter().filter(|(_, _, _, r)| !r.is_empty()).map(|(n, _, _, r)| (n.clone(), Value::Object(r.clone()))).collect();
     if !rows.is_empty() {
@@ -614,7 +612,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         ("summary", summary.into()),
         ("authors", authors.into()),
         ("game", json!({ "id": "RMG" })),
-        ("nebula", format!(">={}", crate::jobs::NEBULA).into()),
+        ("nebula", format!(">={}", crate::targets::floor()).into()),
     ];
     if let Some(home) = pack.map(|p| p.homepage.clone()).filter(|h| h.starts_with("https://")) {
         fields.push(("links", json!({ "home": home })));
@@ -691,7 +689,7 @@ mod tests {
         assert_eq!(manifest["format"], "1.0", "{text}");
         assert_eq!(format_needed(&[("format", "1.0".into()), ("layers", json!([{"name": "kr", "when": {"region": ["RMGK01"]}}]))]), "1.1");
         assert_eq!(manifest["authors"], json!(["Someone"]));
-        assert_eq!(manifest["nebula"], json!(format!(">={}", crate::jobs::NEBULA)));
+        assert_eq!(manifest["nebula"], json!(format!(">={}", crate::targets::floor())));
         assert_eq!(manifest["options"][0]["kind"], "choice", "{text}");
         let report = luma_validate::validate(&luma_validate::Input {
             source: luma_validate::Source::Folder(&folder),

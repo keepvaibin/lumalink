@@ -11,9 +11,6 @@ use nebula_import::store_view::PakStore;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// The Nebula release this LumaLink checks against: the one its validator and cooker come from (`nebula.commit`).
-pub const NEBULA: &str = "2.0.0";
-
 /// What the validator is given beyond the mod itself. Each input left out keeps its rules from running, and each such
 /// rule is named in the report (docs/modding/format/validator.md, section 2).
 #[derive(Clone, Debug, Default)]
@@ -26,6 +23,9 @@ pub struct Inputs {
     pub game: Option<PathBuf>,
     /// Leave the installed game out: what `game` and `names` do not name is not given.
     pub no_installed: bool,
+    /// The Nebula release a mod's own `nebula` range is checked against (L803): the chosen target's first release;
+    /// this LumaLink's own when none is given.
+    pub nebula: Option<String>,
     /// LumaLink's mod folder: the mods (folders and .luma files) a mod's `needs` are found in (docs/modding/format/validator.md,
     /// "the other mods"). None: each need is looked for where its build finds it (`needed_mods`); one found nowhere is not checked, and the report says so.
     pub mods: Option<PathBuf>,
@@ -34,13 +34,16 @@ pub struct Inputs {
 impl Inputs {
     /// No game at all: only the rules that need none run.
     pub fn none() -> Self {
-        Self { names: None, platforms: vec![], game: None, no_installed: true, mods: None }
+        Self { names: None, platforms: vec![], game: None, no_installed: true, nebula: None, mods: None }
     }
 
     /// These inputs with the session's game files and self-description folder (the installed game's when it is ready
     /// for the target, else the target's own) in place of the ones not named.
     pub fn resolved(&self, session: &crate::targets::Session) -> Inputs {
         let mut out = self.clone();
+        if out.nebula.is_none() {
+            out.nebula = Some(session.target.manifest.min_nebula.clone());
+        }
         if self.no_installed || (self.game.is_some() && self.names.is_some()) {
             return out;
         }
@@ -148,7 +151,7 @@ fn validate_as(path: &Path, mod_path: &Path, inputs: &Inputs) -> Result<Report> 
     // checked with no game files; every other rule reads the self-description, the store or the region, each absent
     // until given.
     let game = Some(luma_validate::Game {
-        nebula: luma_validate::semver::Version::parse(NEBULA).expect("a version"),
+        nebula: luma_validate::semver::Version::parse(&inputs.nebula.clone().unwrap_or_else(|| crate::targets::RELEASE.to_string())).expect("a version"),
         // The game the mod is checked against: its program, when the store says it.
         region: store.as_ref().map(PakStore::game_id),
         extra_languages: &[],
@@ -308,7 +311,7 @@ pub fn new_mod(folder: &Path, id: &str, name: &str, summary: &str, authors: &[St
         ("summary", summary.into()),
         ("authors", authors.into()),
         ("game", serde_json::json!({ "id": "RMG", "regions": luma_validate::REGIONS })),
-        ("nebula", format!(">={NEBULA}").into()),
+        ("nebula", format!(">={}", crate::targets::floor()).into()),
     ];
     let lines: Vec<String> = fields.iter().map(|(k, v)| format!("  \"{k}\": {}", serde_json::to_string(v).expect("JSON"))).collect();
     let text = format!("{{\n{}\n}}\n", lines.join(",\n"));
@@ -1692,11 +1695,11 @@ out.mkdir(parents=True)
         let folder = dir.path().join("m");
         assert!(matches!(new_mod(&folder, "test.range", "Range", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
         let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("luma.json")).unwrap()).unwrap();
-        assert_eq!(manifest["nebula"], format!(">={NEBULA}"));
+        assert_eq!(manifest["nebula"], format!(">={}", crate::targets::floor()));
         let report = validate(&folder, &Inputs::none()).unwrap();
         assert!(report.passed() && !report.not_checked.iter().any(|n| n.code == 803), "{:?} {:?}", report.findings, report.not_checked);
 
-        let later = std::fs::read_to_string(folder.join("luma.json")).unwrap().replace(&format!(">={NEBULA}"), ">=3.0.0");
+        let later = std::fs::read_to_string(folder.join("luma.json")).unwrap().replace(&format!(">={}", crate::targets::floor()), ">=3.0.0");
         std::fs::write(folder.join("luma.json"), later).unwrap();
         let (report, outcome) = pack(&folder, None, &Inputs::none()).unwrap();
         assert!(matches!(outcome, PackOutcome::Errors), "{:?}", report.findings);

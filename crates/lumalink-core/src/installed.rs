@@ -69,6 +69,11 @@ impl Installed {
         folder.is_dir().then_some(folder)
     }
 
+    /// The installed version's own target.json (`luma/target.json`, CONTRACT-M1-M2 2.1), when its package wrote one.
+    pub fn target(&self) -> Option<crate::targets::Manifest> {
+        crate::targets::Manifest::read(&self.self_description()?.join(crate::targets::MANIFEST)).ok()
+    }
+
     /// The program of the version that runs, when it is there.
     pub fn program(&self) -> Option<PathBuf> {
         let exe = self.version.as_ref()?.join(PROGRAM);
@@ -114,7 +119,10 @@ impl GameLink {
         };
         let version = installed.version_name();
         let store = crate::targets::store_version(&installed.pak);
-        if store == Some(m.store_version) && version.as_deref().is_none_or(|v| m.holds(v)) {
+        // The contract's rule: the range holds the version, the store's form is the target's, and its additions are
+        // the target's or more (the install's own target.json says them; an install without one has none).
+        let minor = installed.target().map_or(0, |t| t.store_minor);
+        if store == Some(m.store_version) && minor >= m.store_minor && version.as_deref().is_none_or(|v| m.holds(v)) {
             return GameLink::Ready { installed, nebula_version: version };
         }
         GameLink::VersionMismatch { installed_version: version, target_name: m.name.clone(), required_nebula: m.min_nebula.clone(), found_store: store, wanted_store: m.store_version }
@@ -309,6 +317,40 @@ mod tests {
         assert_eq!(found.saves(), data.join("saves"));
         std::fs::write(root.join("current.json"), r#"{"version":"../x"}"#).unwrap();
         assert_eq!(Installed::find_in(&data, None, &root).unwrap().version, None);
+    }
+
+    /// CONTRACT-M1-M2 2.1's rule: ready when the target's range holds the version, the store's form is the target's,
+    /// and the install's store additions (its own luma/target.json) are the target's or more.
+    #[test]
+    fn ready_needs_the_store_form_and_its_additions() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, root) = (dir.path().join("data"), dir.path().join("root"));
+        let content = root.join("content");
+        std::fs::create_dir_all(&content).unwrap();
+        let mut header = nebula_import::cook::store::MAGIC.to_vec();
+        header.extend_from_slice(&61u32.to_le_bytes());
+        header.resize(64, 0);
+        std::fs::write(content.join("game.pak"), &header).unwrap();
+        let luma = root.join("versions").join("2.0.0").join("luma");
+        std::fs::create_dir_all(&luma).unwrap();
+        std::fs::write(root.join("current.json"), r#"{"version":"2.0.0","previous":null}"#).unwrap();
+        let target = |minor: u32| crate::targets::Target {
+            manifest: crate::targets::Manifest { store_version: 61, store_minor: minor, ..crate::targets::Target::own().manifest },
+            folder: None,
+            origin: crate::targets::Origin::Added,
+        };
+        let installed_minor = |minor: u32| {
+            let m = crate::targets::Manifest { store_version: 61, store_minor: minor, lumacore_api: Some("1.5".into()), bundled_nebula: Some("2.0.0".into()), names_dir: ".".into(), capabilities_file: Some("capabilities.json".into()), ..crate::targets::Target::own().manifest };
+            std::fs::write(luma.join(crate::targets::MANIFEST), m.to_json()).unwrap();
+        };
+        let link = |minor: u32| GameLink::of(&target(minor), Installed::find_in(&data, None, &root));
+        // No target.json in the install: no additions, ready for a target that wants none.
+        assert!(link(0).ready().is_some());
+        assert!(link(1).ready().is_none());
+        installed_minor(2);
+        assert!(link(1).ready().is_some() && link(2).ready().is_some(), "the target's additions or more");
+        assert!(link(3).ready().is_none(), "fewer additions than the target's");
+        assert!(matches!(link(3), GameLink::VersionMismatch { .. }));
     }
 
     /// The registry read returns what the Nebula Setup records, or none.

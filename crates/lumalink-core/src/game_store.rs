@@ -45,7 +45,7 @@ pub fn header(pak: &mut impl Read, path: &Path) -> Result<[u8; 64]> {
     }
     let found = u32::from_le_bytes(header[8..12].try_into().unwrap());
     if found != VERSION {
-        bail!(say!("LumaLink.Store.Version", path = path.display(), needed = crate::jobs::NEBULA));
+        bail!(say!("LumaLink.Store.Version", path = path.display(), needed = crate::targets::RELEASE));
     }
     Ok(header)
 }
