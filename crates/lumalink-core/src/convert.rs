@@ -1,7 +1,8 @@
 //! A published mod (a Riivolution pack, a folder laid out as the disc, loose files, a texture pack, a Gecko
 //! list...) written as a mod folder in the one form: `luma.json`, each layer's
-//! `files/<game path>`, a texture pack's textures in `layers/base/textures/` (decision 3), and what the previous engine
-//! read from its own rows under `pre_standard` (OLD-ROWS: the game reads them there until their replacements pass).
+//! `files/<game path>`, a texture pack's textures in `layers/base/textures/` (decision 3), and the rules of the game the
+//! Wii mod set in memory as code that sets them again with the game service (rows_code). Nothing goes into
+//! `pre_standard`.
 //! The plan (plan.rs) decides where every file goes; this writes it. Each file is first cooked as the game cooks it, so
 //! one the game cannot use is named with its reason and left out only when the maker accepts it.
 
@@ -48,6 +49,8 @@ pub struct Converted {
     /// (numbers_code).
     pub code_stubs: usize,
     pub numbers: usize,
+    /// The rules of the game the mod's code sets with the game service (rows_code).
+    pub rows: usize,
 }
 
 /// A conversion that would leave files out, refused until the maker accepts it (`Given::accept_losses`).
@@ -223,23 +226,8 @@ fn layer_numbers(switches: &BTreeMap<u32, u32>) -> Vec<(&'static str, f64)> {
     switches.iter().filter_map(|(id, number)| crate::known_patches::number(*id, *number)).collect()
 }
 
-/// The previous engine's rows of a layer, as it read them (OLD-ROWS, per layer); empty when it has none.
-fn layer_rows(layer: &Layer) -> Map<String, Value> {
-    let mut rows = Map::new();
-    if !layer.object_changes.is_empty() {
-        rows.insert("object_changes".into(), json!(layer.object_changes));
-    }
-    if !layer.comet_limits.is_empty() {
-        rows.insert("comet_time_limits".into(), json!(layer.comet_limits));
-    }
-    if !layer.player_constants.is_empty() {
-        rows.insert("player_constants".into(), json!(layer.player_constants));
-    }
-    rows
-}
-
 /// A layer as written: its form name, its `when`, its files and the previous engine's rows.
-type OutLayer<'a> = (String, Option<Value>, &'a BTreeMap<String, PlannedFile>, Map<String, Value>);
+type OutLayer<'a> = (String, Option<Value>, &'a BTreeMap<String, PlannedFile>, &'a Layer);
 
 fn changes(files: &BTreeMap<String, PlannedFile>) -> Vec<Change> {
     files.values().map(|f| Change { path: f.disc.trim_start_matches('/').to_string(), source: f.host.clone(), merge: false }).collect()
@@ -474,7 +462,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     let mut layers: Vec<OutLayer> = Vec::new();
     let mut numbers: Vec<crate::numbers_code::LayerNumbers> = Vec::new();
     let base = Layer { object_changes: plan.object_changes.clone(), comet_limits: plan.comet_limits.clone(), player_constants: plan.player_constants.clone(), ..Layer::default() };
-    layers.push(("base".into(), None, &plan.files, layer_rows(&base)));
+    layers.push(("base".into(), None, &plan.files, &base));
     numbers.push(crate::numbers_code::LayerNumbers { layer: "base".into(), when: None, numbers: layer_numbers(&plan.native_patches) });
     for layer in &plan.layers {
         let name = names.free(key_of(&layer.name));
@@ -482,7 +470,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
             Ok(when) => {
                 names.take(name.clone());
                 numbers.push(crate::numbers_code::LayerNumbers { layer: name.clone(), when: when.clone(), numbers: layer_numbers(&layer.switches) });
-                layers.push((name, when, &layer.files, layer_rows(layer)));
+                layers.push((name, when, &layer.files, layer));
             }
             Err(note) => out.notes.push(note),
         }
@@ -516,37 +504,30 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         }
     }
 
-    // The previous engine's rows: per layer, and the whole mod's.
-    let mut pre = Map::new();
-    if !plan.event_flags.is_empty() {
-        pre.insert("event_flags".into(), json!(plan.event_flags));
-    }
-    if !plan.comet_schedule.is_empty() {
-        pre.insert("comet_schedule".into(), Value::Array(plan.comet_schedule.iter().map(|(dome, comets)| json!({ "dome": dome, "comets": comets })).collect()));
-    }
-    if !plan.new_galaxies.is_empty() {
-        pre.insert("galaxies".into(), Value::Array(plan.new_galaxies.iter().map(|name| json!({ "name": name })).collect()));
-    }
+    // The rules the Wii mod set in the game's tables: the whole mod's, and each layer's. The mod's code sets them again.
+    let mod_rows = crate::rows_code::ModRows { galaxies: &plan.new_galaxies, event_flags: &plan.event_flags, comet_schedule: Some(&plan.comet_schedule) };
+    let layer_rows: Vec<crate::rows_code::LayerRows> = layers
+        .iter()
+        .map(|(n, when, _, l)| crate::rows_code::LayerRows { layer: n.clone(), when: when.clone(), object_changes: &l.object_changes, comet_limits: &l.comet_limits, player_constants: &l.player_constants })
+        .collect();
+    let has_code = crate::rows_code::any(&mod_rows, &layer_rows) || numbers.iter().any(|l| !l.numbers.is_empty());
     // A mod that adds galaxies, or brought a save of its own, plays on a save of its own (luma.json 1.1 save_mode).
     let save_mode = (plan.save_folder.is_some() || plan.adds_galaxy).then_some(if plan.save_clone { "copy" } else { "own" });
     if save_mode.is_some() && plan.save_folder.as_ref().is_some_and(|s| s.is_dir()) {
         out.notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.SaveFiles") });
     }
-    let rows: Map<String, Value> = layers.iter().filter(|(_, _, _, r)| !r.is_empty()).map(|(n, _, _, r)| (n.clone(), Value::Object(r.clone()))).collect();
-    if !rows.is_empty() {
-        pre.insert("layers".into(), Value::Object(rows));
-    }
 
-    // A layer with nothing in it is left out of the list (the validator wants each listed layer's folder or rows).
+    // A layer with nothing in it is left out of the list (the validator wants each listed layer's folder); its rules,
+    // if any, are in the code, which tests its `when` itself.
     let listed: Vec<Value> = layers
         .iter()
-        .filter(|(n, _, _, r)| !r.is_empty() || building.join("layers").join(n).is_dir())
+        .filter(|(n, _, _, _)| building.join("layers").join(n).is_dir())
         .map(|(n, when, _, _)| match when {
             Some(when) => json!({ "name": n, "when": when }),
             None => json!({ "name": n }),
         })
         .collect();
-    if listed.is_empty() && pre.is_empty() {
+    if listed.is_empty() && !has_code {
         // A Riivolution pack for another disc, or a texture pack of another game's names only.
         let other = plan.for_another_game.clone().or_else(|| pack.filter(|p| p.textures == 0).and_then(|p| p.other_games.keys().next().cloned()));
         if let Some(other) = other {
@@ -592,6 +573,18 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.NumbersCode", count = made.count, file = crate::numbers_code::FILE) });
         out.numbers = made.count;
     }
+    // The rules of the game the Wii mod set: the mod's code sets them with the game service at its start.
+    let rows_made = crate::rows_code::text(&name, &mod_rows, &layer_rows);
+    for layer in &rows_made.untested {
+        out.notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.RowsUntested", layer = layer) });
+    }
+    if let Some(program) = &rows_made.program {
+        let path = building.join(crate::rows_code::FILE);
+        fs::create_dir_all(building.join("source"))?;
+        fs::write(&path, program).with_context(|| say!("LumaLink.CannotMake", path = path.display()))?;
+        out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.RowsCode", count = rows_made.count, file = crate::rows_code::FILE) });
+        out.rows = rows_made.count;
+    }
     let summary = pack
         .map(|p| p.description.lines().next().unwrap_or("").trim().chars().take(200).collect::<String>())
         .filter(|s| !s.is_empty())
@@ -627,9 +620,6 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         fields.push(("options", Value::Array(keys.options(plan))));
     }
     fields.push(("layers", Value::Array(listed)));
-    if !pre.is_empty() {
-        fields.push(("pre_standard", Value::Object(pre)));
-    }
     // After the 1.0 keys, in the format's order.
     if let Some(mode) = save_mode {
         fields.push(("save_mode", mode.into()));

@@ -1,6 +1,6 @@
 //! `source/convert-report.md`: what a conversion did, for the person who converted the mod and anyone who picks it up
 //! later. The layers it wrote and when each is on, what did not come across and why, the files left out, the code to
-//! write again, and the rows kept in the previous engine's form. The game never reads `source/`.
+//! write again, and the code LumaLink wrote. The game never reads `source/`.
 
 use crate::convert::Converted;
 use crate::plan::{Level, Note};
@@ -80,28 +80,10 @@ pub fn text(from: &str, manifest: &Value, out: &Converted, notes: &[Note]) -> St
     if out.numbers > 0 {
         code.push(say!("LumaLink.Report.CodeNumbers", count = out.numbers, file = crate::numbers_code::FILE));
     }
+    if out.rows > 0 {
+        code.push(say!("LumaLink.Report.CodeRows", count = out.rows, file = crate::rows_code::FILE));
+    }
     list(&mut text, &code);
-
-    // The previous engine's rows the game still reads from luma.json.
-    let mut kept: Vec<String> = Vec::new();
-    if let Some(pre) = manifest.get("pre_standard").and_then(Value::as_object) {
-        for (key, value) in pre {
-            if key == "layers" {
-                for (layer, rows) in value.as_object().into_iter().flatten() {
-                    for row in rows.as_object().into_iter().flatten().map(|(k, _)| k) {
-                        kept.push(format!("pre\\_standard.layers.{}.{}", plain(layer), plain(row)));
-                    }
-                }
-            } else {
-                kept.push(format!("pre\\_standard.{}", plain(key)));
-            }
-        }
-    }
-    if !kept.is_empty() {
-        let _ = writeln!(text, "## {}\n", say!("LumaLink.Report.Kept"));
-        let _ = writeln!(text, "{}\n", say!("LumaLink.Report.KeptWhy"));
-        list(&mut text, &kept);
-    }
 
     let _ = writeln!(text, "## {}\n", say!("LumaLink.Report.Notes"));
     list(&mut text, &notes.iter().filter(|n| n.level == Level::Info).map(|n| plain(&n.text)).collect::<Vec<_>>());
@@ -123,26 +105,21 @@ mod tests {
     }
 
     #[test]
-    fn every_part_is_said_and_kept_rows_are_named() {
-        let manifest = json!({
-            "name": "Night_Pack", "layers": [{"name": "base"}, {"name": "pal", "when": {"region": ["RMGP01"]}}],
-            "pre_standard": {"event_flags": [], "layers": {"base": {"player_constants": []}}}
-        });
-        let out = Converted { id: "night-pack".into(), files: 3, textures: 2, left_out: vec![("AudioRes/x.aw".into(), "empty".into())], code_stubs: 2, numbers: 1, ..Converted::default() };
+    fn every_part_is_said() {
+        let manifest = json!({ "name": "Night_Pack", "layers": [{"name": "base"}, {"name": "pal", "when": {"region": ["RMGP01"]}}] });
+        let out = Converted { id: "night-pack".into(), files: 3, textures: 2, left_out: vec![("AudioRes/x.aw".into(), "empty".into())], code_stubs: 2, numbers: 1, rows: 4, ..Converted::default() };
         let notes = vec![
             Note { level: Level::Lost, text: "lost one".into() },
             Note { level: Level::Info, text: "said one".into() },
         ];
         let text = text("Night Pack.zip", &manifest, &out, &notes);
         assert!(text.starts_with(&format!("# {}", say!("LumaLink.Report.Title", name = "Night\\_Pack"))), "{text}");
-        for part in ["- lost one", "- said one", "AudioRes/x.aw: empty", "pre\\_standard.event\\_flags", "pre\\_standard.layers.base.player\\_constants"] {
+        for part in ["- lost one", "- said one", "AudioRes/x.aw: empty"] {
             assert!(text.contains(part), "{part}\n{text}");
         }
         assert!(text.contains(&say!("LumaLink.Report.LayerWhen", layer = "pal", when = "region: \\[\"RMGP01\"\\]")), "{text}");
         assert!(text.contains(&say!("LumaLink.Report.CodeStubs", count = 2, file = crate::code_stubs::FILE)), "{text}");
+        assert!(text.contains(&say!("LumaLink.Report.CodeRows", count = 4, file = crate::rows_code::FILE)), "{text}");
         assert!(text.contains(&say!("LumaLink.Report.Counts", files = 3, textures = 2, layers = 2, lost = 2)), "{text}");
-        // No rows kept: no such part.
-        let text = super::text("x", &json!({"name": "x"}), &Converted::default(), &[]);
-        assert!(!text.contains(&say!("LumaLink.Report.Kept")), "{text}");
     }
 }

@@ -40,6 +40,7 @@ pub mod player_constants;
 pub mod ppc;
 pub mod region_map;
 pub mod riivolution;
+pub mod rows_code;
 pub mod running;
 pub mod script;
 pub mod source;
