@@ -44,6 +44,10 @@ pub struct Converted {
     pub left_out: Vec<(String, String)>,
     /// What the plan and the writing found to say.
     pub notes: Vec<Note>,
+    /// Code changes written out for the modder (code_stubs), and the game's numbers the mod's code sets
+    /// (numbers_code).
+    pub code_stubs: usize,
+    pub numbers: usize,
 }
 
 /// A conversion that would leave files out, refused until the maker accepts it (`Given::accept_losses`).
@@ -407,7 +411,15 @@ fn made_from(input: &Path, folder: &Path, layout: &Layout, plan: &Plan, store: O
     fs::create_dir_all(parent).with_context(|| say!("LumaLink.CannotMake", path = parent.display()))?;
     let made = (|| {
         let staging = tempfile::tempdir_in(parent).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
-        let out = write(input, layout, plan, store, staging.path(), given)?;
+        let mut out = write(input, layout, plan, store, staging.path(), given)?;
+        // The report, with every note: the plan's first, as the caller gets them.
+        out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.Report", file = crate::convert_report::FILE) });
+        let notes: Vec<Note> = plan.notes.iter().chain(&out.notes).cloned().collect();
+        let manifest: Value = fs::read(staging.path().join("luma.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let from = input.file_name().map_or_else(|| input.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let report = staging.path().join(crate::convert_report::FILE);
+        fs::create_dir_all(staging.path().join("source"))?;
+        fs::write(&report, crate::convert_report::text(&from, &manifest, &out, &notes)).with_context(|| say!("LumaLink.CannotMake", path = report.display()))?;
         fs::rename(staging.path(), folder).or_else(|_| copy_tree(staging.path(), folder)).with_context(|| say!("LumaLink.CannotMake", path = folder.display()))?;
         Ok(out)
     })();
@@ -555,6 +567,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         fs::create_dir_all(building.join("source"))?;
         fs::write(&path, text).with_context(|| say!("LumaLink.CannotMake", path = path.display()))?;
         out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.CodeStubs", count = count, file = crate::code_stubs::FILE) });
+        out.code_stubs = count;
     }
     // The code patches that are the game's numbers: the mod's code sets them.
     let made = crate::numbers_code::text(&name, &numbers);
@@ -566,6 +579,7 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         fs::create_dir_all(building.join("source"))?;
         fs::write(&path, program).with_context(|| say!("LumaLink.CannotMake", path = path.display()))?;
         out.notes.push(Note { level: Level::Info, text: say!("LumaLink.Convert.NumbersCode", count = made.count, file = crate::numbers_code::FILE) });
+        out.numbers = made.count;
     }
     let summary = pack
         .map(|p| p.description.lines().next().unwrap_or("").trim().chars().take(200).collect::<String>())
@@ -687,6 +701,10 @@ mod tests {
         let done = convert(&source, &folder, None, &given).unwrap();
         assert_eq!(fs::read(folder.join("layers/base/files/StageData/Part.bin")).unwrap(), b"01ABC56789", "{:?}", done.notes);
         assert!(done.notes.iter().any(|n| n.text == say!("LumaLink.Plan.PatchedPart", path = "/StageData/Part.bin", bytes = 3, offset = "0x2")), "{:?}", done.notes);
+        // The report names it too, beside the mod's source.
+        let report = fs::read_to_string(folder.join(crate::convert_report::FILE)).unwrap();
+        assert!(report.contains("/StageData/Part.bin: 3 "), "{report}");
+        assert!(report.starts_with(&format!("# {}", say!("LumaLink.Report.Title", name = "Pack"))), "{report}");
         // No disc named and no imported game: lost, with what to do.
         let given = Given { authors: vec!["Someone".into()], accept_losses: true, ..Given::default() };
         put(&source, "Pack/whole.bin", b"whole");

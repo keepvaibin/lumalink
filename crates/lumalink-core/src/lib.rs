@@ -9,6 +9,7 @@ pub mod build;
 pub mod character;
 pub mod code_stubs;
 pub mod convert;
+pub mod convert_report;
 pub mod dev;
 pub mod editor;
 pub mod effects_check;
