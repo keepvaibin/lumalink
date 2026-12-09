@@ -199,7 +199,7 @@ impl Keys {
 /// The lowest form the manifest needs, so an older Nebula still takes a converted mod that needs nothing newer:
 /// "1.1" when it uses a key 1.1 adds or names the Korean disc (CONTRACT-M1-M2 3), else "1.0".
 fn format_needed(fields: &[(&str, Value)]) -> &'static str {
-    const KEYS_1_1: [&str; 6] = ["description", "banner", "credits", "categories", "tags", "saves"];
+    const KEYS_1_1: [&str; 6] = ["description", "banner", "credits", "categories", "tags", "save_mode"];
     let korean = |v: &Value| v.to_string().contains("RMGK01");
     if fields.iter().any(|(k, v)| KEYS_1_1.contains(k) || korean(v)) {
         "1.1"
@@ -527,8 +527,9 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     if !plan.new_galaxies.is_empty() {
         pre.insert("galaxies".into(), Value::Array(plan.new_galaxies.iter().map(|name| json!({ "name": name })).collect()));
     }
-    if plan.save_folder.is_some() || plan.adds_galaxy {
-        pre.insert("save".into(), json!({ "mode": if plan.save_clone { "copy" } else { "own" } }));
+    // A mod that adds galaxies, or brought a save of its own, plays on a save of its own (luma.json 1.1 save_mode).
+    let save_mode = (plan.save_folder.is_some() || plan.adds_galaxy).then_some(if plan.save_clone { "copy" } else { "own" });
+    if save_mode.is_some() {
         if plan.save_folder.as_ref().is_some_and(|s| s.is_dir()) {
             out.notes.push(Note { level: Level::Lost, text: say!("LumaLink.Convert.SaveFiles") });
         }
@@ -631,6 +632,10 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
     if !pre.is_empty() {
         fields.push(("pre_standard", Value::Object(pre)));
     }
+    // After the 1.0 keys, in the format's order.
+    if let Some(mode) = save_mode {
+        fields.push(("save_mode", mode.into()));
+    }
     let format = format_needed(&fields);
     fields[0].1 = format.into();
     fs::write(building.join("luma.json"), manifest_text(&fields))?;
@@ -680,6 +685,8 @@ mod tests {
         let done = convert(&source, &folder, None, &given).unwrap();
         let text = fs::read_to_string(folder.join("luma.json")).unwrap();
         let manifest: Value = serde_json::from_str(&text).unwrap();
+        assert!(manifest.get("save_mode").is_none() && manifest.pointer("/pre_standard/save").is_none(), "{text}");
+        assert_eq!(format_needed(&[("format", "1.0".into()), ("save_mode", "own".into())]), "1.1");
         // Nothing 1.1 adds: the older form, which every Nebula 2 reads.
         assert_eq!(manifest["format"], "1.0", "{text}");
         assert_eq!(format_needed(&[("format", "1.0".into()), ("layers", json!([{"name": "kr", "when": {"region": ["RMGK01"]}}]))]), "1.1");
