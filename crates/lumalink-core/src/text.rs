@@ -191,6 +191,16 @@ mod tests {
     }
 
     #[test]
+    fn help_lines_have_no_braces() {
+        // A help line is said with no values, and a '{' starts a value's name: the line would show as its row id.
+        for (id, texts) in TEXT.iter().filter(|(id, _)| id.starts_with("LumaLink.Help.")) {
+            for (i, text) in texts.iter().enumerate() {
+                assert!(!text.contains('{'), "{id} ({}): {text}", luma_validate::LANGUAGES[i]);
+            }
+        }
+    }
+
+    #[test]
     fn fills_in_every_language() {
         for (i, lang) in luma_validate::LANGUAGES.iter().enumerate() {
             let line = say_in(i, "LumaLink.Summary", &[("errors", &2), ("notes", &1), ("unchecked", &0)]);
