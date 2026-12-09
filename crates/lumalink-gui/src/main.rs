@@ -291,21 +291,20 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                 let (program, mut game) = jobs::start_game(found, &pak, &args)?;
                 lines.push(Line::words(say!("LumaLink.Run.Started", program = program.display()), GREEN));
                 if let Some(id) = dev {
-                    let mut code_only = !dev_mode;
+                    let mut served = found.reload_kinds();
                     if let Some(written) = dev_session {
                         more(std::mem::take(&mut lines));
                         if written.wait(&mut game, dev::TAKE_WITHIN) == dev::Took::Taken {
                             lines.push(Line::words(say!("LumaLink.Run.DevSession.isolated"), GREEN));
                         } else {
                             lines.push(Line::words(say!("LumaLink.Run.DevSessionOff"), AMBER));
-                            code_only = true;
+                            served = [dev::Kind::Code].into();
                         }
                         written.end();
                     }
-                    let says = if code_only { say!("LumaLink.Run.DevMode", id = id) } else { say!("LumaLink.Run.DevModeFiles", id = id) };
-                    lines.push(Line::words(says, SOFT));
+                    lines.push(Line::words(dev::playing(&id, &served), SOFT));
                     more(std::mem::take(&mut lines));
-                    watch(path, &id, &mods, game, code_only, inputs, session, more)?;
+                    watch(path, &id, &mods, game, &served, inputs, session, more)?;
                 }
             }
             (lines, None)
@@ -481,12 +480,11 @@ fn build_lines(folder: &Path, session: &Session) -> anyhow::Result<(Vec<Line>, b
 
 /// Dev mode in the window: the folder watched until the game is closed, each thing seen sent as lines.
 #[allow(clippy::too_many_arguments)]
-fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, code_only: bool, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<()> {
+fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, served: &std::collections::BTreeSet<lumalink_core::dev::Kind>, inputs: &Inputs, session: &Session, more: &dyn Fn(Vec<Line>)) -> anyhow::Result<()> {
     use lumalink_core::dev::{Event, Kind, Watch};
     let root = Some(path);
     let Some(found) = session.installed() else { return Ok(()) };
-    let watch = Watch::new(path, id, mods, game);
-    let mut watch = if code_only { watch.code_only() } else { watch };
+    let mut watch = Watch::new(path, id, mods, game).serving(served);
     let mut build = |folder: &Path| -> anyhow::Result<(Vec<jobs::BuildLine>, bool)> {
         let Some(names) = session.names() else {
             return Ok((vec![jobs::BuildLine { text: session.no_names(), error: true, to_stderr: true }], false));
@@ -539,7 +537,7 @@ fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, code_only: bool, 
                     }
                 }
                 Event::Reloaded(answer) => lines.push(Line::words(say!("LumaLink.Run.NotReloaded", why = answer.why), RED)),
-                Event::ContentChanged => lines.push(Line::words(say!("LumaLink.Run.ContentLater"), AMBER)),
+                Event::Later(kind) => lines.push(Line::words(say!("LumaLink.Run.KindLater", kind = kind.words()), AMBER)),
                 Event::GameEnded => lines.push(Line::words(say!("LumaLink.Run.GameEnded"), SOFT)),
             }
         }

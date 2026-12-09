@@ -91,6 +91,22 @@ impl Installed {
             .is_some_and(|v| v.get("dev_mode") == Some(&serde_json::Value::Bool(true)))
     }
 
+    /// The kinds of change the installed version reloads while it runs (its luma/capabilities.json's `reload_kinds`,
+    /// CONTRACT-M1-M2 8.3), code always: a Nebula without the key, or without Dev Mode, reloads code only.
+    pub fn reload_kinds(&self) -> std::collections::BTreeSet<crate::dev::Kind> {
+        let mut kinds: std::collections::BTreeSet<crate::dev::Kind> = [crate::dev::Kind::Code].into();
+        if !self.dev_mode() {
+            return kinds;
+        }
+        let Some(luma) = self.self_description() else { return kinds };
+        let file = self.target().and_then(|t| t.capabilities_file).unwrap_or_else(|| "capabilities.json".into());
+        let read = std::fs::read_to_string(luma.join(file)).ok().and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        if let Some(listed) = read.as_ref().and_then(|v| v.get("reload_kinds")).and_then(|v| v.as_array()) {
+            kinds.extend(listed.iter().filter_map(|w| w.as_str()).filter_map(crate::dev::Kind::named));
+        }
+        kinds
+    }
+
     /// The importer of the version that runs, when it is there.
     pub fn importer(&self) -> Option<PathBuf> {
         let exe = self.version.as_ref()?.join(IMPORTER);
@@ -393,6 +409,15 @@ mod tests {
         assert!(!found().dev_mode());
         std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": true}"#).unwrap();
         assert!(found().dev_mode());
+        // What it reloads: code always; the listed kinds with Dev Mode, none without; a word it does not know left out.
+        use crate::dev::Kind;
+        assert_eq!(found().reload_kinds(), [Kind::Code].into(), "no reload_kinds: code only");
+        std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": true, "reload_kinds": ["code"]}"#).unwrap();
+        assert_eq!(found().reload_kinds(), [Kind::Code].into());
+        std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": true, "reload_kinds": ["textures", "manifest", "sounds"]}"#).unwrap();
+        assert_eq!(found().reload_kinds(), [Kind::Code, Kind::Textures, Kind::Manifest].into());
+        std::fs::write(luma.join("capabilities.json"), r#"{"schema": 1, "dev_mode": false, "reload_kinds": ["textures"]}"#).unwrap();
+        assert_eq!(found().reload_kinds(), [Kind::Code].into());
     }
 
     /// The registry read returns what the Nebula Setup records, or none.

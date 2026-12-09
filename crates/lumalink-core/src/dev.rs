@@ -29,7 +29,7 @@ pub enum Kind {
 
 impl Kind {
     pub const WORDS: [&'static str; 6] = ["manifest", "code", "textures", "shaders", "tables", "messages"];
-    const ALL: [Kind; 6] = [Kind::Manifest, Kind::Code, Kind::Textures, Kind::Shaders, Kind::Tables, Kind::Messages];
+    pub const ALL: [Kind; 6] = [Kind::Manifest, Kind::Code, Kind::Textures, Kind::Shaders, Kind::Tables, Kind::Messages];
 
     pub fn word(self) -> &'static str {
         Kind::WORDS[self as usize]
@@ -76,6 +76,16 @@ pub fn kind_of(path: &str) -> Option<Kind> {
     })
 }
 
+/// The line that says a mod plays in Dev Mode and what the game reloads of it (`served`, code first).
+pub fn playing(id: &str, served: &BTreeSet<Kind>) -> String {
+    if served.iter().all(|k| *k == Kind::Code) {
+        return crate::say!("LumaLink.Run.DevMode", id = id);
+    }
+    let order = [Kind::Code].into_iter().chain(Kind::ALL.into_iter().filter(|k| *k != Kind::Code));
+    let kinds: Vec<String> = order.filter(|k| served.contains(k)).map(Kind::words).collect();
+    crate::say!("LumaLink.Run.DevModeFiles", id = id, kinds = kinds.join(", "))
+}
+
 /// What a watch saw since the last look.
 pub enum Event {
     /// Its source changed: it is being built.
@@ -88,9 +98,8 @@ pub enum Event {
     Asked { n: u64, kind: Kind, paths: usize },
     /// The game's answer.
     Reloaded(Answer),
-    /// Files other than the source changed, for a game that reloads only code ([`Watch::code_only`]): they show at its
-    /// next start.
-    ContentChanged,
+    /// Files of a kind the game does not reload changed ([`Watch::serving`]): they show at its next start.
+    Later(Kind),
     /// The game ended: the watch is over.
     GameEnded,
 }
@@ -211,8 +220,8 @@ pub struct Watch {
     blocked: bool,
     /// Requests to write once the one before is answered, in turn.
     queue: VecDeque<(Kind, Vec<String>)>,
-    /// Only code is reloaded (a Nebula without Dev Mode reloads code for every request).
-    code_only: bool,
+    /// The kinds the game reloads (`Installed::reload_kinds`); code always.
+    served: BTreeSet<Kind>,
     ended: bool,
 }
 
@@ -235,15 +244,16 @@ impl Watch {
             pending: BTreeMap::new(),
             blocked: false,
             queue: VecDeque::new(),
-            code_only: false,
+            served: Kind::ALL.into_iter().collect(),
             ended: false,
         }
     }
 
-    /// Only changes of the source are put into the game and reloaded; any other change is said ([`Event::ContentChanged`])
-    /// and shows at the game's next start. For a Nebula without Dev Mode, whose reload takes every request as code.
-    pub fn code_only(mut self) -> Watch {
-        self.code_only = true;
+    /// Only the kinds the game reloads are put into it and asked for (code always: a Nebula without Dev Mode reloads
+    /// code for every request, CONTRACT-M1-M2 8.3); a change of another kind is said ([`Event::Later`]) and shows at the
+    /// game's next start.
+    pub fn serving(mut self, kinds: &BTreeSet<Kind>) -> Watch {
+        self.served = kinds.iter().copied().chain([Kind::Code]).collect();
         self
     }
 
@@ -291,17 +301,21 @@ impl Watch {
         let source = now.0 != self.seen.0 || self.held;
         let mut moved = source;
         if now.1 != self.seen.1 {
-            if self.code_only {
-                events.push(Event::ContentChanged);
-            } else {
-                // A file outside the package (a readme, notes) asks nothing.
-                for path in changed(&self.folder, &self.seen.1, &now.1) {
-                    if let Some(kind) = kind_of(&path) {
+            let mut later = BTreeSet::new();
+            // A file outside the package (a readme, notes) asks nothing.
+            for path in changed(&self.folder, &self.seen.1, &now.1) {
+                match kind_of(&path) {
+                    Some(kind) if self.served.contains(&kind) => {
                         self.pending.entry(kind).or_default().insert(path);
                         moved = true;
                     }
+                    Some(kind) => {
+                        later.insert(kind);
+                    }
+                    None => {}
                 }
             }
+            events.extend(later.into_iter().map(Event::Later));
             self.seen.1 = now.1;
         }
         if source {
@@ -659,14 +673,25 @@ mod tests {
     }
 
     #[test]
-    fn a_game_without_dev_mode_is_asked_only_for_code() {
+    fn the_dev_mode_line_names_what_the_game_reloads() {
+        crate::text::set_language("UsEnglish");
+        let code: BTreeSet<Kind> = [Kind::Code].into();
+        assert_eq!(playing("my-mod", &code), crate::say!("LumaLink.Run.DevMode", id = "my-mod"));
+        let more: BTreeSet<Kind> = [Kind::Messages, Kind::Code, Kind::Manifest].into();
+        let line = playing("my-mod", &more);
+        assert!(line.contains("its code, luma.json, messages;"), "{line}");
+    }
+
+    #[test]
+    fn a_game_is_asked_only_for_the_kinds_it_reloads() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("my-mod");
         let mods = dir.path().join("mods");
         std::fs::create_dir_all(f.join("layers/base/textures")).unwrap();
         std::fs::create_dir_all(f.join("source")).unwrap();
         std::fs::write(f.join("source/main.lum"), "a").unwrap();
-        let mut watch = Watch::new(&f, "my-mod", &mods, running_game()).code_only();
+        std::fs::create_dir_all(f.join("layers/base/MessageData")).unwrap();
+        let mut watch = Watch::new(&f, "my-mod", &mods, running_game()).serving(&[Kind::Messages].into());
         let installs = std::cell::Cell::new(0);
         let mut build = |_: &Path| -> Result<(Vec<BuildLine>, bool)> { Ok((vec![], true)) };
         let mut install = |_: &Path| -> Result<Option<String>> {
@@ -674,12 +699,21 @@ mod tests {
             Ok(None)
         };
         std::fs::write(f.join("layers/base/textures/a.png"), "a").unwrap();
+        std::fs::write(f.join("luma.json"), "{}").unwrap();
+        std::fs::write(f.join("README.md"), "a").unwrap();
         let events = watch.poll(&mut build, &mut install).unwrap();
-        assert!(matches!(&events[..], [Event::ContentChanged]));
+        assert!(matches!(&events[..], [Event::Later(Kind::Manifest), Event::Later(Kind::Textures)]), "{}", events.len());
         assert_eq!(installs.get(), 0);
+        std::fs::write(f.join("layers/base/MessageData/a.bmg"), "a").unwrap();
+        let events = watch.poll(&mut build, &mut install).unwrap();
+        assert!(matches!(&events[..], [Event::Asked { n: 1, kind: Kind::Messages, paths: 1 }]));
+        assert_eq!(installs.get(), 1);
+        std::fs::write(mods.join(".reload/my-mod.result"), r#"{"n": 1, "kind": "messages", "ok": true}"#).unwrap();
+        let events = watch.poll(&mut build, &mut install).unwrap();
+        assert!(matches!(&events[..], [Event::Reloaded(a)] if a.ok));
         std::fs::write(f.join("source/main.lum"), "b").unwrap();
         let events = watch.poll(&mut build, &mut install).unwrap();
-        assert!(matches!(events.last(), Some(Event::Asked { n: 1, kind: Kind::Code, paths: 0 })));
+        assert!(matches!(events.last(), Some(Event::Asked { n: 2, kind: Kind::Code, paths: 0 })));
         let request = std::fs::read_to_string(mods.join(".reload/my-mod.request")).unwrap();
         assert_eq!(serde_json::from_str::<serde_json::Value>(&request).unwrap()["kind"], "code");
     }

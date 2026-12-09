@@ -814,20 +814,19 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
     let (program, mut game) = jobs::start_game(&found, &pak, &args)?;
     println!("{}", say!("LumaLink.Run.Started", program = program.display()));
     let Some(id) = dev else { return Ok(ExitCode::SUCCESS) };
-    let mut code_only = !dev_mode;
+    let mut served = found.reload_kinds();
     if let Some(written) = dev_session {
         match written.wait(&mut game, dev::TAKE_WITHIN) {
             dev::Took::Taken => println!("{}", dev_session_line(saves)),
             _ => {
                 eprintln!("{}", say!("LumaLink.Run.DevSessionOff"));
-                code_only = true;
+                served = [dev::Kind::Code].into();
             }
         }
         written.end();
     }
-    println!("{}", if code_only { say!("LumaLink.Run.DevMode", id = id) } else { say!("LumaLink.Run.DevModeFiles", id = id) });
-    let watch = dev::Watch::new(path, &id, &mods, game);
-    let mut watch = if code_only { watch.code_only() } else { watch };
+    println!("{}", dev::playing(&id, &served));
+    let mut watch = dev::Watch::new(path, &id, &mods, game).serving(&served);
     let mut install = |folder: &Path| -> Result<Option<String>> {
         Ok(match jobs::install(folder, &inputs, &found, game_args)? {
             Install::Imported { .. } => None,
@@ -878,7 +877,7 @@ fn dev_event(event: &lumalink_core::dev::Event, print_lines: &dyn Fn(&[jobs::Bui
             }
         }
         Event::Reloaded(answer) => eprintln!("{}", say!("LumaLink.Run.NotReloaded", why = answer.why)),
-        Event::ContentChanged => println!("{}", say!("LumaLink.Run.ContentLater")),
+        Event::Later(kind) => println!("{}", say!("LumaLink.Run.KindLater", kind = kind.words())),
         Event::GameEnded => println!("{}", say!("LumaLink.Run.GameEnded")),
     }
 }
