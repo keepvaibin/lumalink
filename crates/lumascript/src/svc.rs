@@ -1868,13 +1868,25 @@ impl Face {
             }
             _ => None,
         };
+        // `data: ..., as STOPPED's`: the data is the named kind's, so the header's words for it are that kind's.
+        let data_said = match comment.find(", as ").map(|at| &comment[at + ", as ".len()..]) {
+            Some(rest) if rest.contains("'s") => {
+                let other = &rest[..rest.find("'s").unwrap_or(0)];
+                let other_case = format!("_EVENT_{other}");
+                let found = (!other.is_empty() && other.bytes().all(|b| b.is_ascii_uppercase() || b == b'_'))
+                    .then(|| header.enums.iter().flat_map(|e| e.cases.iter()).find(|(c, _, _)| c.starts_with("LUMA_") && c.ends_with(&other_case)).map(|(_, _, c)| c.clone()))
+                    .flatten();
+                found.unwrap_or_else(|| comment.clone())
+            }
+            _ => comment.clone(),
+        };
         let mut fields = Vec::new();
         for n in names {
             let ty = match n.as_str() {
                 "socket" => handle.cloned().ok_or_else(|| format!("events: {up}'s socket, and the member gives no handle"))?,
-                "data" if comment.contains("UTF-8 text") => STy::Text,
+                "data" if data_said.contains("UTF-8 text") => STy::Text,
                 // A struct of the header (`data, a LumaCaptureCameraFrame (valid during the call)`): the script's copy.
-                "data" => match comment.find("data, a Luma").map(|at| &comment[at + "data, a ".len()..]) {
+                "data" => match data_said.find("data, a Luma").map(|at| &data_said[at + "data, a ".len()..]) {
                     Some(rest) => {
                         let c = &rest[..rest.find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).unwrap_or(rest.len())];
                         own(c).filter(|n| self.structs.contains_key(n)).map(STy::Struct).ok_or_else(|| format!("events: {up}'s data is a {c}, no struct of the service"))?

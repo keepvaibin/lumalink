@@ -188,6 +188,25 @@ impl Gen<'_> {
                 "    if (ev->data == 0 || ev->data_size == 0) return;\n    if ({fill}) {{\n        r->status.some = 1;\n        r->status.value = LUMA_E_MEMORY;\n    }}{copy}\n"
             ));
         }
+        // A picture's take (system.clipboard's take_image): the value is `width << 32 | height`, the take a status
+        // that fills width x height x 4 bytes of RGBA. The sides are checked against the header's most before any
+        // memory is asked for, so a damaged value never sizes a block.
+        let picture = |c: &str| c.contains("value = width << 32 | height");
+        if let (Some(STy::Bytes), Some(take)) = (&data, &take) {
+            let (r, ps) = (&take.c.result, &take.c.params);
+            let said = face.events.get(kind).map(|(_, c)| c.clone()).unwrap_or_default();
+            if r.base == "int32_t" && r.ptrs == 0 && ps.len() == 4 && picture(&said) {
+                let buf = c_text(&ps[2].ty);
+                body.push_str(&format!(
+                    "    const uint64_t w = ev->value >> 32, h = ev->value & 0xffffffffull;\n    if (w == 0 || h == 0 || w > 8192u || h > 8192u) return;\n    const uint64_t want = w * h * 4u;\n    lumart_bytes b = 0;\n    int32_t got = LUMA_E_MEMORY;\n    if (lumart_list_own(&b, &lumart_u8, want, file, line) == 0) {{\n        got = {slot}->{}(luma_rt_self, ev->handle, ({buf})lumart_bytes_p(b), want);\n    }}\n    if (got == LUMA_OK) {{\n        b->len = want;\n        r->data = b;\n        return;\n    }}\n    r->status.some = 1;\n    r->status.value = got;\n    lm_rel_lumart_bytes(&b);\n",
+                    take.name
+                ));
+                self.protos.push(format!("{head};"));
+                self.closures.push_str(&format!("{head} {{\n{body}}}\n"));
+                self.svc_events.insert(key, name.clone());
+                return Some(name);
+            }
+        }
         if let (Some(data), Some(take)) = (data, take) {
             let (r, ps) = (&take.c.result, &take.c.params);
             if !(r.base == "int64_t" && r.ptrs == 0 && ps.len() == 4) {

@@ -1652,6 +1652,86 @@ on start {
     .unwrap();
 }
 
+/// The streams and the picture the docs once listed as S0800 (services/mods.md, services/system.md), against the 2.0
+/// headers (data/svc/c8): watch_mods's FORGOTTEN gives the forgotten mod's id "as STOPPED's", so both kinds hold text
+/// and `mods.Event` has one C type; system.clipboard's take_image is a status that fills width x height x 4 bytes
+/// sized from the event's `width << 32 | height`, with a closure and waited.
+#[test]
+fn watched_mods_and_the_clipboards_picture_are_written() {
+    let dir = format!("{}/tests/data/svc/c8", env!("CARGO_MANIFEST_DIR"));
+    let names = ["luma_services.h", "luma_mods.h", "luma_system.h"];
+    let mut headers = std::collections::BTreeMap::new();
+    for f in names {
+        headers.insert(f.to_string(), std::fs::read_to_string(format!("{dir}/{f}")).unwrap());
+    }
+    let (services, errors) = lumascript::svc::Services::of_sdk(&headers);
+    assert!(errors.is_empty(), "{errors:?}");
+    let text = r#"use svc.mods
+use svc.system.clipboard as cb
+
+var last: text = ""
+var pixels: int = 0
+
+fn heard(e: mods.Event) {
+    match e {
+        mods.Event.Option(value) => log "option {value}"
+        mods.Event.Stopped(data) => { last = data }
+        mods.Event.Forgotten(data) => { last = "forgot {data}" }
+    }
+}
+
+fn pasted(e: cb.ImageEvent) {
+    if e.status == none {
+        pixels = e.data.len()
+        log "{e.value >> 32} x {e.value & 0xFFFFFFFF}"
+    }
+}
+
+task paste() {
+    if let p = wait cb.get_image() {
+        pixels = p.len()
+    }
+}
+
+on start {
+    mods.watch_options(heard)
+    mods.watch_mods(heard)
+    let r = cb.get_image(pasted)
+    start paste()
+    log "{r == none}"
+}
+"#;
+    let (module, d) = lumascript::parse_module(text);
+    assert!(d.is_empty(), "{d:?}");
+    let sources = [Source { path: "main".into(), module }];
+    let mut game = game();
+    game.services = services;
+    lumascript::on_compiler_stack(|| {
+        let checked = check::check(&sources, &[], ModFacts::of_game(&game));
+        let errors: Vec<_> = checked.diags.iter().filter(|(_, d)| !lumascript::diag::is_note(d.code)).collect();
+        assert!(errors.is_empty(), "the checker refuses: {errors:?}");
+        let out = emit::emit("small", &sources, &checked, &game).unwrap_or_else(|d| panic!("{d:?}"));
+        let main = out.files.iter().find(|(p, _)| p == "lum/main.c").map(|(_, c)| c.clone()).unwrap();
+        for want in [
+            "->watch_options(luma_rt_self, (",
+            "->watch_mods(luma_rt_self, (",
+            "->get_image(luma_rt_self, ",
+            "w > 8192u || h > 8192u",
+            "->take_image(luma_rt_self, ev->handle, (uint8_t*)lumart_bytes_p(b), want)",
+        ] {
+            assert!(main.contains(want), "{want} in\n{main}");
+        }
+        // FORGOTTEN's id is text, as STOPPED's: both cases make it with lumart_text_make.
+        assert_eq!(main.matches("lumart_text_make(&r->data, (const char*)(ev->data), ev->data_size, file, line)").count(), 2, "{main}");
+        let mut files = out.files.clone();
+        for f in &names[1..] {
+            files.push((format!("lum/{f}"), headers[*f].clone()));
+        }
+        compiles(&files);
+    })
+    .unwrap();
+}
+
 /// Fixed arrays and another service's struct: `const float scale[3]` takes a vec3, `const LumaDrawVec2
 /// points[3]` and `const float m[6]` a tuple, each passed as an array made in the call; input.inject's `const
 /// LumaInputGame* state` takes input's own `input.Game`. Headers: data/svc/c3.
