@@ -388,6 +388,18 @@ class Sources:
     """What a signature may name: services, LumaKit modules, and the page's own types."""
     prefixes: Dict[str, str]       # call prefix -> service (`microphone` -> `audio.microphone`)
     aliases: Dict[str, str]        # alias -> module path (`hud` -> `kit.hud`, `anim` -> `svc.anim`)
+    # A prefix two services give (`game`: `game` and `save.game`): the services, and each one's functions, so the
+    # function called picks its service (`game.add_galaxy` is `game`'s, `game.get` is `save.game`'s).
+    shared: Dict[str, List[str]] = dataclasses.field(default_factory=dict)
+    functions: Dict[str, Set[str]] = dataclasses.field(default_factory=dict)
+
+    def service_of(self, path: str) -> Optional[str]:
+        """The service a call `prefix.fn` is of; None when no service, or more than one, has it."""
+        prefix, _, fn = path.rpartition(".")
+        if prefix in self.prefixes:
+            return self.prefixes[prefix]
+        having = [svc for svc in self.shared.get(prefix, []) if fn in self.functions.get(svc, set())]
+        return having[0] if len(having) == 1 else None
 
 
 def signature_unit(b: Block, ctx: "PageContext", src: Sources) -> Optional[Unit]:
@@ -419,12 +431,12 @@ def signature_unit(b: Block, ctx: "PageContext", src: Sources) -> Optional[Unit]
             uses.append(f"use {ctx.kit_module} as {alias}")
             shape.waits = shape.path.startswith("pub task ")      # a library's task is waited for
         else:
-            prefix = shape.path.split(".")[0]
-            if prefix not in src.prefixes:
+            service = src.service_of(shape.path)
+            if service is None:
                 return None
             callee = shape.path
             params, result = shape.params, shape.result
-            uses.append(f"use svc.{src.prefixes[prefix]}")
+            uses.append(f"use svc.{service}")
         wanted = " ".join(params) + " " + (result or "")
         uses.extend(implied_uses(wanted, "\n".join(uses), src.aliases).splitlines())
         call = f"{'wait ' if shape.waits else ''}{callee}(" + ", ".join(f"p{i}" for i in range(len(params))) + ")"
@@ -618,19 +630,18 @@ class Compiler:
         files = sorted(p for p in Path(self.kit).rglob("*") if p.is_file())
         return "\n".join([of(Path(self.lumalink))] + [of(p) for p in files])
 
-    def services(self) -> Dict[str, str]:
-        """The call prefix of each service (`microphone` -> `audio.microphone`), from `lumalink services --forms`."""
+    def services(self) -> Tuple[Dict[str, str], Dict[str, List[str]]]:
+        """The call prefix of each service (`microphone` -> `audio.microphone`), from `lumalink services --forms`;
+        and each prefix two or more services give, with those services."""
         cp = self.run("services", "--forms", "--sdk", self.sdk)
-        found: Dict[str, str] = {}
-        clash: Set[str] = set()
+        found: Dict[str, List[str]] = {}
         for line in cp.stdout.splitlines():
             parts = line.split("\t")
             if len(parts) >= 4 and parts[0] == "form":
                 prefix = parts[3].split("(")[0].rsplit(".", 1)[0]
-                if prefix in found and found[prefix] != parts[1]:
-                    clash.add(prefix)
-                found[prefix] = parts[1]
-        return {p: s for p, s in found.items() if p not in clash}
+                if parts[1] not in found.setdefault(prefix, []):
+                    found[prefix].append(parts[1])
+        return ({p: s[0] for p, s in found.items() if len(s) == 1}, {p: s for p, s in found.items() if len(s) > 1})
 
     def functions(self) -> Dict[str, Set[str]]:
         """service -> the names of its functions."""
@@ -1421,8 +1432,8 @@ def main() -> int:
 
     cc = Compiler(args.lumalink, args.names, args.sdk, args.kit, work, args.platform)
     cc.prepare_kit()
-    prefixes = cc.services()
-    src = Sources(prefixes, module_aliases(Path(args.kit), prefixes))
+    prefixes, shared = cc.services()
+    src = Sources(prefixes, module_aliases(Path(args.kit), prefixes), shared, cc.functions())
     blocks, files = extract_blocks(docs)
     pages = len(list(docs.rglob("*.md")))
     results = compile_blocks(blocks, files, cc, src)
