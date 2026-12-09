@@ -576,10 +576,17 @@ pub fn start(found: &Installed, pak: &Path, game_args: &[OsString]) -> Result<Pa
 }
 
 /// A game LumaLink started: whether it has ended. Dropping it leaves the game running.
-pub struct Game(GameProcess);
+pub struct Game {
+    process: GameProcess,
+    /// Where the game names the process it hands over to when it starts itself again (Windows: a new process, written
+    /// as `<id> <creation time>` to `restarted` in its crash folder; elsewhere the same process goes on).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    hand_over: Option<PathBuf>,
+}
 
 enum GameProcess {
     Child(std::process::Child),
+    /// A process held by its handle: one started hidden, or the one a start-again handed over to.
     #[cfg(windows)]
     Hidden(hidden::Process),
 }
@@ -588,17 +595,34 @@ impl Game {
     /// A started process as a game (the tests' stand-in for one).
     #[cfg(test)]
     pub(crate) fn of_child(child: std::process::Child) -> Game {
-        Game(GameProcess::Child(child))
+        Game { process: GameProcess::Child(child), hand_over: None }
     }
 
-    /// It has ended (or cannot be asked any more).
+    /// It has ended (or cannot be asked any more). A game that started itself again goes on in the process it handed
+    /// over to (MODQA-041: a cook of the mods restarts it), so that one is followed: the game ends when it ends.
     pub fn ended(&mut self) -> bool {
-        match &mut self.0 {
-            GameProcess::Child(child) => !matches!(child.try_wait(), Ok(None)),
+        loop {
+            let gone = match &mut self.process {
+                GameProcess::Child(child) => !matches!(child.try_wait(), Ok(None)),
+                #[cfg(windows)]
+                GameProcess::Hidden(process) => process.ended(),
+            };
+            if !gone {
+                return false;
+            }
             #[cfg(windows)]
-            GameProcess::Hidden(process) => process.ended(),
+            if let Some(next) = self.hand_over.as_deref().and_then(hidden::handed_over_to) {
+                self.process = GameProcess::Hidden(next);
+                continue;
+            }
+            return true;
         }
     }
+}
+
+/// The value of the last `option` in `args` (the game takes the last), as a path.
+fn option_value(args: &[OsString], option: &str) -> Option<PathBuf> {
+    args.windows(2).rfind(|pair| pair[0] == option).map(|pair| PathBuf::from(&pair[1]))
 }
 
 /// [`start`], with the game started, to watch it end.
@@ -612,8 +636,19 @@ pub fn start_game(found: &Installed, pak: &Path, game_args: &[OsString]) -> Resu
     if !named("--data") {
         args.extend(["--data".into(), found.data.clone().into_os_string()]);
     }
+    // The crash folder is named (the game's own, `crashes` in its data folder, when the arguments name none): where the
+    // game, on Windows, names the process it hands over to when it starts itself again.
+    let crashes = option_value(game_args, "--crash-dumps").unwrap_or_else(|| {
+        let folder = option_value(game_args, "--data").unwrap_or_else(|| found.data.clone()).join("crashes");
+        args.extend(["--crash-dumps".into(), folder.clone().into_os_string()]);
+        folder
+    });
+    let hand_over = crashes.join("restarted");
+    // One left by an earlier run names a process of that run.
+    let _ = std::fs::remove_file(&hand_over);
     args.extend(game_args.iter().cloned());
-    let game = spawn_like_this(&program, &args).with_context(|| say!("LumaLink.Run.CannotStart", program = program.display()))?;
+    let mut game = spawn_like_this(&program, &args).with_context(|| say!("LumaLink.Run.CannotStart", program = program.display()))?;
+    game.hand_over = Some(hand_over);
     Ok((program, game))
 }
 
@@ -644,9 +679,9 @@ fn folder_args(found: &Installed, game_args: &[OsString]) -> Vec<OsString> {
 fn spawn_like_this(program: &Path, args: &[OsString]) -> std::io::Result<Game> {
     #[cfg(windows)]
     if hidden::started_hidden() {
-        return hidden::spawn(program, args).map(|p| Game(GameProcess::Hidden(p)));
+        return hidden::spawn(program, args).map(|p| Game { process: GameProcess::Hidden(p), hand_over: None });
     }
-    std::process::Command::new(program).args(args).spawn().map(|c| Game(GameProcess::Child(c)))
+    std::process::Command::new(program).args(args).spawn().map(|c| Game { process: GameProcess::Child(c), hand_over: None })
 }
 
 #[cfg(windows)]
@@ -654,10 +689,37 @@ mod hidden {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{
-        CreateProcessW, GetStartupInfoW, WaitForSingleObject, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTUPINFOW,
+        CreateProcessW, GetProcessTimes, GetStartupInfoW, OpenProcess, WaitForSingleObject, PROCESS_INFORMATION,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, STARTF_USESHOWWINDOW, STARTUPINFOW,
     };
+
+    /// A process's creation time, its FILETIME as one number (as the game writes it); none when it can't be read.
+    fn created(process: HANDLE) -> Option<u64> {
+        let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+        let (mut made, mut ended, mut kernel, mut user) = (zero, zero, zero, zero);
+        // SAFETY: a process handle with query rights; the four structures are written.
+        let ok = unsafe { GetProcessTimes(process, &mut made, &mut ended, &mut kernel, &mut user) };
+        (ok != 0).then(|| (u64::from(made.dwHighDateTime) << 32) | u64::from(made.dwLowDateTime))
+    }
+
+    /// The process the game handed over to when it started itself again: `file` (`<id> <creation time>`, the host's
+    /// `restarted`) read and removed, and the process opened when it is still that one (an id the system gave again
+    /// to another process has another creation time). None when there is no such file or process.
+    pub fn handed_over_to(file: &Path) -> Option<Process> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let _ = std::fs::remove_file(file);
+        let mut words = text.split_whitespace();
+        let (id, when) = (words.next()?.parse::<u32>().ok()?, words.next()?.parse::<u64>().ok()?);
+        // SAFETY: OpenProcess returns a handle or null; the handle is owned by the Process made from it.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
+        if handle.is_null() {
+            return None;
+        }
+        let process = Process(handle);
+        (created(handle) == Some(when)).then_some(process)
+    }
 
     /// A game started hidden, held to see it end; the handle closes with it.
     pub struct Process(HANDLE);
@@ -746,6 +808,30 @@ mod hidden {
             let mut out = Vec::new();
             super::quote(&arg.encode_utf16().collect::<Vec<u16>>(), &mut out);
             String::from_utf16(&out).unwrap()
+        }
+
+        #[test]
+        fn the_process_a_game_handed_over_to_is_followed() {
+            use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("restarted");
+            // SAFETY: the pseudo handle of this process.
+            let (id, when) = unsafe { (GetCurrentProcessId(), super::created(GetCurrentProcess()).unwrap()) };
+            // A game that ended after it handed over to this (running) process: followed, so not ended.
+            let child = std::process::Command::new("cmd").args(["/d", "/c", "exit"]).spawn().unwrap();
+            let mut game = crate::jobs::Game { process: crate::jobs::GameProcess::Child(child), hand_over: Some(file.clone()) };
+            std::fs::write(&file, format!("{id} {when}\n")).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!game.ended(), "the game goes on in the process it handed over to");
+            assert!(!file.exists(), "the record is taken once");
+            // The same id with another creation time is another process: not followed.
+            std::fs::write(&file, format!("{id} {}\n", when + 1)).unwrap();
+            assert!(super::handed_over_to(&file).is_none());
+            // No record: a game that ended has ended.
+            let child = std::process::Command::new("cmd").args(["/d", "/c", "exit"]).spawn().unwrap();
+            let mut game = crate::jobs::Game { process: crate::jobs::GameProcess::Child(child), hand_over: Some(file.clone()) };
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(game.ended());
         }
 
         #[test]
