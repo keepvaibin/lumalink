@@ -2,7 +2,7 @@
 
 Written by `tools/doc_check/check_mod_docs.py`. Paths are relative to `docs/modding`. A line is the line in the page, so `path:line` can be opened as it is.
 
-Docs read at commit dee1dc0b9.
+Docs read at commit e0d25fbdb.
 
 ## Summary
 
@@ -200,4 +200,4 @@ Blocks whose only errors are about something the sample leaves to its mod or to 
 None.
 
 
-Runtime 58 s, 26 builds.
+Runtime 68 s, 27 builds.
