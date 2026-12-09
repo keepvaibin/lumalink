@@ -188,6 +188,61 @@ impl Plan {
         }
     }
 
+    /// A language folder's file the player's disc does not have (a US mod's `UsEnglish/...` on a PAL disc) is used
+    /// where the disc keeps that language (`EuEnglish/...`), else, when the mod gives none of the disc's languages that
+    /// file, for the disc's first language that has it (`JpJapanese/...` on a Japanese disc), each with a note.
+    /// `in_game` says by lower-case path without the leading slash.
+    fn language_fallback(&mut self, in_game: &dyn Fn(&str) -> bool) {
+        let mut said = Vec::new();
+        Self::fallback_in(&mut self.files, in_game, &mut said);
+        for layer in &mut self.layers {
+            Self::fallback_in(&mut layer.files, in_game, &mut said);
+        }
+        for note in said {
+            self.note(Level::Info, note);
+        }
+    }
+
+    fn fallback_in(files: &mut BTreeMap<String, PlannedFile>, in_game: &dyn Fn(&str) -> bool, said: &mut Vec<String>) {
+        const SAME: [(&str, &str); 3] = [("UsEnglish", "EuEnglish"), ("UsFrench", "EuFrench"), ("UsSpanish", "EuSpanish")];
+        let split = |disc: &str| -> Option<(&'static str, String)> {
+            let body = disc.trim_start_matches('/');
+            let (first, rest) = body.split_once('/')?;
+            let folder = crate::layout::LANGUAGE_FOLDERS.iter().find(|f| f.eq_ignore_ascii_case(first))?;
+            Some((folder, rest.to_string()))
+        };
+        let lower = |folder: &str, rest: &str| format!("{folder}/{rest}").to_ascii_lowercase();
+        // English first, so an English file wins a place over another language's.
+        let mut missing: Vec<(String, &'static str, String)> = files
+            .iter()
+            .filter_map(|(key, f)| split(&f.disc).map(|(folder, rest)| (key.clone(), folder, rest)))
+            .filter(|(_, folder, rest)| !in_game(&lower(folder, rest)))
+            .collect();
+        missing.sort_by_key(|(_, folder, _)| (!folder.ends_with("English"), crate::layout::LANGUAGE_FOLDERS.iter().position(|f| f == folder)));
+        for (key, folder, rest) in missing {
+            let gives = |files: &BTreeMap<String, PlannedFile>, to: &str| files.contains_key(&format!("/{}", nebula_import::cook::store::store_path(&format!("{to}/{rest}")).to_ascii_lowercase()));
+            let same = SAME.iter().find_map(|(a, b)| if *a == folder { Some(*b) } else if *b == folder { Some(*a) } else { None });
+            let to = match same.filter(|to| in_game(&lower(to, &rest))) {
+                Some(to) if !gives(files, to) => Some((to, true)),
+                Some(_) => None,
+                None => {
+                    let theirs: Vec<&str> = crate::layout::LANGUAGE_FOLDERS.iter().copied().filter(|l| in_game(&lower(l, &rest))).collect();
+                    (!theirs.iter().any(|l| gives(files, l))).then(|| theirs.first().map(|l| (*l, false))).flatten()
+                }
+            };
+            let Some((to, same_language)) = to else { continue };
+            let Some(mut file) = files.remove(&key) else { continue };
+            let from = file.disc.clone();
+            file.disc = format!("/{to}/{rest}");
+            said.push(if same_language {
+                say!("LumaLink.Plan.LanguageSame", path = from, to = file.disc)
+            } else {
+                say!("LumaLink.Plan.LanguageOther", path = from, to = file.disc)
+            });
+            files.insert(format!("/{}", nebula_import::cook::store::store_path(file.disc.trim_start_matches('/')).to_ascii_lowercase()), file);
+        }
+    }
+
     pub fn blocked(&self) -> bool {
         self.notes.iter().any(|n| n.level == Level::Blocked)
     }
@@ -1182,6 +1237,13 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
             }
         }
     }
+    // Language folders the player's disc does not have: the same language of the disc's region, else its own.
+    if let Some(store) = store {
+        use luma_validate::Store as _;
+        if let Ok(pak) = nebula_import::store_view::PakStore::open(&store.path) {
+            builder.plan.language_fallback(&|path| pak.path(path).is_some());
+        }
+    }
     // The game's own sizes: the import's record, else the disc named with --base. Without either an empty file
     // stays, and the package says it is empty.
     if let Ok(original) = crate::source::original_files() {
@@ -1348,6 +1410,43 @@ mod tests {
         let left: Vec<_> = plan.files.values().map(|f| f.disc.as_str()).collect();
         assert_eq!(left, ["/AudioRes/Waves/b.aw", "/AudioRes/Waves/c.aw"]);
         assert!(plan.notes.iter().any(|n| n.level == Level::Info && n.text.starts_with("/AudioRes/Waves/a.aw: empty")), "{:?}", plan.notes);
+    }
+
+    /// A US mod's text on a PAL disc goes where PAL keeps English; on a Japanese disc, where it keeps Japanese, unless
+    /// the mod gives that itself. A file the disc has stays.
+    #[test]
+    fn language_folders_fall_back_to_the_discs_own() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "m.arc", "x");
+        let host = dir.path().join("m.arc");
+        let pal = |p: &str| ["euenglish/messagedata/message.arc", "eugerman/messagedata/message.arc", "stagedata/a.arc"].contains(&p);
+        let mut plan = Plan::default();
+        plan.set("/UsEnglish/MessageData/Message.arc", &host);
+        plan.set("/UsFrench/MessageData/Message.arc", &host);
+        plan.set("/EuFrench/MessageData/Message.arc", &host);
+        plan.set("/StageData/a.arc", &host);
+        plan.language_fallback(&pal);
+        let mut discs: Vec<_> = plan.files.values().map(|f| f.disc.as_str()).collect();
+        discs.sort();
+        // UsFrench's counterpart is the mod's own EuFrench, which stays as the mod gives it (and is lost on this disc,
+        // which has no French).
+        assert_eq!(discs, ["/EuEnglish/MessageData/Message.arc", "/EuFrench/MessageData/Message.arc", "/StageData/a.arc", "/UsFrench/MessageData/Message.arc"]);
+        assert!(plan.notes.iter().any(|n| n.text == say!("LumaLink.Plan.LanguageSame", path = "/UsEnglish/MessageData/Message.arc", to = "/EuEnglish/MessageData/Message.arc")), "{:?}", plan.notes);
+        let jp = |p: &str| p == "jpjapanese/messagedata/message.arc";
+        let mut plan = Plan::default();
+        plan.set("/UsSpanish/MessageData/Message.arc", &host);
+        plan.set("/UsEnglish/MessageData/Message.arc", &host);
+        plan.language_fallback(&jp);
+        let mut discs: Vec<_> = plan.files.values().map(|f| f.disc.as_str()).collect();
+        discs.sort();
+        assert_eq!(discs, ["/JpJapanese/MessageData/Message.arc", "/UsSpanish/MessageData/Message.arc"], "English wins the one place");
+        assert!(plan.notes.iter().any(|n| n.text == say!("LumaLink.Plan.LanguageOther", path = "/UsEnglish/MessageData/Message.arc", to = "/JpJapanese/MessageData/Message.arc")), "{:?}", plan.notes);
+        // The mod gives Japanese itself: nothing moves.
+        let mut plan = Plan::default();
+        plan.set("/UsEnglish/MessageData/Message.arc", &host);
+        plan.set("/JpJapanese/MessageData/Message.arc", &host);
+        plan.language_fallback(&jp);
+        assert!(plan.files.values().any(|f| f.disc == "/UsEnglish/MessageData/Message.arc") && plan.notes.is_empty(), "{:?}", plan.notes);
     }
 
     #[test]
