@@ -197,10 +197,11 @@ FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)")
 
 # The comment on the line before a fence (the docs' convention, also read by tools/modding/samples_check.py):
 #   <!-- sample: S0075 -->                 the block shows that mistake (`S0075, S0076` for more than one code)
-#   <!-- sample file: source/grow.c -->    the block is that file of its page's sample mod
+#   <!-- sample file: source/grow.c -->    the block is that file of its page's sample mod (`luma.json` too: the
+#                                          page's manifest, in place of the batch's, so its options and needs hold)
 # (`<!-- sample: examples/<path> -->` says the block is a file of a worked example: no mark of ours.)
 EXPECT_MARK = re.compile(r"^<!--\s*sample:\s*(S\d{4}(?:\s*,\s*S\d{4})*)\s*-->$")
-FILE_MARK = re.compile(r"^<!--\s*sample file:\s*(source/[A-Za-z0-9_./-]+)\s*-->$")
+FILE_MARK = re.compile(r"^<!--\s*sample file:\s*(source/[A-Za-z0-9_./-]+|luma\.json)\s*-->$")
 
 
 def extract_blocks(docs: Path) -> Tuple[List[Block], List[SampleFile]]:
