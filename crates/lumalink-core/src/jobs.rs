@@ -93,13 +93,23 @@ pub fn mod_folder(folder: &Path, checked: &Path) -> Result<Vec<luma_validate::In
 /// nowhere is left out, and the validator says it is not checked.
 fn needed_mods(mod_path: &Path, inputs: &Inputs) -> Vec<luma_validate::Installed> {
     let manifest = if mod_path.is_dir() { std::fs::read(mod_path.join("luma.json")).ok() } else { crate::luma_file::read_entry(mod_path, "luma.json").ok() };
-    let Some(json) = manifest.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return Vec::new() };
-    let ids: Vec<String> = json.get("needs").and_then(|n| n.as_array()).into_iter().flatten().filter_map(|n| n.get("id")?.as_str().map(str::to_string)).collect();
+    found_mods(mod_path, &manifest.map(|b| needs_of(&b)).unwrap_or_default(), inputs)
+}
+
+/// The ids a luma.json's `needs` name; none when it does not read.
+pub(crate) fn needs_of(manifest: &[u8]) -> Vec<String> {
+    let Ok(json) = serde_json::from_slice::<serde_json::Value>(manifest) else { return Vec::new() };
+    json.get("needs").and_then(|n| n.as_array()).into_iter().flatten().filter_map(|n| n.get("id")?.as_str().map(str::to_string)).collect()
+}
+
+/// The mods of `ids`, each found where the build of the mod at `mod_path` finds it, as the validator takes the other
+/// installed mods. One found nowhere is left out.
+pub(crate) fn found_mods(mod_path: &Path, ids: &[String], inputs: &Inputs) -> Vec<luma_validate::Installed> {
     let shipped = inputs.names.as_ref().map(|n| n.join("mods")).filter(|p| p.is_dir());
     let places = crate::build::Places { mods: None, no_installed: inputs.no_installed, shipped: shipped.as_deref() };
     let mut out = Vec::new();
     for id in ids {
-        let Some(folder) = crate::build::needed_folder(mod_path, &id, places) else { continue };
+        let Some(folder) = crate::build::needed_folder(mod_path, id, places) else { continue };
         let report = luma_validate::validate(&luma_validate::Input { source: luma_validate::Source::Folder(&folder), game: None, installed: &[], platforms: &[], options: None, position: None });
         if let Some(a) = report.about {
             let file = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

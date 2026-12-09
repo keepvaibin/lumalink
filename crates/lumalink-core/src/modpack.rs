@@ -154,7 +154,39 @@ pub fn check(path: &Path, inputs: &Inputs) -> Result<PackReport> {
     } else {
         bail!(say!("LumaLink.NotFolderOrFile", path = path.display()));
     };
-    Ok(validate_pack(&PackInput { source, game: Some(&game), installed: &[], platforms: checked.platforms() }))
+    let installed = match &inputs.mods {
+        Some(folder) => crate::jobs::mod_folder(folder, path)?,
+        None => crate::jobs::found_mods(path, &members_needs(path)?, inputs),
+    };
+    Ok(validate_pack(&PackInput { source, game: Some(&game), installed: &installed, platforms: checked.platforms() }))
+}
+
+/// The ids the members of the modpack at `path` (a folder or a `.lumas`) name in their `needs`, each once. The pack
+/// check finds a need among the members first; the rest are looked for as a mod's build looks for them.
+fn members_needs(path: &Path) -> Result<Vec<String>> {
+    let read = |name: &str| -> Result<Vec<u8>> { if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { luma_file::read_entry(path, name) } };
+    let Ok(pack) = read(PACK_JSON) else { return Ok(Vec::new()) };
+    let Ok(pack) = serde_json::from_slice::<Value>(&pack) else { return Ok(Vec::new()) };
+    let files: Vec<String> = pack.get("mods").and_then(Value::as_array).into_iter().flatten().filter_map(|m| m.get("file")?.as_str().map(str::to_string)).collect();
+    let staged = tempfile::tempdir()?;
+    let mut ids = BTreeSet::new();
+    for (k, file) in files.iter().enumerate() {
+        let member = if path.is_dir() {
+            match member_path(path, file) {
+                Some(p) => p,
+                None => continue,
+            }
+        } else {
+            let Ok(bytes) = luma_file::read_entry(path, file) else { continue };
+            let p = staged.path().join(format!("{k}.luma"));
+            std::fs::write(&p, bytes)?;
+            p
+        };
+        if let Ok(manifest) = luma_file::read_entry(&member, "luma.json") {
+            ids.extend(crate::jobs::needs_of(&manifest));
+        }
+    }
+    Ok(ids.into_iter().collect())
 }
 
 /// The report's lines, as `check` prints a mod's.
@@ -616,6 +648,26 @@ mod tests {
     }
 
     /// A pack the check refuses is not written: a stray file under mods/ (L901), an id twice (L912).
+    #[test]
+    fn the_members_needs_are_read_from_a_folder_and_from_its_lumas() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = pack_folder(dir.path());
+        let needing = dir.path().join("src-second.mod/luma.json");
+        let mut manifest: Value = serde_json::from_slice(&std::fs::read(&needing).unwrap()).unwrap();
+        manifest["needs"] = serde_json::json!([{ "id": "lumakit", "version": ">=1.0.0" }, { "id": "first.mod", "version": ">=1.0.0" }]);
+        std::fs::write(&needing, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        let files = luma_file::folder_files(&dir.path().join("src-second.mod")).unwrap();
+        std::fs::remove_file(folder.join("mods/second.luma")).unwrap();
+        luma_file::write(&files, &folder.join("mods/second.luma")).unwrap();
+        assert_eq!(members_needs(&folder).unwrap(), ["first.mod", "lumakit"]);
+        let staged = dir.path().join("pack.json");
+        std::fs::write(&staged, text(&filled(&folder).unwrap())).unwrap();
+        let lumas = dir.path().join("my.lumas");
+        luma_file::write(&pack_files(&folder, &staged).unwrap(), &lumas).unwrap();
+        assert_eq!(members_needs(&lumas).unwrap(), ["first.mod", "lumakit"], "the same read from the written pack");
+        assert!(members_needs(dir.path()).unwrap().is_empty(), "no pack.json, no needs");
+    }
+
     #[test]
     fn a_refused_modpack_is_not_written() {
         let dir = tempfile::tempdir().unwrap();
