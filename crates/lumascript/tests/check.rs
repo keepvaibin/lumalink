@@ -36,7 +36,7 @@ fn said(modules: &[Source], libraries: &[Library], needs: &[&str], options: &[Op
     let game = game();
     let needs: Vec<String> = needs.iter().map(|s| s.to_string()).collect();
     let c_headers: Vec<String> = c_headers.iter().map(|s| s.to_string()).collect();
-    let facts = ModFacts { needs: &needs, options, c_headers: &c_headers, game: &game, content: None };
+    let facts = ModFacts { needs: &needs, options, c_headers: &c_headers, game: &game, content: None, permissions: None };
     let checked = check::check(modules, libraries, facts);
     checked
         .diags

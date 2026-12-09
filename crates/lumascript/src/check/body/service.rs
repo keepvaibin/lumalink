@@ -344,6 +344,16 @@ impl<'w, 'a> Walk<'w, 'a> {
             }
             return self.no_name_in(name.at, &name.name, service);
         };
+        if let (Some((permission, outside_dev)), Some(asked)) = (&f.permission, self.c.facts.permissions) {
+            if !asked.contains(permission) {
+                let when = if *outside_dev { "Script.Why.PermissionOutsideDev" } else { "Script.Why.PermissionAlways" };
+                let d = Diagnostic::new(code::PERMISSION_NOT_ASKED, name.at)
+                    .with("call", Arg::Text(callee.clone()))
+                    .with("permission", Arg::Text(permission.clone()))
+                    .with("when", Arg::Phrase(when));
+                self.say(d);
+            }
+        }
         let (params, gives) = match &f.shape {
             Shape::Callable { params, gives } => (params, gives),
             Shape::SetBy(what) => {

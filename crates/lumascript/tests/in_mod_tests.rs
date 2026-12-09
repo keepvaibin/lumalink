@@ -218,6 +218,49 @@ fn lumakit_names_the_mod_in_a_panels_action_keys() {
     assert!(lines.iter().any(|l| l == "fact tests {\"kind\": \"plain\", \"count\": 2, \"passed\": 2}"), "{lines:#?}");
 }
 
+/// MODQA-024: a call whose function needs a permission (its header comment names one the header defines) that luma.json
+/// does not ask for is a note, S0164, with when the game refuses it; asked for, or outside a mod's build, nothing.
+#[test]
+fn a_call_that_needs_a_permission_luma_json_lacks_is_noted() {
+    if common::sdk().is_none() {
+        eprintln!("not run: LUMA_SDK is not set");
+        return;
+    }
+    let text = "use svc.inspect\n\non start {\n    inspect.set_grand_stars(3)\n    inspect.stage_reload()\n}\n";
+    let notes = |permissions: Option<&[String]>| -> Vec<(u16, Vec<String>)> {
+        let (module, diags) = lumascript::parse_module(text);
+        assert!(diags.is_empty(), "{diags:?}");
+        let sources = [Source { path: "main".into(), module }, check::std_source()];
+        let game = game();
+        lumascript::on_compiler_stack(|| {
+            let checked = check::check(&sources, &[], ModFacts { permissions, ..ModFacts::of_game(&game) });
+            checked
+                .diags
+                .iter()
+                .map(|(_, d)| {
+                    let args = d.args.iter().map(|(_, a)| match a {
+                        lumascript::diag::Arg::Text(t) => t.clone(),
+                        lumascript::diag::Arg::Phrase(p) => p.to_string(),
+                        lumascript::diag::Arg::Phrased(p, _) => p.to_string(),
+                    });
+                    (d.code, args.collect())
+                })
+                .collect()
+        })
+        .unwrap()
+    };
+    let none: Vec<String> = vec!["net.local".into()];
+    assert_eq!(
+        notes(Some(&none)),
+        vec![(lumascript::diag::code::PERMISSION_NOT_ASKED, vec!["inspect.set_grand_stars".to_string(), "inspect.progress".into(), "Script.Why.PermissionOutsideDev".into()])],
+        "only the call that needs it"
+    );
+    assert!(lumascript::diag::is_note(lumascript::diag::code::PERMISSION_NOT_ASKED), "the build goes on");
+    let asked: Vec<String> = vec!["inspect.progress".into()];
+    assert_eq!(notes(Some(&asked)), vec![]);
+    assert_eq!(notes(None), vec![], "outside a mod's build nothing is said");
+}
+
 /// A plain test that reaches the game stops there, the name said; so does one that reaches a service. An option is
 /// its default as the runner gives it.
 #[test]

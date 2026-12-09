@@ -220,6 +220,7 @@ struct Manifest {
     version: String,
     needs: Vec<String>,
     options: Vec<OptionSpec>,
+    permissions: Vec<String>,
 }
 
 fn manifest(folder: &Path) -> Result<Manifest, BuildError> {
@@ -247,7 +248,13 @@ fn manifest(folder: &Path) -> Result<Manifest, BuildError> {
     // luma-format: `options` is a list of {key, kind, default, ...}; `option` declarations are checked against it.
     // An entry check refuses (no key, a kind of no five) is left out here: check says what is wrong with it.
     let options = json.get("options").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(option_spec).collect()).unwrap_or_default();
-    Ok(Manifest { id, version, needs, options })
+    // luma-format: `permissions` is a list of {name, why, ...}: the names, for the calls that need one (S0164).
+    let permissions = json
+        .get("permissions")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|p| p.get("name").and_then(|n| n.as_str()).map(str::to_string)).collect())
+        .unwrap_or_default();
+    Ok(Manifest { id, version, needs, options, permissions })
 }
 
 /// A mod id as luma-format has it (docs/modding/format/luma.md, section 4; the validator's L206): 3 to 64 characters,
@@ -695,6 +702,8 @@ pub struct CheckInputs {
     pub version: String,
     pub needs: Vec<String>,
     pub options: Vec<OptionSpec>,
+    /// The permissions luma.json asks for; None when it can't be read (nothing is said of calls that need one).
+    pub permissions: Option<Vec<String>>,
     pub headers: Vec<String>,
     pub content: ContentNames,
     pub interfaces: Vec<Interface>,
@@ -704,7 +713,8 @@ impl CheckInputs {
     /// The inputs of the mod in `folder`, its needed mods found by [`needed_folder`] in `places`. Err: luma.json cannot
     /// be read or has no id, or a file cannot be read.
     pub fn read(folder: &Path, places: Places<'_>) -> Result<CheckInputs, BuildError> {
-        let Manifest { id, version, needs, options } = manifest(folder)?;
+        let Manifest { id, version, needs, options, permissions } = manifest(folder)?;
+        let permissions = Some(permissions);
         let headers = c_sources(folder)?.headers;
         let mut interfaces = Vec::new();
         for need in &needs {
@@ -714,7 +724,7 @@ impl CheckInputs {
             }
         }
         let content = content_names(folder, &needs, places);
-        Ok(CheckInputs { id, version, needs, options, headers, content, interfaces })
+        Ok(CheckInputs { id, version, needs, options, permissions, headers, content, interfaces })
     }
 
     /// The needed mods' interfaces as the checker's libraries; each one refused is said by `<id>.lumi` (with
@@ -746,7 +756,14 @@ impl CheckInputs {
 
     /// The checker's facts over these inputs and `game`.
     pub fn facts<'a>(&'a self, game: &'a Game) -> ModFacts<'a> {
-        ModFacts { c_headers: &self.headers, needs: &self.needs, options: &self.options, content: Some(&self.content), ..ModFacts::of_game(game) }
+        ModFacts {
+            c_headers: &self.headers,
+            needs: &self.needs,
+            options: &self.options,
+            content: Some(&self.content),
+            permissions: self.permissions.as_deref(),
+            ..ModFacts::of_game(game)
+        }
     }
 }
 

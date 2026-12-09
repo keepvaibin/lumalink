@@ -1101,6 +1101,19 @@ pub struct SFn {
     /// The minor version that added it: its comment's leading `1.<minor>.`, else 0 (the table's first members). A
     /// table only grows at its end, so a mod that calls it asks the service at this minor at least ([`since_of`]).
     pub since: u32,
+    /// The permission the call needs that the service as a whole does not: its comment's `the permission "<name>"`, a
+    /// name the header defines (`#define LUMA_<..>_PERMISSION "<name>"`), and whether only outside Dev Mode
+    /// (inspect.set_grand_stars: "outside Dev Mode without the permission "inspect.progress""). None for most.
+    pub permission: Option<(String, bool)>,
+}
+
+/// The permission a function's comment names (`the permission "<name>"`), when the header defines that name as one, and
+/// whether the comment says it holds only outside Dev Mode.
+fn permission_in(comment: &str, header: &Header) -> Option<(String, bool)> {
+    let at = comment.find("the permission \"")? + "the permission \"".len();
+    let name = &comment[at..at + comment[at..].find('"')?];
+    let defined = header.texts.iter().any(|(k, v)| k.starts_with("LUMA_") && k.ends_with("_PERMISSION") && v == name);
+    defined.then(|| (name.to_string(), comment.contains("outside Dev Mode")))
 }
 
 /// One catalogued service's LumaScript face.
@@ -1805,7 +1818,8 @@ impl Face {
             members.push(FnPtr { comment: member_comment(header, table, i, 4), ..f.clone() });
         }
         for f in &members {
-            let made = face.make_fn(f, &named, &known, &members);
+            let mut made = face.make_fn(f, &named, &known, &members);
+            made.permission = permission_in(&f.comment, header).filter(|(p, _)| face.permission.as_ref() != Some(p));
             face.functions.push(made);
         }
         face.read_streams(header, service, &own);
@@ -2102,6 +2116,7 @@ impl Face {
             comment: f.comment.clone(),
             c: f.clone(),
             since: since_of(&f.comment),
+            permission: None,
         };
         let not = |why: String| Shape::NotCallable(Unfit::Form(why));
         let unfit = |param: &str, why: ParamWhy, c_type: String| Shape::NotCallable(Unfit::Param { param: param.to_string(), why, c_type });

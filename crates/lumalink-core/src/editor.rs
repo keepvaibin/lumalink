@@ -189,6 +189,7 @@ fn inputs(root: &Path, places: crate::build::Places<'_>) -> crate::build::CheckI
         version: String::new(),
         needs: Vec::new(),
         options: Vec::new(),
+        permissions: None,
         headers: crate::build::c_sources(root).map(|c| c.headers).unwrap_or_default(),
         content: crate::build::content_names(root, &[], places),
         interfaces: Vec::new(),

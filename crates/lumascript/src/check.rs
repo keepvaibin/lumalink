@@ -122,12 +122,15 @@ pub struct ModFacts<'a> {
     /// The content a content literal may name (docs/modding/language/language.md, section 10); None outside a mod's build (a check of loose modules),
     /// and then content literals are not checked.
     pub content: Option<&'a ContentNames>,
+    /// The permissions luma.json asks for (their names); None outside a mod's build, and then calls that need one are
+    /// not checked.
+    pub permissions: Option<&'a [String]>,
 }
 
 impl<'a> ModFacts<'a> {
     /// Facts with no needs, options, C headers or content: a module checked against the game alone.
     pub fn of_game(game: &'a Game) -> ModFacts<'a> {
-        ModFacts { needs: &[], options: &[], c_headers: &[], game, content: None }
+        ModFacts { needs: &[], options: &[], c_headers: &[], game, content: None, permissions: None }
     }
 }
 

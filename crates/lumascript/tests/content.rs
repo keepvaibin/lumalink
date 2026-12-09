@@ -34,7 +34,7 @@ fn said_with(text: &str, names: Option<&ContentNames>) -> Said {
     assert!(diags.is_empty(), "does not parse: {diags:?}");
     let game = Game::new(HashMap::new(), None);
     let options = [OptionSpec { key: "port".into(), kind: OptionKind::Number { whole: true } }];
-    let facts = ModFacts { needs: &[], options: &options, c_headers: &[], game: &game, content: names };
+    let facts = ModFacts { needs: &[], options: &options, c_headers: &[], game: &game, content: names, permissions: None };
     let checked = check::check(&[Source { path: "main".into(), module }], &[], facts);
     checked
         .diags

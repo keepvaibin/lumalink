@@ -369,6 +369,9 @@ pub mod code {
     /// purpose is an `extern c fn`'s.
     pub const FIELD_TAKES_SOME: u16 = 163;
     /// The back end does not write `{what}` yet; the build stops here rather than guess.
+    /// `{call}` needs the permission `{permission}` and luma.json does not ask for it: `{when}` (a note; the game refuses
+    /// the call, outside Dev Mode when the function's comment says so).
+    pub const PERMISSION_NOT_ASKED: u16 = 164;
     pub const BACKEND_NOT_YET: u16 = 800;
 
     /// Every build-time code this crate gives, for the text table's check.
@@ -532,11 +535,12 @@ pub mod code {
         TASK_VAR_PARAM,
         OPTIONAL_NOT_GAME_CALL,
         FIELD_TAKES_SOME,
+        PERMISSION_NOT_ASKED,
         BACKEND_NOT_YET,
     ];
 
     /// The codes that are notes: the build goes on (docs/modding/language/language.md, section 9.1).
-    pub const NOTES: &[u16] = &[NOT_DESCRIBED, NAME_HIDES_GAME, PENDING_DROPPED];
+    pub const NOTES: &[u16] = &[NOT_DESCRIBED, NAME_HIDES_GAME, PENDING_DROPPED, PERMISSION_NOT_ASKED];
 }
 
 /// The values a code's message is given, by name: its row fills exactly these.
@@ -547,6 +551,7 @@ pub fn args_of(code: u16) -> &'static [&'static str] {
             &["found"]
         }
         code::TOO_DEEP => &["limit"],
+        code::PERMISSION_NOT_ASKED => &["call", "permission", "when"],
         code::NAME_TWICE => &["name", "line"],
         code::MODULE_CYCLE | code::VALUE_CYCLE => &["chain"],
         code::NOT_NEEDED => &["found", "need"],
@@ -683,6 +688,8 @@ pub const PHRASES: &[&str] = &[
     "Script.Why.SvcTake",
     "Script.Why.SvcForm",
     "Script.Why.SvcNative",
+    "Script.Why.PermissionOutsideDev",
+    "Script.Why.PermissionAlways",
     "Script.Why.MatrixRows",
     "Script.Why.ClassByValue",
     "Script.Why.OwnsMemory",
