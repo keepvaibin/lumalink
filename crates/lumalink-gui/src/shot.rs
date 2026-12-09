@@ -1,7 +1,7 @@
 //! Debug builds only: the window takes a picture of itself, for checking its layout at a size. LUMALINK_SHOT is the
 //! .bmp to write; LUMALINK_SHOT_SIZE the window's size in points (`1024x700`); LUMALINK_SHOT_OPEN the tile to open
 //! (its number from 0); LUMALINK_SHOT_VIEW `settings` or `languages`; LUMALINK_SHOT_CHECK runs Check on the open tile first;
-//! LUMALINK_SHOT_ADD opens the Add mods choices.
+//! LUMALINK_SHOT_ADD opens the Add mods choices; LUMALINK_SHOT_NEW opens the New mod form with that template chosen.
 //! The window closes once the picture is written.
 
 use super::*;
@@ -38,6 +38,10 @@ impl Shot {
                 _ => {}
             }
             app.add_menu = std::env::var_os("LUMALINK_SHOT_ADD").is_some();
+            if let Ok(template) = std::env::var("LUMALINK_SHOT_NEW") {
+                let chosen = lumalink_core::templates::NAMES.into_iter().find(|n| *n == template);
+                app.new_form = Some(NewForm { name: "Moon panel".into(), template: chosen, ..NewForm::default() });
+            }
         }
         if self.frames == 3 && std::env::var_os("LUMALINK_SHOT_CHECK").is_some() {
             if let Some(id) = app.chosen {

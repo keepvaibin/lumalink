@@ -1192,31 +1192,45 @@ impl App {
         let mut close = false;
         let mut made = None;
         let modal = egui::Modal::new(Id::new("new")).frame(chrome::card().inner_margin(26.0)).backdrop_color(Color32::from_black_alpha(70)).show(ctx, |ui| {
-            ui.set_width(460.0);
+            // 460 points, narrower in a window too narrow for it with the card's margins.
+            ui.set_width((ctx.screen_rect().width() - 76.0).clamp(300.0, 460.0));
             ui.label(RichText::new(say!("LumaLink.Window.New")).font(chrome::bold(22.0)).color(INK));
             ui.add_space(14.0);
-            for (row, value) in [("LumaLink.Window.Name", &mut form.name), ("LumaLink.Window.Summary", &mut form.summary), ("LumaLink.Window.Authors", &mut form.authors), ("LumaLink.Window.Id", &mut form.id)] {
-                ui.add_space(6.0);
-                ui.label(RichText::new(text::say(row, &[])).size(14.0).color(SOFT));
-                ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(12, 8)));
-            }
-            ui.add_space(12.0);
-            // Where it goes: a folder chosen, the mod's own folder made in it under the mod's name.
             let name = if form.name.trim().is_empty() { say!("LumaLink.Window.NewName") } else { form.name.trim().to_string() };
-            ui.horizontal(|ui| {
-                if ui.button(say!("LumaLink.Window.ChoosePlace")).clicked() {
-                    if let Some(place) = rfd::FileDialog::new().set_title(say!("LumaLink.Window.ChoosePlace")).pick_folder() {
-                        form.place = Some(place);
-                    }
+            // The fields scroll when the window is too short for them; the title and the buttons stay in sight.
+            let room = (ctx.screen_rect().height() - 210.0).max(120.0);
+            egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                for (row, value) in [("LumaLink.Window.Name", &mut form.name), ("LumaLink.Window.Summary", &mut form.summary), ("LumaLink.Window.Authors", &mut form.authors), ("LumaLink.Window.Id", &mut form.id)] {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(text::say(row, &[])).size(14.0).color(SOFT));
+                    ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(12, 8)));
                 }
-                if let Some(place) = &form.place {
-                    let shown = chrome::fitted_tail(ui.painter(), &free_folder(place, &name).display().to_string(), chrome::body(13.0), SOFT, ui.available_width());
-                    ui.add(Label::new(shown));
+                ui.add_space(6.0);
+                ui.label(RichText::new(say!("LumaLink.Window.Template")).size(14.0).color(SOFT));
+                let chosen = form.template.unwrap_or(lumalink_core::templates::DEFAULT);
+                egui::ComboBox::from_id_salt("template").width(ui.available_width()).selected_text(template_label(chosen)).show_ui(ui, |ui| {
+                    for name in lumalink_core::templates::NAMES {
+                        ui.selectable_value(&mut form.template, Some(name), template_label(name)).on_hover_text(lumalink_core::templates::about(name));
+                    }
+                });
+                ui.label(RichText::new(lumalink_core::templates::about(chosen)).size(13.0).color(SOFT));
+                ui.add_space(12.0);
+                // Where it goes: a folder chosen, the mod's own folder made in it under the mod's name.
+                ui.horizontal(|ui| {
+                    if ui.button(say!("LumaLink.Window.ChoosePlace")).clicked() {
+                        if let Some(place) = rfd::FileDialog::new().set_title(say!("LumaLink.Window.ChoosePlace")).pick_folder() {
+                            form.place = Some(place);
+                        }
+                    }
+                    if let Some(place) = &form.place {
+                        let shown = chrome::fitted_tail(ui.painter(), &free_folder(place, &name).display().to_string(), chrome::body(13.0), SOFT, ui.available_width());
+                        ui.add(Label::new(shown));
+                    }
+                });
+                for line in &form.refused {
+                    ui.label(RichText::new(&line.text).color(line.color));
                 }
             });
-            for line in &form.refused {
-                ui.label(RichText::new(&line.text).color(line.color));
-            }
             ui.add_space(18.0);
             let size = vec2(150.0, 44.0);
             let spacing = 16.0;
@@ -1230,10 +1244,11 @@ impl App {
                     if let Some(place) = form.place.clone() {
                         let folder = free_folder(&place, &name);
                         let authors: Vec<String> = form.authors.split(',').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
-                        let id = if form.id.trim().is_empty() { id_from("", &name) } else { form.id.trim().to_string() };
-                        form.refused = match jobs::new_mod(&folder, &id, &name, form.summary.trim(), &authors) {
+                        let template = form.template.unwrap_or(lumalink_core::templates::DEFAULT);
+                        let id = if form.id.trim().is_empty() { template_id(template, &name) } else { form.id.trim().to_string() };
+                        form.refused = match jobs::new_from(&folder, template, &id, &name, form.summary.trim(), &authors) {
                             Ok(NewMod::Made(folder)) => {
-                                made = Some(folder);
+                                made = Some(made_folders(template, &folder));
                                 vec![]
                             }
                             Ok(NewMod::Refused(r)) => report(&r, None),
@@ -1243,9 +1258,9 @@ impl App {
                 }
             });
         });
-        if let Some(folder) = made {
+        if let Some(folders) = made {
             self.new_form = None;
-            self.added(vec![folder]);
+            self.added(folders);
         } else if close || modal.should_close() {
             self.new_form = None;
         }

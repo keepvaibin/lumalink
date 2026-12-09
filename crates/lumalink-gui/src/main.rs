@@ -586,7 +586,43 @@ struct NewForm {
     name: String,
     summary: String,
     authors: String,
+    /// The template it is made from (`lumalink_core::templates::NAMES`); none: the blank one.
+    template: Option<&'static str>,
     refused: Vec<Line>,
+}
+
+/// A template's name in the New mod form's list, in the person's language.
+fn template_label(name: &str) -> String {
+    match name {
+        "texture-pack" => say!("LumaLink.Window.Template.texture-pack"),
+        "music-pack" => say!("LumaLink.Window.Template.music-pack"),
+        "gameplay-script" => say!("LumaLink.Window.Template.gameplay-script"),
+        "custom-actor" => say!("LumaLink.Window.Template.custom-actor"),
+        "custom-galaxy" => say!("LumaLink.Window.Template.custom-galaxy"),
+        "hud-overlay" => say!("LumaLink.Window.Template.hud-overlay"),
+        "library" => say!("LumaLink.Window.Template.library"),
+        "modpack" => say!("LumaLink.Window.Template.modpack"),
+        _ => say!("LumaLink.Window.Template.blank"),
+    }
+}
+
+/// The id the New mod form gives a mod named `name` made from `template` when no id is typed: a library's one word
+/// (its id is written in `use <id>.<module>`), any other's from `id_from`.
+fn template_id(template: &str, name: &str) -> String {
+    let id = id_from("", name);
+    let word_id = lumalink_core::templates::spec(template).is_ok_and(|s| s.word_id);
+    if word_id { id.replace('-', "") } else { id }
+}
+
+/// The folders the New mod form adds to the list after making `folder` from `template`: a modpack's pack and its
+/// members (each its own mod folder), any other template's folder itself.
+fn made_folders(template: &str, folder: &Path) -> Vec<PathBuf> {
+    if template != "modpack" {
+        return vec![folder.to_path_buf()];
+    }
+    let mut members: Vec<PathBuf> = std::fs::read_dir(folder.join("members")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    members.sort();
+    members.into_iter().chain([folder.join("pack")]).collect()
 }
 
 /// Settings' Add LumaScript to Visual Studio Code (lumalink_core::vscode).
@@ -1034,6 +1070,34 @@ mod tests {
         let mut s = Screen::new(app);
         s.drop_on(&folder);
         assert!(s.shows(&say!("LumaLink.Window.StoppedLastTime")), "{:?}", s.words());
+    }
+
+    /// The New mod form makes a mod from each template with the id it gives when none is typed (a library's one word),
+    /// and lists what it made: a modpack's member as a mod folder and its pack as a modpack.
+    #[test]
+    fn the_new_mod_form_makes_a_mod_from_every_template() {
+        text::set_language("UsEnglish");
+        let dir = tempfile::tempdir().unwrap();
+        for template in lumalink_core::templates::NAMES {
+            let name = format!("Moon {template}");
+            let id = template_id(template, &name);
+            let folder = dir.path().join(template);
+            let made = jobs::new_from(&folder, template, &id, &name, "One line.", &["Me".into()]).unwrap();
+            assert!(matches!(made, NewMod::Made(_)), "{template} ({id})");
+            let listed = made_folders(template, &folder);
+            let kinds: Vec<bool> = listed.iter().map(|f| matches!(Kind::of(f), Kind::Folder)).collect();
+            if template == "modpack" {
+                assert_eq!(listed.len(), 2, "{listed:?}");
+                assert!(kinds[0], "{listed:?}");
+                assert!(matches!(Kind::of(&listed[1]), Kind::Modpack), "{listed:?}");
+            } else {
+                assert_eq!(listed, vec![folder.clone()]);
+                assert!(kinds[0], "{template}");
+            }
+            assert!(!template_label(template).is_empty());
+        }
+        assert_eq!(template_id("library", "Moon tools 2"), "moontools2");
+        assert_eq!(template_id("blank", "Moon tools 2"), "moon-tools-2");
     }
 
     #[test]
