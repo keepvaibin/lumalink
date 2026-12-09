@@ -15,7 +15,9 @@
 // press. Everything belongs to the mod that opened it: its panels close when it stops, a callback it had waiting for
 // the next frame (a button's, a slider's, a toggle's, a colour's, a list's, a wheel's) is not called, and a text
 // field's keyboard opened for it gives its text to no one.
-// A ModelView shows its frame only, and touch_layout's buttons are drawn but press nothing.
+// A ModelView shows its frame only (a model drawn into a panel needs a service the game does not have yet).
+// touch_layout's buttons press their actions for the mod that gave them: it reads them with touch_down and
+// touch_pressed beside input.read.
 
 use svc.draw
 use svc.input
@@ -571,16 +573,46 @@ fn paint_box(f: draw.Font, w: Widget, b: Box, panel: i32) {
 }
 
 // On-screen buttons where the player plays by touch: each a circle at (x, y) in the HUD's 4:3 frame (0 to
-// 1), radius in layout units. The buttons are drawn only: pressing one does not press its action. The newest
-// caller's layout shows; an empty list takes the caller's away, and the layout of the mod that gave one before shows
-// again.
+// 1), radius in layout units. A finger in a circle holds its action for the mod whose layout shows (touch_down,
+// touch_pressed); nothing presses while the player plays by another device. The newest caller's layout shows; an
+// empty list takes the caller's away, and the layout of the mod that gave one before shows again.
 // Each mod's touch layout, by claim (kit.owned); touch_buttons is the newest's.
 var touch_claims = owned.OwnedStack {}
 var touch_layouts: map<u64, list<(input.Action, vec2, f32)>> = {}
 var touch_buttons: list<(input.Action, vec2, f32)> = []
+// The mod whose layout shows, and the actions a finger holds this frame and held the frame before.
+var touch_owner: u64 = 0
+var touch_held: list<input.Action> = []
+var touch_was: list<input.Action> = []
 
 fn settle_touch() {
-    touch_buttons = touch_layouts.get(touch_claims.top()) ?? []
+    let top = touch_claims.top()
+    touch_buttons = touch_layouts.get(top) ?? []
+    let owner = if top == 0 { 0 as u64 } else { touch_claims.owner_of(top) }
+    if owner != touch_owner {
+        touch_held = []
+        touch_was = []
+    }
+    touch_owner = owner
+}
+
+fn holds(l: list<input.Action>, a: input.Action) -> bool {
+    for x in l {
+        if same(x, a) {
+            return true
+        }
+    }
+    return false
+}
+
+// Whether a finger holds `action` on the calling mod's touch layout this frame.
+pub fn touch_down(action: input.Action) -> bool {
+    return touch_owner != 0 and touch_owner == caller() and holds(touch_held, action)
+}
+
+// Whether a finger came onto `action`'s button this frame.
+pub fn touch_pressed(action: input.Action) -> bool {
+    return touch_down(action) and not holds(touch_was, action)
 }
 
 pub fn touch_layout(buttons: list<(input.Action, vec2, f32)>) {
@@ -603,16 +635,28 @@ fn paint_touch(s: draw.Screen) {
     if touch_buttons.len() == 0 {
         return
     }
+    touch_was = touch_held
+    touch_held = []
     guard let g = input.game(0) else {
         return
     }
     if g.device != 3 {
         return
     }
+    // The finger where the game's pointer is, in the screen's units.
+    let px = (g.pointer_x + 1.0) * 0.5 * s.w
+    let py = (g.pointer_y + 1.0) * 0.5 * s.h
     for (action, at, radius) in touch_buttons {
         let x = s.safe_x + at.x * s.safe_w
         let y = s.safe_y + at.y * s.safe_h
-        draw.rect_outline(draw.Rect { x: x - radius, y: y - radius, w: radius * 2.0, h: radius * 2.0 }, 3.0, #FFFFFFA0)
+        let dx = px - x
+        let dy = py - y
+        let held = g.pointer_on != 0 and dx * dx + dy * dy <= radius * radius
+        if held and not holds(touch_held, action) {
+            touch_held.push(action)
+        }
+        let edge: color = if held { #FFFFFFFF } else { #FFFFFFA0 }
+        draw.rect_outline(draw.Rect { x: x - radius, y: y - radius, w: radius * 2.0, h: radius * 2.0 }, 3.0, edge)
     }
 }
 

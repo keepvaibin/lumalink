@@ -122,6 +122,11 @@ fn ready() -> bool {
     if st != time.State.Play and st != time.State.Menu {
         return false
     }
+    // The title and the file select are scenes with no HUD of the game's: the kit's corners wait for a stage (an
+    // element made in `on start` shows from the first stage).
+    if MR::isStageFileSelect() {
+        return false
+    }
     let s = ui.open("LumaKitHud", ui.Layer.Hud)
     if s == none {
         return false
@@ -203,8 +208,11 @@ fn take(at: Corner, s: text) -> u32 {
             counts[i] = 0
             levels[i] = -1.0
             slot_ids[i] = element_claims.add(caller())
-            if ready() {
-                put(i)
+            // Shown now when the screen is open; else the next frame opens it (never from the mod's `on start`).
+            if let sc = screen {
+                if ui.alive(sc) {
+                    put(i)
+                }
             }
             return i + 1
         }
