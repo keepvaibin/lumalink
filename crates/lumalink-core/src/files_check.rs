@@ -20,7 +20,7 @@ use nebula_import::cook::overlay_patches::{layout_patch_finding, placement_args_
 use nebula_import::cook::refuse;
 use nebula_import::store_view::PakStore;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -57,6 +57,8 @@ pub fn findings(source: &Path, store: Option<&Path>, mod_id: Option<&str>) -> Re
 fn cooked_files(source: &Path, names: Vec<String>, store: Option<&Path>, mod_id: Option<&str>) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     let mut game: Option<PakStore> = None;
+    // The game's texture names, hashed as the game hashes them; read once, when the mod has a textures/ file.
+    let mut texture_names: Option<HashSet<u64>> = None;
     // A wave archive follows the wave systems of the sound archive its mod brings (AudioRes/SMR.szs: its layer's, else
     // the base layer's), not the game's, as the game's start lays it out (overlay::write_overlay). A sound archive whose
     // wave systems do not read is said on each wave archive it would lay out.
@@ -87,6 +89,16 @@ fn cooked_files(source: &Path, names: Vec<String>, store: Option<&Path>, mod_id:
         // A patch of a game layout: applied alone to the game's layout, as the start applies it (screens.md section 5).
         // Without the game only a mod's sounds are cooked: every other cook reads the game's files.
         if store.is_none() && !(place == "assets" && path.to_ascii_lowercase().ends_with(".sound.json")) {
+            continue;
+        }
+        // A texture the game has no name for is left out by the game: L302, as for a file at a path it never had.
+        if place == "textures" {
+            let Some(store) = store else { continue };
+            let names = texture_names.get_or_insert_with(|| crate::texture_pack::store_names(store).iter().map(|row| nebula_import::cook::texture::name_hash(&row.name)).collect());
+            if let Some(found) = unknown_texture(path, names) {
+                let args = vec![("found", luma_validate::Arg::Text(found))];
+                out.push(Finding { code: 302, level: luma_validate::level_of(302), mod_id: mod_id.map(str::to_string), file: name.clone(), line: None, column: None, pointer: None, args });
+            }
             continue;
         }
         if place == "patches" {
@@ -140,6 +152,33 @@ fn cooked_files(source: &Path, names: Vec<String>, store: Option<&Path>, mod_id:
     Ok(out)
 }
 
+/// The name a texture file under `textures/` stands for when the game `names` (hashes of its texture names) has no
+/// texture of it; None when it has one, or when the game names it at install (a Dolphin `tex1_` name). As the game
+/// reads a pack's file (galaxy::textures::parse_pack_file): `_mip<n>` and then `_arb` come off the stem, and the file is
+/// `<its folder>/<stem>`, else `<stem>`. An empty `names` (a game imported before Nebula named its textures) knows none.
+fn unknown_texture(path: &str, names: &HashSet<u64>) -> Option<String> {
+    use nebula_import::cook::texture::name_hash;
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let (mut stem, extension) = file.rsplit_once('.')?;
+    if names.is_empty() || !matches!(extension.to_ascii_lowercase().as_str(), "png" | "dds") || crate::texture_pack::parse_dolphin_name(stem).is_some() || stem.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("tex1_")) {
+        return None;
+    }
+    if let Some(at) = stem.rfind("_mip") {
+        if stem[at + 4..].parse::<u32>().is_ok_and(|level| (1..32).contains(&level)) {
+            stem = &stem[..at];
+        }
+    }
+    if stem.len() > 4 && stem.ends_with("_arb") {
+        stem = &stem[..stem.len() - 4];
+    }
+    let last = folder.rsplit('/').next().unwrap_or("");
+    let with_folder = if last.is_empty() || last == "." { stem.to_string() } else { format!("{last}/{stem}") };
+    if names.contains(&name_hash(&with_folder)) || names.contains(&name_hash(stem)) {
+        return None;
+    }
+    Some(with_folder)
+}
+
 /// What cook_source said of a file: nothing, or its refusal (a fault that is no refusal is this check's own error).
 fn cooked(result: Result<usize>) -> Result<Vec<Finding>> {
     match result {
@@ -174,6 +213,21 @@ fn walkdir(root: &Path) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_texture_the_game_has_no_name_for_is_named() {
+        use nebula_import::cook::texture::name_hash;
+        // MODQA-035: the game has Coin/Env2 (coin.bdl's texture), and no CoinBody.
+        let names: HashSet<u64> = ["coin/Env2", "SpikerollBody"].iter().map(|n| name_hash(n)).collect();
+        assert_eq!(unknown_texture("Coin/CoinBody.png", &names), Some("Coin/CoinBody".to_string()));
+        assert_eq!(unknown_texture("Coin/Env2.png", &names), None, "a name in any case");
+        assert_eq!(unknown_texture("Coin/Env2_mip1.png", &names), None, "a custom level of a texture the game has");
+        assert_eq!(unknown_texture("Coin/Env2_arb_mip2.dds", &names), None);
+        assert_eq!(unknown_texture("Any/Folder/SpikerollBody.png", &names), None, "a name alone, under any folder");
+        assert_eq!(unknown_texture("Nope.dds", &names), Some("Nope".to_string()));
+        assert_eq!(unknown_texture("tex1_64x64_6f2a1d4b3c8e9f01_14.png", &names), None, "a Dolphin name is named at install");
+        assert_eq!(unknown_texture("Coin/CoinBody.png", &HashSet::new()), None, "a game with no names table knows none");
+    }
 
     #[test]
     fn source_files_are_cooked_against_the_game_and_said_on_their_file() {

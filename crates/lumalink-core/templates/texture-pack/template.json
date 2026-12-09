@@ -2,6 +2,6 @@
   "about": "Textures that replace the game's by name, as a texture pack does. It starts with a gold coin.",
   "luma": {},
   "made": {
-    "layers/base/textures/Coin/CoinBody.png": "png-coin"
+    "layers/base/textures/Coin/Env2.png": "png-coin"
   }
 }

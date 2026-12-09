@@ -5,6 +5,6 @@
     "pack/mods"
   ],
   "made": {
-    "members/{{id}}-textures/layers/base/textures/Coin/CoinBody.png": "png-coin"
+    "members/{{id}}-textures/layers/base/textures/Coin/Env2.png": "png-coin"
   }
 }
