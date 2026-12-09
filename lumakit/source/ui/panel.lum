@@ -24,8 +24,8 @@ pub struct Row {
     keys: text = ""
 }
 
-// The most rows a panel shows; rows past it are left out.
-pub let most_rows: int = 24
+// The most rows a panel shows (24); rows past it are left out.
+let most_rows: int = 24
 
 // The panel's title, with an accent value at its right ("" for none).
 pub fn title(label: text, value: text = "", accent: color = color(0.0, 0.0, 0.0, 0.0)) -> Row {

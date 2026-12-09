@@ -8,11 +8,8 @@
 use svc.inspect
 use svc.draw
 
-// The most actors one scene_actors gives, and the most collision triangles one collision_near gives (the service's).
-pub let most_actors: u32 = 1024
-pub let most_tris: u32 = 4096
-// The most lines drawn in one frame; shapes past it wait for no frame (they are left out).
-pub let most_lines: i32 = 16384
+// The most lines drawn in one frame (16384); shapes past it are left out.
+let most_lines: i32 = 16384
 
 // An actor of the scene.
 pub struct Actor {
@@ -139,7 +136,7 @@ pub fn pick_at_pointer() -> Actor? {
 }
 
 // The collision triangles touching the sphere at `center` of `radius` (above 0, at most 100000), nearest first, the
-// first `most` of them (at most most_tris); empty outside a stage.
+// first `most` of them (the service gives at most 4096); empty outside a stage.
 pub fn collision_near(center: vec3, radius: f32, most: u32 = 1024) -> list<Tri> {
     var out: list<Tri> = []
     if radius <= 0.0 or radius > 100000.0 {
