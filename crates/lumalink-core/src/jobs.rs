@@ -647,20 +647,27 @@ pub fn start_game(found: &Installed, pak: &Path, game_args: &[OsString]) -> Resu
     if !named("--data") {
         args.extend(["--data".into(), found.data.clone().into_os_string()]);
     }
-    // The crash folder is named (the game's own, `crashes` in its data folder, when the arguments name none): where the
-    // game, on Windows, names the process it hands over to when it starts itself again.
+    let hand_over = hand_over_record(found, game_args, &mut args);
+    args.extend(game_args.iter().cloned());
+    let mut game = spawn_like_this(&program, &args).with_context(|| say!("LumaLink.Run.CannotStart", program = program.display()))?;
+    game.hand_over = Some(hand_over);
+    Ok((program, game))
+}
+
+/// Where the game, on Windows, names the process it hands over to when it starts itself again: `restarted` in its crash
+/// folder. The folder is named (the game's own, `crashes` in its data folder, when the arguments name none) and made:
+/// the game writes the record only into a folder that is there, and makes its crash folder only for a crash report, so
+/// a fresh Nebula has none (MODQA-041). One left by an earlier run names a process of that run, and is taken away.
+fn hand_over_record(found: &Installed, game_args: &[OsString], args: &mut Vec<OsString>) -> PathBuf {
     let crashes = option_value(game_args, "--crash-dumps").unwrap_or_else(|| {
         let folder = option_value(game_args, "--data").unwrap_or_else(|| found.data.clone()).join("crashes");
         args.extend(["--crash-dumps".into(), folder.clone().into_os_string()]);
         folder
     });
-    let hand_over = crashes.join("restarted");
-    // One left by an earlier run names a process of that run.
-    let _ = std::fs::remove_file(&hand_over);
-    args.extend(game_args.iter().cloned());
-    let mut game = spawn_like_this(&program, &args).with_context(|| say!("LumaLink.Run.CannotStart", program = program.display()))?;
-    game.hand_over = Some(hand_over);
-    Ok((program, game))
+    let _ = std::fs::create_dir_all(&crashes);
+    let record = crashes.join("restarted");
+    let _ = std::fs::remove_file(&record);
+    record
 }
 
 /// The game's options that name its folders (docs/using-nebula/command-line-arguments.md), each with its value.
@@ -1487,6 +1494,28 @@ fn test_name(test: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_fresh_nebula_gets_the_folder_its_hand_over_record_goes_in() {
+        // MODQA-041: the game writes `restarted` only into a folder that is there; a fresh Nebula has no crash folder.
+        let dir = tempfile::tempdir().unwrap();
+        let found = Installed { pak: dir.path().join("game.pak"), data: dir.path().join("data"), root: None, version: None };
+        let mut args = Vec::new();
+        let record = hand_over_record(&found, &[], &mut args);
+        assert_eq!(record, dir.path().join("data").join("crashes").join("restarted"));
+        assert!(record.parent().unwrap().is_dir());
+        assert_eq!(args, [OsString::from("--crash-dumps"), dir.path().join("data").join("crashes").into_os_string()]);
+        // A folder the arguments name is made, not named again; a record an earlier run left is taken away.
+        let named = dir.path().join("dumps");
+        std::fs::create_dir_all(&named).unwrap();
+        std::fs::write(named.join("restarted"), "1 2").unwrap();
+        let mut args = Vec::new();
+        let record = hand_over_record(&found, &["--crash-dumps".into(), named.clone().into_os_string()], &mut args);
+        assert!(args.is_empty() && record == named.join("restarted") && !record.exists());
+        let deep = dir.path().join("a").join("b");
+        hand_over_record(&found, &["--crash-dumps".into(), deep.clone().into_os_string()], &mut Vec::new());
+        assert!(deep.is_dir());
+    }
+
     #[test]
     fn a_waiting_update_is_put_in_the_mod_folder_in_place() {
         // MODQA-040: the game's import left the new build in .update-<id>; a reload needs it in the mod's folder.
