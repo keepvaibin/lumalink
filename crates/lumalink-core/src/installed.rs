@@ -38,6 +38,12 @@ pub const PROGRAM: &str = "Nebula.exe";
 #[cfg(not(windows))]
 pub const PROGRAM: &str = "nebula";
 
+/// The importer beside the program in a version folder (Setup puts it there; the game cooks mods' files with it).
+#[cfg(windows)]
+pub const IMPORTER: &str = "nebula-import.exe";
+#[cfg(not(windows))]
+pub const IMPORTER: &str = "nebula-import";
+
 impl Installed {
     /// The installed game; none when no game.pak is found where the launcher looks.
     pub fn find() -> Option<Installed> {
@@ -72,6 +78,12 @@ impl Installed {
     /// The installed version's own target.json (`luma/target.json`, CONTRACT-M1-M2 2.1), when its package wrote one.
     pub fn target(&self) -> Option<crate::targets::Manifest> {
         crate::targets::Manifest::read(&self.self_description()?.join(crate::targets::MANIFEST)).ok()
+    }
+
+    /// The importer of the version that runs, when it is there.
+    pub fn importer(&self) -> Option<PathBuf> {
+        let exe = self.version.as_ref()?.join(IMPORTER);
+        exe.is_file().then_some(exe)
     }
 
     /// The program of the version that runs, when it is there.

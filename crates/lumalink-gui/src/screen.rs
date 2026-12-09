@@ -280,6 +280,18 @@ impl App {
         }
     }
 
+    /// The installed Nebula's own target taken in; it becomes the chosen target.
+    fn sync_target(&mut self) {
+        match targets::sync() {
+            Ok(target) => {
+                let folder = target.folder.as_ref().map(|f| f.display().to_string()).unwrap_or_default();
+                self.target_said = Some((say!("LumaLink.Target.Synced", name = target.name(), id = target.id(), folder = folder), GREEN));
+                self.choose_target(target);
+            }
+            Err(e) => self.target_said = Some((format!("{e:#}"), RED)),
+        }
+    }
+
     // ---- home ---------------------------------------------------------------------------------------------------
 
     fn home(&mut self, ui: &mut egui::Ui, m: &Measure) {
@@ -738,6 +750,10 @@ impl App {
         ui.add_space(gap);
         if chrome::row(ui, size, Id::new("add-target"), &say!("LumaLink.Window.AddTarget"), None, End::Nothing, true).clicked() {
             self.add_target();
+        }
+        ui.add_space(gap);
+        if chrome::row(ui, size, Id::new("sync-target"), &say!("LumaLink.Window.SyncTarget"), None, End::Nothing, true).clicked() {
+            self.sync_target();
         }
         let language = words::name(text::language()).to_string();
         ui.add_space(gap);

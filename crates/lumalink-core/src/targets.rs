@@ -511,6 +511,39 @@ pub fn add_into(from: &Path, root: &Path) -> Result<Target> {
     Ok(Target { manifest, folder: Some(place), origin: Origin::Added })
 }
 
+/// The installed Nebula's own target (its `luma/target.json`, self-description, SDK headers and shipped mods), added
+/// as [`add`] adds an SDK: a Nebula newer than every target this LumaLink has is then a target with no LumaLink update.
+pub fn sync() -> Result<Target> {
+    let root = targets_folder().with_context(|| say!("LumaLink.Update.NoFolder"))?;
+    let installed = crate::installed::Installed::find().with_context(|| say!("LumaLink.Target.Sync.None"))?;
+    let luma = installed.self_description().with_context(|| say!("LumaLink.Target.Sync.None"))?;
+    sync_from(&luma, &root)
+}
+
+/// [`sync`] from an installed Nebula's `luma` folder, into a targets folder given.
+pub fn sync_from(luma: &Path, root: &Path) -> Result<Target> {
+    let file = luma.join(MANIFEST);
+    if !file.is_file() {
+        bail!(say!("LumaLink.Target.Sync.Older", path = luma.display()));
+    }
+    let mut manifest = Manifest::read(&file)?;
+    // Laid out as an SDK is: target.json beside the self-description folder, which keeps the install's own folders.
+    fn inner(path: &str) -> String {
+        if path == "." { "luma".to_string() } else { format!("luma/{path}") }
+    }
+    manifest.names_dir = inner(&manifest.names_dir);
+    manifest.capabilities_file = manifest.capabilities_file.as_deref().map(inner);
+    let staged = tempfile::Builder::new().prefix(".syncing-").tempdir_in({
+        std::fs::create_dir_all(root).with_context(|| root.display().to_string())?;
+        root
+    })?;
+    let names = staged.path().join(&manifest.names_dir);
+    copy_folder(luma, &names)?;
+    std::fs::remove_file(names.join(MANIFEST))?;
+    std::fs::write(staged.path().join(MANIFEST), manifest.to_json())?;
+    add_into(staged.path(), root)
+}
+
 /// The first file in a target that is part of the game itself, which a target never holds: the program, the game
 /// module, a renderer, shaders, game files.
 pub fn game_file_in(folder: &Path) -> Option<String> {
@@ -642,9 +675,14 @@ pub fn import_disc(target: &Target, disc: &Path, progress: &mut dyn FnMut(u64, u
 }
 
 fn import_disc_to(target: &Target, disc: &Path, pak: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<Imported> {
-    use nebula_import::cook::store::VERSION;
-    if target.manifest.store_version != VERSION {
-        bail!(say!("LumaLink.Import.OtherTarget", name = target.name(), own = Target::own().name()));
+    use nebula_import::cook::store::{MINOR, VERSION};
+    if target.manifest.store_version != VERSION || target.manifest.store_minor > MINOR {
+        // Game files of another form than this LumaLink's cooker writes: the installed Nebula's importer writes them,
+        // when that Nebula serves the target.
+        let Some(importer) = crate::installed::Installed::find().filter(|i| serves(i, target)).and_then(|i| i.importer()) else {
+            bail!(say!("LumaLink.Import.OtherTarget", name = target.name(), own = Target::own().name()));
+        };
+        return import_with(&importer, disc, pak, progress);
     }
     let identity = nebula_import::identify_input(disc).map_err(|e| anyhow::anyhow!(say!("LumaLink.Import.NotADisc", disc = disc.display(), why = format!("{e:#}"))))?;
     if !identity.supported {
@@ -662,6 +700,61 @@ fn import_disc_to(target: &Target, disc: &Path, pak: &Path, progress: &mut dyn F
         Err(_) if stopped => bail!(say!("LumaLink.Import.Stopped")),
         Err(e) => Err(e.context(say!("LumaLink.Import.Failed", disc = disc.display()))),
     }
+}
+
+/// Whether `installed` is a Nebula whose own target (its luma/target.json) writes the game files `target` needs: the
+/// same store form, and its additions or more.
+fn serves(installed: &crate::installed::Installed, target: &Target) -> bool {
+    installed.target().is_some_and(|own| own.store_version == target.manifest.store_version && own.store_minor >= target.manifest.store_minor)
+}
+
+/// The disc imported by an installed Nebula's importer (`nebula-import import <disc> --output <folder>`, which prints
+/// `PROGRESS <done> <whole>` lines), its game.pak then put at `pak`.
+pub fn import_with(importer: &Path, disc: &Path, pak: &Path, progress: &mut dyn FnMut(u64, u64) -> bool) -> Result<Imported> {
+    use std::io::BufRead;
+    let identity = nebula_import::identify_input(disc).ok();
+    let parent = pak.parent().with_context(|| pak.display().to_string())?;
+    std::fs::create_dir_all(parent).with_context(|| parent.display().to_string())?;
+    let work = tempfile::Builder::new().prefix(".importing-").tempdir_in(parent).with_context(|| parent.display().to_string())?;
+    let content = work.path().join("content");
+    let mut child = std::process::Command::new(importer)
+        .arg("import")
+        .arg(disc)
+        .arg("--output")
+        .arg(&content)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .with_context(|| say!("LumaLink.Import.Failed", disc = disc.display()))?;
+    let stdout = child.stdout.take().expect("piped");
+    let mut stopped = false;
+    for line in std::io::BufReader::new(stdout).lines().map_while(std::result::Result::ok) {
+        let mut parts = line.strip_prefix("PROGRESS ").unwrap_or("").split(' ').map(str::parse::<u64>);
+        if let (Some(Ok(done)), Some(Ok(whole))) = (parts.next(), parts.next()) {
+            if !progress(done, whole) {
+                stopped = true;
+                let _ = child.kill();
+                break;
+            }
+        }
+    }
+    let mut said = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        use std::io::Read;
+        let _ = err.read_to_string(&mut said);
+    }
+    let status = child.wait().with_context(|| say!("LumaLink.Import.Failed", disc = disc.display()))?;
+    if stopped {
+        bail!(say!("LumaLink.Import.Stopped"));
+    }
+    let cooked = content.join("game.pak");
+    if !status.success() || !cooked.is_file() {
+        return Err(anyhow::anyhow!(said.trim().to_string()).context(say!("LumaLink.Import.Failed", disc = disc.display())));
+    }
+    std::fs::rename(&cooked, pak).with_context(|| pak.display().to_string())?;
+    let bytes = std::fs::metadata(pak).map(|m| m.len()).unwrap_or(0);
+    Ok(Imported { pak: pak.to_path_buf(), game_id: identity.map(|i| i.game_id).unwrap_or_default(), bytes })
 }
 
 /// Removes `target`'s game files; false when there were none.
@@ -833,6 +926,99 @@ mod tests {
             let why = Manifest::read(&file).unwrap_err().to_string();
             assert!(why.contains(field), "{field}: {why}");
         }
+    }
+
+    /// Game files of a newer form are written by the installed Nebula's importer: its progress is passed on, its
+    /// game.pak put in place; a failed one changes nothing and says the importer's words.
+    #[test]
+    fn an_installed_importer_writes_game_files_of_its_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let (disc, pak) = (dir.path().join("disc.iso"), dir.path().join("t").join("game.pak"));
+        std::fs::write(&disc, b"not a disc").unwrap();
+        #[cfg(windows)]
+        let (good, bad, script) = (
+            "@echo off\r\necho PROGRESS 0 10\r\nmkdir \"%~4\"\r\necho cooked> \"%~4\\game.pak\"\r\necho PROGRESS 10 10\r\n",
+            "@echo off\r\necho the disc is not one 1>&2\r\nexit /b 1\r\n",
+            dir.path().join("nebula-import.cmd"),
+        );
+        #[cfg(not(windows))]
+        let (good, bad, script) = (
+            "#!/bin/sh\necho PROGRESS 0 10\nmkdir \"$4\"\necho cooked > \"$4/game.pak\"\necho PROGRESS 10 10\n",
+            "#!/bin/sh\necho the disc is not one >&2\nexit 1\n",
+            dir.path().join("nebula-import"),
+        );
+        let write = |text: &str| {
+            std::fs::write(&script, text).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+        write(good);
+        let mut seen = Vec::new();
+        let done = import_with(&script, &disc, &pak, &mut |d, w| {
+            seen.push((d, w));
+            true
+        })
+        .unwrap();
+        assert_eq!(seen, [(0, 10), (10, 10)]);
+        assert_eq!(std::fs::read_to_string(&pak).unwrap().trim(), "cooked");
+        assert_eq!(done.bytes, std::fs::metadata(&pak).unwrap().len());
+        assert_eq!(std::fs::read_dir(pak.parent().unwrap()).unwrap().count(), 1, "no work folder left");
+        write(bad);
+        std::fs::remove_file(&pak).unwrap();
+        let why = format!("{:#}", import_with(&script, &disc, &pak, &mut |_, _| true).unwrap_err());
+        assert!(why.contains("the disc is not one"), "{why}");
+        assert!(!pak.exists());
+        assert_eq!(std::fs::read_dir(pak.parent().unwrap()).unwrap().count(), 0);
+    }
+
+    /// An installed Nebula's own target (names_dir ".") is added in the SDK's layout, and reads back as one; an
+    /// install with no target.json (older than the form) is refused by name.
+    #[test]
+    fn an_installed_nebulas_target_is_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let luma = dir.path().join("versions").join("2.1.0").join("luma");
+        std::fs::create_dir_all(luma.join("Game")).unwrap();
+        std::fs::create_dir_all(luma.join("sdk")).unwrap();
+        std::fs::create_dir_all(luma.join("mods")).unwrap();
+        std::fs::write(luma.join("Game").join("a.rows"), "x
+").unwrap();
+        std::fs::write(luma.join("sdk").join("luma.h"), "/* */
+").unwrap();
+        std::fs::write(luma.join("capabilities.json"), "{}
+").unwrap();
+        let root = dir.path().join("targets");
+        let why = sync_from(&luma, &root).unwrap_err().to_string();
+        assert!(why.contains(&luma.display().to_string()), "{why}");
+        let own = Manifest {
+            id: "nebula-2.1".into(),
+            name: "Nebula 2.1".into(),
+            nebula: ">=2.0.0 <3.0.0".into(),
+            min_nebula: "2.0.0".into(),
+            store_minor: 3,
+            bundled_nebula: Some("2.1.0".into()),
+            lumacore_api: Some("1.6".into()),
+            names_dir: ".".into(),
+            capabilities_file: Some("capabilities.json".into()),
+            ..manifest("nebula-2.1", "2.0.0")
+        };
+        std::fs::write(luma.join(MANIFEST), own.to_json()).unwrap();
+        let synced = sync_from(&luma, &root).unwrap();
+        let folder = root.join("nebula-2.1");
+        assert_eq!(synced.folder.as_deref(), Some(folder.as_path()));
+        assert_eq!((synced.manifest.names_dir.as_str(), synced.manifest.capabilities_file.as_deref()), ("luma", Some("luma/capabilities.json")));
+        assert_eq!(synced.self_description(), Some(folder.join("luma")));
+        assert!(folder.join("luma").join("sdk").join("luma.h").is_file() && folder.join("luma").join("capabilities.json").is_file());
+        assert!(!folder.join("luma").join(MANIFEST).exists(), "one target.json, the SDK's");
+        let again = Manifest::read(&folder.join(MANIFEST)).unwrap();
+        assert_eq!(again, synced.manifest);
+        assert_eq!((again.store_minor, again.bundled_nebula.as_deref()), (3, Some("2.1.0")));
+        assert_eq!(all_in(Some(&root), None).iter().map(Target::id).collect::<Vec<_>>(), ["nebula-2.1"]);
+        // Synced again (a newer patch installed), it replaces itself.
+        sync_from(&luma, &root).unwrap();
+        assert_eq!(std::fs::read_dir(&root).unwrap().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count(), 1);
     }
 
     /// Added ones come before bundled ones of their id; newest first; a name, a short id or an id finds one; a saved

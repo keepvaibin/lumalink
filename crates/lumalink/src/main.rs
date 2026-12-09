@@ -366,10 +366,11 @@ enum Command {
         #[arg(long, conflicts_with = "unreachable")]
         forms: bool,
     },
-    /// The game targets: `list` them (the default), `use` one, or `add` a target's SDK (a folder or a .zip).
+    /// The game targets: `list` them (the default), `use` one, `add` a target's SDK (a folder or a .zip), or `sync`
+    /// the installed Nebula's own target.
     Target {
-        /// list, use or add.
-        #[arg(value_name = "ACTION", value_parser = ["list", "use", "add"])]
+        /// list, use, add or sync.
+        #[arg(value_name = "ACTION", value_parser = ["list", "use", "add", "sync"])]
         action: Option<String>,
         /// use: the target; add: the SDK's folder or .zip.
         #[arg(value_name = "VALUE")]
@@ -1391,7 +1392,7 @@ fn services(sdk: Option<PathBuf>, unreachable: bool, forms: bool) -> Result<Exit
 }
 
 /// `lumalink target`: `list` each target with its SDK, its game files and the installed Nebula against it; `use` one;
-/// `add` a target's SDK.
+/// `add` a target's SDK; `sync` the installed Nebula's own.
 fn target(action: &str, value: Option<&str>, asked: bool) -> Result<ExitCode> {
     use lumalink_core::installed::GameLink;
     use lumalink_core::targets::{self, Origin, Session};
@@ -1404,6 +1405,11 @@ fn target(action: &str, value: Option<&str>, asked: bool) -> Result<ExitCode> {
         ("add", Some(from)) => {
             let t = targets::add(Path::new(from))?;
             println!("{}", say!("LumaLink.Target.Added", name = t.name(), id = t.id(), folder = t.folder.as_deref().unwrap_or(Path::new("")).display()));
+            Ok(ExitCode::SUCCESS)
+        }
+        ("sync", None) => {
+            let t = targets::sync()?;
+            println!("{}", say!("LumaLink.Target.Synced", name = t.name(), id = t.id(), folder = t.folder.as_deref().unwrap_or(Path::new("")).display()));
             Ok(ExitCode::SUCCESS)
         }
         ("use" | "add", None) => bail!(say!("LumaLink.Target.NeedsValue", action = action)),
