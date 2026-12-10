@@ -1235,7 +1235,22 @@ mod tests {
     /// next Esc goes back (MODQA-073: one Esc did both).
     #[test]
     fn esc_closes_explorers_category_list_before_it_leaves() {
-        let _words = in_language("German");
+        let _words = in_language("EuGerman");
+        // The list shows every kind in its own layer, none under a scroll, in the window's least and at 1024 x 700 on
+        // a screen at 150 % (MODQA-073's).
+        for (width, height) in [(683.0, 466.0), (480.0, 420.0)] {
+            let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+            app.open_explorer(None);
+            let mut s = Screen::sized(app, width, height);
+            s.frame();
+            s.press(Role::ComboBox, None);
+            assert!(s.ctx.memory(|m| m.any_popup_open()), "the list opens: {:?}", s.words());
+            for kind in lumalink_core::explore::Kind::ALL {
+                let at = s.bounds(&kind.word());
+                let shown = at.iter().any(|r| s.in_window(*r) && s.ctx.layer_id_at(r.center()).is_some_and(|l| l.order == egui::Order::Foreground) && s.ctx.layer_id_at(egui::pos2(r.center().x, r.bottom() - 1.0)).is_some_and(|l| l.order == egui::Order::Foreground));
+                assert!(shown, "{} is not shown whole in the open list at {width} x {height}: {at:?}", kind.word());
+            }
+        }
         let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
         app.open_explorer(None);
         let mut s = Screen::sized(app, 480.0, 420.0);

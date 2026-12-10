@@ -304,7 +304,12 @@ impl App {
                 let words = ex.kind.word();
                 let size = (12..=16).rev().map(|n| n as f32).find(|n| ui.fonts(|f| f.layout_no_wrap(words.clone(), egui::FontId::proportional(*n), BLUE_INK).size().x) <= room).unwrap_or(12.0);
                 let open = ui.memory(|m| m.any_popup_open());
-                let combo = egui::ComboBox::from_id_salt("explore-kind").selected_text(RichText::new(words).size(size).color(BLUE_INK)).show_ui(ui, |ui| {
+                // The list as tall as the room under its button: egui's own 200 points showed four of the seven kinds
+                // and hid the rest under a scroll a player does not see. Its rows closer than the page's.
+                let room = ui.ctx().screen_rect().bottom() - ui.next_widget_position().y - ui.spacing().interact_size.y - 8.0;
+                let combo = egui::ComboBox::from_id_salt("explore-kind").height(room.max(ui.spacing().combo_height)).selected_text(RichText::new(words).size(size).color(BLUE_INK)).show_ui(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().interact_size.y = 28.0;
                     for kind in Category::ALL {
                         if ui.selectable_label(ex.kind == kind, RichText::new(kind.word()).size(16.0)).clicked() {
                             picked = Some(kind);
