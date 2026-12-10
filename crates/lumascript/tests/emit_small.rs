@@ -2974,8 +2974,7 @@ fn an_extern_that_disagrees_with_its_header_is_said_at_the_script_line() {
 #[test]
 fn machines_and_module_writes_stay_linear() {
     let game = game();
-    let mut took = Vec::new();
-    for n in [400usize, 1_600] {
+    let source = |n: usize| {
         let mut src = String::from("class Ball : Actor {\n    var hits = 0\n    override fn control() {\n");
         for i in 0..n {
             src.push_str(&format!("        if hits == {i} {{ go M{i}.B }}\n"));
@@ -2991,23 +2990,25 @@ fn machines_and_module_writes_stay_linear() {
         src.push_str("}\n");
         let (module, parsed) = lumascript::parse_module(&src);
         assert!(parsed.is_empty(), "{parsed:?}");
-        let sources = [Source { path: "main".into(), module }, lumascript::check::std_source()];
-        // The fastest of three: one build timed alone can be slowed several times over by the other tests running
-        // beside it.
-        let mut fastest = std::time::Duration::MAX;
-        for _ in 0..3 {
+        [Source { path: "main".into(), module }, lumascript::check::std_source()]
+    };
+    // Each size's fastest of three, the two sizes in turn in each round: one build timed alone can be slowed several
+    // times over by the other tests running beside it, and load that comes later falls on both sizes, not the larger.
+    let sizes = [source(400), source(1_600)];
+    let mut took = [std::time::Duration::MAX; 2];
+    for _ in 0..3 {
+        for (k, sources) in sizes.iter().enumerate() {
             let start = std::time::Instant::now();
             let built = lumascript::on_compiler_stack(|| {
-                let checked = check::check(&sources, &[], ModFacts::of_game(&game));
+                let checked = check::check(sources, &[], ModFacts::of_game(&game));
                 let errors: Vec<_> = checked.diags.iter().filter(|(_, d)| !lumascript::diag::is_note(d.code)).take(3).collect();
                 assert!(errors.is_empty(), "{errors:?}");
-                emit::emit("machines", &sources, &checked, &game).map(|_| ()).map_err(|d| format!("{:?}", &d[..d.len().min(3)]))
+                emit::emit("machines", sources, &checked, &game).map(|_| ()).map_err(|d| format!("{:?}", &d[..d.len().min(3)]))
             })
             .unwrap();
-            fastest = fastest.min(start.elapsed());
+            took[k] = took[k].min(start.elapsed());
             assert_eq!(built, Ok(()));
         }
-        took.push(fastest);
     }
     eprintln!("400: {:?}, 1600: {:?}", took[0], took[1]);
     // Four times the module: linear is about four times the time; a square, sixteen.
