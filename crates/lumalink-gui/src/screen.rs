@@ -455,18 +455,24 @@ impl App {
         let spacing = 6.0;
         // The hint: the largest size from 15 down to 12 at which it fits whole in two rows above the date; else its
         // first sentence alone; in a window too small for that beside the date, the hint in the date's place, in as
-        // many as six rows in a narrow one (MODQA-059: it was cut in the middle). It is never cut.
+        // many rows as it holds in a narrow one (MODQA-059: it was cut in the middle). It is never cut.
         let fit = |words: &str, room: f32| {
             (12..=15).rev().map(|size| chrome::fitted(&painter, words, chrome::body(size as f32), INK, below.width(), 2, Align::Center)).find(|g| g.size().y <= room && !g.elided && !g.text().ends_with("..."))
         };
         let with_date = below.height() - date_galley.size().y - spacing;
         let (whole, short) = (say!("LumaLink.Window.Drop"), say!("LumaLink.Window.DropShort"));
+        // As many rows of the smallest size as the space under the dip holds.
+        let most_rows = (below.height() / painter.layout_no_wrap("Ag".into(), chrome::body(12.0), INK).size().y).floor().max(1.0) as usize;
         let (hint, date) = if self.items.is_empty() || hovering_files {
             match fit(&whole, with_date).or_else(|| fit(&short, with_date)) {
                 Some(hint) => (Some(hint), true),
                 None => {
-                    let alone = fit(&short, below.height()).unwrap_or_else(|| chrome::fitted(&painter, &short, chrome::body(12.0), INK, below.width(), 6, Align::Center));
-                    (Some(alone), false)
+                    // Its first sentence in the date's place; in a window too small even for that, the date alone (the
+                    // Add mods button says the rest).
+                    match fit(&short, below.height()).or_else(|| Some(chrome::fitted(&painter, &short, chrome::body(12.0), INK, below.width(), most_rows, Align::Center)).filter(|g| g.size().y <= below.height() && !g.elided && !g.text().ends_with("..."))) {
+                        Some(alone) => (Some(alone), false),
+                        None => (None, true),
+                    }
                 }
             }
         } else {
@@ -480,7 +486,10 @@ impl App {
             y += height + spacing;
         }
         if date {
-            painter.galley(pos2(middle - date_galley.size().x / 2.0, y), date_galley, INK);
+            let date_rect = Rect::from_min_size(pos2(middle - date_galley.size().x / 2.0, y), date_galley.size());
+            let words = date_galley.text().to_string();
+            ui.interact(date_rect, Id::new("date"), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &words));
+            painter.galley(date_rect.min, date_galley, INK);
         }
     }
 

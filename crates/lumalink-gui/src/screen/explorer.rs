@@ -15,6 +15,8 @@ const MOST_SHOWN: usize = 400;
 const PICTURE_SIDE: u32 = 96;
 /// Narrower than this (the list's and the chosen thing's room together), the two stack.
 const STACKED_BELOW: f32 = 680.0;
+/// Search's least width beside the kinds' drop-down.
+const SEARCH_STACKED: f32 = 96.0;
 
 /// The chosen model's textures: being read, or each as the window's texture with its name and size.
 enum Pictures {
@@ -287,7 +289,15 @@ impl App {
             ui.spacing_mut().item_spacing.y = m.gap / 2.0;
             let mut picked = None;
             if ex.stacked {
-                egui::ComboBox::from_id_salt("explore-kind").selected_text(RichText::new(ex.kind.word()).size(16.0).color(BLUE_INK)).show_ui(ui, |ui| {
+                // The kind's name at the largest size from 16 down to 12 that leaves Search its least beside it (a
+                // long name, such as Dutch "Sterrenstelsels", would put Search on a row of its own).
+                let s = ui.spacing();
+                // The button's icon and padding, and the gap and spacing before Search.
+                let chrome = s.icon_spacing + s.icon_width + 2.0 * s.button_padding.x + m.gap + 2.0 * s.item_spacing.x;
+                let room = width - SEARCH_STACKED - chrome;
+                let words = ex.kind.word();
+                let size = (12..=16).rev().map(|n| n as f32).find(|n| ui.fonts(|f| f.layout_no_wrap(words.clone(), egui::FontId::proportional(*n), BLUE_INK).size().x) <= room).unwrap_or(12.0);
+                egui::ComboBox::from_id_salt("explore-kind").selected_text(RichText::new(words).size(size).color(BLUE_INK)).show_ui(ui, |ui| {
                     for kind in Category::ALL {
                         if ui.selectable_label(ex.kind == kind, RichText::new(kind.word()).size(16.0)).clicked() {
                             picked = Some(kind);
@@ -308,9 +318,10 @@ impl App {
                 ex.said = None;
             }
             ui.add_space(m.gap);
-            const SEARCH_LEAST: f32 = 140.0;
+            // Beside the drop-down the box may be narrower than beside the tabs: the one row leaves the list its room.
+            let least = if ex.stacked { SEARCH_STACKED } else { 140.0 };
             let room = ui.available_size_before_wrap().x;
-            let search_width = if room >= SEARCH_LEAST {
+            let search_width = if room >= least {
                 room
             } else {
                 ui.end_row();
@@ -357,16 +368,22 @@ impl App {
                 } else {
                     say!("LumaLink.Explore.Count", count = matching.len())
                 };
-                list_ui.label(RichText::new(count).size(14.0).color(SOFT));
-                list_ui.add_space(m.gap / 2.0);
-                let row = vec2(list_width - 12.0, 64.0);
+                // In a short window a row is its name alone (what it is is on its card) and the count is left out, so
+                // that at least two rows show.
+                let short = list_ui.available_height() < 2.0 * 64.0 + 2.0 * m.gap + 24.0;
+                if !short {
+                    list_ui.label(RichText::new(count).size(14.0).color(SOFT));
+                    list_ui.add_space(m.gap / 2.0);
+                }
+                let row = vec2(list_width - 12.0, if short { 34.0 } else { 64.0 });
                 list_ui.spacing_mut().item_spacing.y = m.gap / 2.0;
                 egui::ScrollArea::vertical().id_salt(("explore", ex.kind as u8)).auto_shrink([false, false]).show_rows(&mut list_ui, row.y, shown, |ui, range| {
                     for at in range {
                         let thing = matching[at];
                         let here = ex.chosen.as_deref() == Some(thing.name.as_str());
                         let end = if here { End::Chosen } else { End::Nothing };
-                        if chrome::row(ui, row, Id::new(("explore-row", ex.kind as u8, at)), &thing.name, Some(&thing.detail), end, true).clicked() {
+                        let detail = if short { None } else { Some(thing.detail.as_str()) };
+                        if chrome::row(ui, row, Id::new(("explore-row", ex.kind as u8, at)), &thing.name, detail, end, true).clicked() {
                             ex.chosen = Some(thing.name.clone());
                             ex.said = None;
                         }

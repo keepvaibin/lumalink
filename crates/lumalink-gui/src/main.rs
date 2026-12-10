@@ -1250,7 +1250,7 @@ mod tests {
         };
         let _words = in_language("UsEnglish");
         // The window's least, and a 480 x 420 window on a screen at 125 % (MODQA-058).
-        for (width, height, language) in [(480.0, 420.0), (384.0, 336.0)].into_iter().flat_map(|(w, h)| luma_validate::LANGUAGES.map(move |l| (w, h, l))) {
+        for (width, height, language) in [(480.0, 420.0), (384.0, 336.0), (320.0, 280.0)].into_iter().flat_map(|(w, h)| luma_validate::LANGUAGES.map(move |l| (w, h, l))) {
             text::set_language(language);
             let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
             app.open_explorer(None);
@@ -1280,6 +1280,9 @@ mod tests {
             let row = s.inside(first);
             assert!(top_controls.iter().all(|(_, r)| r.bottom() <= row.top() + 0.5), "{language} {width}: the list starts under the kinds and the search");
             assert!(row.bottom() <= back_at.top(), "{language} {width}: the first row {row:?} is not above Back {back_at:?}; the kinds and the search end at {}", top_controls.iter().map(|(_, r)| r.bottom()).fold(0.0, f32::max));
+            // At least two rows show whole.
+            let second = s.inside("VeryLongGalaxyNameThatKeepsGoing01");
+            assert!(second.bottom() <= back_at.top() + 0.5, "{language} {width}: the second row {second:?} is not above Back {back_at:?}; first {row:?}; strip {top_controls:?}");
             // Chosen: the thing alone, Copy in sight; Back to the list, then out.
             s.press(Role::Button, Some(first));
             // The thing's name in sight; Copy on its card (scrolled to in a short window), and it works.
@@ -1344,7 +1347,7 @@ mod tests {
     fn home_and_add_mods_fit_the_smallest_windows() {
         let _words = in_language("UsEnglish");
         // The window's least, a 480 x 420 window at 125 %, and that narrow but tall, where the clock is at its full size.
-        for (width, height) in [(480.0, 420.0), (384.0, 336.0), (384.0, 700.0)] {
+        for (width, height) in [(480.0, 420.0), (384.0, 336.0), (320.0, 280.0), (384.0, 700.0)] {
             for language in luma_validate::LANGUAGES {
                 text::set_language(language);
                 // The clock at its widest: 12:58 PM in the 12-hour clock, 12:58 in the others.
@@ -1365,9 +1368,19 @@ mod tests {
                 );
                 // The hint whole, or its first sentence whole: never cut.
                 let (whole, short) = (say!("LumaLink.Window.Drop"), say!("LumaLink.Window.DropShort"));
-                let shown = if s.bounds(&whole).is_empty() { short } else { whole };
-                let hint = s.place_of(Role::Label, &shown);
-                assert!(s.in_window(hint) && !hint.intersects(settings) && !hint.intersects(add), "{language} {width}: the hint at {hint:?}");
+                let shown = [whole, short].into_iter().find(|t| !s.bounds(t).is_empty());
+                match shown {
+                    Some(shown) => {
+                        let hint = s.place_of(Role::Label, &shown);
+                        assert!(s.in_window(hint) && !hint.intersects(settings) && !hint.intersects(add) && !hint.intersects(clock[0]), "{language} {width} x {height}: the hint at {hint:?}, the clock at {:?}", clock[0]);
+                    }
+                    // No room for the hint even in the date's place: the date, and no cut hint.
+                    None => {
+                        assert!(![(480.0, 420.0), (384.0, 336.0)].contains(&(width, height)), "{language}: no hint at {width} x {height}");
+                        assert!(!s.words().iter().any(|w| w.ends_with("...")), "{language} {width}: {:?}", s.words());
+                        assert!(s.shows(&screen::clock().1), "{language} {width}: no date in {:?}", s.words());
+                    }
+                }
                 // The sheet.
                 s.app.add_menu = true;
                 s.frame();
