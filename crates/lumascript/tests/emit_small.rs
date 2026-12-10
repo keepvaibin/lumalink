@@ -2992,16 +2992,22 @@ fn machines_and_module_writes_stay_linear() {
         let (module, parsed) = lumascript::parse_module(&src);
         assert!(parsed.is_empty(), "{parsed:?}");
         let sources = [Source { path: "main".into(), module }, lumascript::check::std_source()];
-        let start = std::time::Instant::now();
-        let built = lumascript::on_compiler_stack(|| {
-            let checked = check::check(&sources, &[], ModFacts::of_game(&game));
-            let errors: Vec<_> = checked.diags.iter().filter(|(_, d)| !lumascript::diag::is_note(d.code)).take(3).collect();
-            assert!(errors.is_empty(), "{errors:?}");
-            emit::emit("machines", &sources, &checked, &game).map(|_| ()).map_err(|d| format!("{:?}", &d[..d.len().min(3)]))
-        })
-        .unwrap();
-        took.push(start.elapsed());
-        assert_eq!(built, Ok(()));
+        // The fastest of three: one build timed alone can be slowed several times over by the other tests running
+        // beside it.
+        let mut fastest = std::time::Duration::MAX;
+        for _ in 0..3 {
+            let start = std::time::Instant::now();
+            let built = lumascript::on_compiler_stack(|| {
+                let checked = check::check(&sources, &[], ModFacts::of_game(&game));
+                let errors: Vec<_> = checked.diags.iter().filter(|(_, d)| !lumascript::diag::is_note(d.code)).take(3).collect();
+                assert!(errors.is_empty(), "{errors:?}");
+                emit::emit("machines", &sources, &checked, &game).map(|_| ()).map_err(|d| format!("{:?}", &d[..d.len().min(3)]))
+            })
+            .unwrap();
+            fastest = fastest.min(start.elapsed());
+            assert_eq!(built, Ok(()));
+        }
+        took.push(fastest);
     }
     eprintln!("400: {:?}, 1600: {:?}", took[0], took[1]);
     // Four times the module: linear is about four times the time; a square, sixteen.
