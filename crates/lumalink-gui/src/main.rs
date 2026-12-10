@@ -1231,6 +1231,31 @@ mod tests {
         assert!(s.shows(&say!("LumaLink.Window.Kind.Folder")), "{:?}", s.words());
     }
 
+    /// Esc with Explorer's category list open closes the list only: Explorer stays, the focus on the list's button. The
+    /// next Esc goes back (MODQA-073: one Esc did both).
+    #[test]
+    fn esc_closes_explorers_category_list_before_it_leaves() {
+        let _words = in_language("German");
+        let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+        app.open_explorer(None);
+        let mut s = Screen::sized(app, 480.0, 420.0);
+        s.frame();
+        s.press(Role::ComboBox, None);
+        assert!(s.ctx.memory(|m| m.any_popup_open()), "the list opens: {:?}", s.words());
+        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        s.events.push(esc.clone());
+        s.frame();
+        s.frame();
+        assert!(!s.ctx.memory(|m| m.any_popup_open()), "Esc closes the list");
+        assert!(s.app.view == View::Explorer && s.app.explorer.is_some(), "Explorer stays: {:?}", s.words());
+        let combo = s.nodes.iter().find(|(_, n)| n.role() == Role::ComboBox).map(|(id, _)| *id);
+        assert!(combo.is_some() && s.focus == combo, "the focus is on the list's button: {:?} {combo:?}", s.focus);
+        s.events.push(esc);
+        s.frame();
+        s.frame();
+        assert!(s.app.view != View::Explorer, "the second Esc goes back");
+    }
+
     /// The explorer in the smallest window (480 x 420) in every language: the title, the kinds, the search and Back
     /// whole in the window and apart, the list under them; under 680 points the list and the chosen thing stack, Back
     /// going from the thing to the list and from the list out. In a wide window both stand side by side.
@@ -1472,6 +1497,8 @@ mod tests {
         close: bool,
         /// What the window told the system in the last frame (close, cancel a close).
         commands: Vec<egui::ViewportCommand>,
+        /// The control with the keyboard focus after the last frame.
+        focus: Option<NodeId>,
     }
 
     impl Screen {
@@ -1483,7 +1510,7 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             look::setup(&ctx);
-            let mut screen = Screen { ctx, app, nodes: vec![], events: vec![], dropped: vec![], size: egui::vec2(width, height), close: false, commands: vec![] };
+            let mut screen = Screen { ctx, app, nodes: vec![], events: vec![], dropped: vec![], size: egui::vec2(width, height), close: false, commands: vec![], focus: None };
             screen.frame();
             screen
         }
@@ -1517,6 +1544,7 @@ mod tests {
             self.commands = out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default();
             if let Some(update) = out.platform_output.accesskit_update {
                 self.nodes = update.nodes;
+                self.focus = Some(update.focus);
             }
         }
 

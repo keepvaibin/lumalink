@@ -303,13 +303,18 @@ impl App {
                 let room = width - SEARCH_STACKED - chrome;
                 let words = ex.kind.word();
                 let size = (12..=16).rev().map(|n| n as f32).find(|n| ui.fonts(|f| f.layout_no_wrap(words.clone(), egui::FontId::proportional(*n), BLUE_INK).size().x) <= room).unwrap_or(12.0);
-                egui::ComboBox::from_id_salt("explore-kind").selected_text(RichText::new(words).size(size).color(BLUE_INK)).show_ui(ui, |ui| {
+                let open = ui.memory(|m| m.any_popup_open());
+                let combo = egui::ComboBox::from_id_salt("explore-kind").selected_text(RichText::new(words).size(size).color(BLUE_INK)).show_ui(ui, |ui| {
                     for kind in Category::ALL {
                         if ui.selectable_label(ex.kind == kind, RichText::new(kind.word()).size(16.0)).clicked() {
                             picked = Some(kind);
                         }
                     }
                 });
+                // Esc closed the list: the focus goes back to its button, so the keyboard carries on from there.
+                if open && !ui.memory(|m| m.any_popup_open()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    combo.response.request_focus();
+                }
             } else {
                 for kind in Category::ALL {
                     let words = RichText::new(kind.word()).size(16.0).color(if ex.kind == kind { BLUE_INK } else { INK });

@@ -218,7 +218,10 @@ impl App {
         }
         sky::backdrop(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect());
         self.update.poll(ctx);
-        if !ctx.wants_keyboard_input() && self.new_form.is_none() && !self.add_menu && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        // Esc goes back, unless a list is open over the page (Explorer's category list): then that list takes it
+        // (MODQA-073).
+        let list_open = ctx.memory(|m| m.any_popup_open());
+        if !ctx.wants_keyboard_input() && self.new_form.is_none() && !self.add_menu && !list_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.back();
         }
         egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
