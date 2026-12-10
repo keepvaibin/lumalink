@@ -726,7 +726,8 @@ pub fn big_button_width(painter: &Painter, label: &str, height: f32, least: f32)
 }
 
 /// The button that does what the screen is for (Install, Open): `big_button` with a blue face and white words; red
-/// when `danger` (Uninstall).
+/// when `danger` (Uninstall). Keyboard focus puts the plain buttons' blue ring around it (MODQA-065: the red face only
+/// turned a little lighter, so Enter's target could not be seen).
 pub fn primary_button(ui: &mut Ui, rect: Rect, id: Id, label: &str, enabled: bool, danger: bool) -> Response {
     let response = hit(ui, rect, id, label, enabled);
     let t = if enabled { lit(ui, &response) } else { 0.0 };
@@ -743,6 +744,9 @@ pub fn primary_button(ui: &mut Ui, rect: Rect, id: Id, label: &str, enabled: boo
     // A gloss on the upper half, as on the tiles.
     let inner = rounded(rect.shrink(2.0), (r - 2.0).max(1.0));
     outline(painter, &inner, Stroke::new(1.0_f32, Color32::from_white_alpha(if enabled { 90 } else { 40 })));
+    if enabled && response.has_focus() {
+        glow(painter, &rounded(rect.expand(3.0), r + 3.0), rect.center(), 1.0);
+    }
     let galley = label_fit(painter, label, rect.height() * 0.32, Color32::WHITE, rect.width() - 28.0);
     let top = rect.center().y - galley.size().y / 2.0;
     painter.galley(pos2(rect.center().x, top), galley, Color32::WHITE);

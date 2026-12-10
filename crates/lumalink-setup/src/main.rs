@@ -474,25 +474,32 @@ impl App {
         let y = m.bar_middle() - m.button / 2.0;
         let mut x = m.full.right() - m.margin;
         let mut pressed = None;
+        // Placed from the right; made from the left, so that Tab reaches them in reading order (Cancel before
+        // Uninstall, MODQA-065).
+        let mut placed = Vec::with_capacity(buttons.len());
         for (i, b) in buttons.iter().enumerate().rev() {
             let width = chrome::big_button_width(ui.painter(), &b.label, m.button, 120.0);
             x -= width;
-            let rect = Rect::from_min_size(pos2(x, y), vec2(width, m.button));
-            let id = Id::new(("bar", i, &b.label));
-            let response = if b.primary { chrome::primary_button(ui, rect, id, &b.label, b.enabled, b.danger) } else { chrome::big_button(ui, rect, id, &b.label, b.enabled) };
-            if response.clicked() {
-                pressed = Some(i);
-            }
+            placed.push((i, Rect::from_min_size(pos2(x, y), vec2(width, m.button))));
             x -= 12.0;
         }
         let left_edge = m.full.left() + m.margin;
-        if let Some(b) = left {
+        if let Some(b) = &left {
             let width = chrome::big_button_width(ui.painter(), &b.label, m.button, 120.0);
             let rect = Rect::from_min_size(pos2(left_edge, y), vec2(width, m.button));
             if chrome::big_button(ui, rect, Id::new(("bar-left", &b.label)), &b.label, b.enabled).clicked() {
                 pressed = Some(buttons.len());
             }
-        } else if let Some(notice) = notice {
+        }
+        for (i, rect) in placed.into_iter().rev() {
+            let b = &buttons[i];
+            let id = Id::new(("bar", i, &b.label));
+            let response = if b.primary { chrome::primary_button(ui, rect, id, &b.label, b.enabled, b.danger) } else { chrome::big_button(ui, rect, id, &b.label, b.enabled) };
+            if response.clicked() {
+                pressed = Some(i);
+            }
+        }
+        if let (None, Some(notice)) = (&left, notice) {
             // A notice in the space the buttons leave, in the middle of the bar's height.
             let width = (x - 12.0 - left_edge).max(80.0);
             let galley = chrome::fitted(ui.painter(), notice, chrome::body(13.0), RED, width, 3, Align::Min);
@@ -901,6 +908,37 @@ mod tests {
 
     fn found() -> Found {
         Found { folder: PathBuf::from("LumaLink"), version: "1.0.0".into() }
+    }
+
+    /// One frame with Tab pressed or not: the number of shapes it painted.
+    fn frame_tab(app: &mut App, ctx: &egui::Context, tab: bool) -> usize {
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(SIZE[0], SIZE[1]))), ..Default::default() };
+        if tab {
+            input.events.push(egui::Event::Key { key: Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        }
+        ctx.run(input, |ctx| app.ui(ctx)).shapes.len()
+    }
+
+    /// The uninstall question by keyboard (MODQA-065): Tab reaches Cancel first, then the red Uninstall, and focus on
+    /// Uninstall is drawn (a ring around it), not only a slightly lighter face.
+    #[test]
+    fn the_keyboard_reaches_cancel_first_and_sees_focus_on_uninstall() {
+        let ctx = egui::Context::default();
+        look::setup(&ctx);
+        let mut app = App::new(Choices::last());
+        app.page = Page::ConfirmRemove(found(), AskedFrom::Choose);
+        let (cancel, uninstall) = (say!("LumaLink.Setup.Cancel"), say!("LumaLink.Setup.Uninstall"));
+        let (cancel_id, uninstall_id) = (Id::new(("bar", 0usize, &cancel)), Id::new(("bar", 1usize, &uninstall)));
+        let unfocused = frame_tab(&mut app, &ctx, false);
+        assert_eq!(ctx.memory(|m| m.focused()), None);
+        frame_tab(&mut app, &ctx, true);
+        frame_tab(&mut app, &ctx, false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(cancel_id), "the first Tab");
+        frame_tab(&mut app, &ctx, true);
+        let focused = frame_tab(&mut app, &ctx, false);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(uninstall_id), "the second Tab");
+        assert!(focused >= unfocused + 4, "no ring around the focused Uninstall: {focused} shapes, {unfocused} with nothing focused");
+        assert!(matches!(app.page, Page::ConfirmRemove(..)), "Tab chooses nothing");
     }
 
     /// Closing the window while it installs or removes would leave LumaLink half written: the close is refused until
