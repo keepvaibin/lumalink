@@ -491,10 +491,13 @@ pub enum Install {
     NotPacked(Box<Report>, PackOutcome),
     /// A .luma the validator refuses.
     Refused(Box<Report>),
+    /// A .lumas the game's pack check refuses.
+    PackRefused(Box<crate::modpack::PackReport>),
 }
 
-/// The mod at `path` (a folder, packed first as `pack` packs it, or a .luma) imported into the installed
-/// game's mods by the game's own mod tool (`--import-mod`, as the launcher's Mods page does). `inputs` resolved;
+/// The mod at `path` (a folder, packed first as `pack` packs it, a .luma, or a .lumas modpack checked by the game's
+/// pack check) imported into the installed game's mods by the game's own mod tool (`--import-mod`, as the launcher's
+/// Mods page does). `inputs` resolved;
 /// `game_args` the arguments `start` will give the game (their folder options are the import's too).
 pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
     install_seen(path, inputs, found, game_args, &mut Vec::new())
@@ -560,7 +563,9 @@ fn install_seen(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[Os
 /// game's mod tool, which says it (L800).
 fn needs_to_import(luma: &Path, found: &Installed, inputs: &Inputs, game_args: &[OsString], seen: &[String]) -> Vec<(String, PathBuf)> {
     let mods = game_mods_folder(found, game_args);
-    needs_of(&luma_file::read_entry(luma, "luma.json").unwrap_or_default())
+    // A modpack's: its members' needs that no member answers.
+    let needs = if crate::modpack::is_modpack(luma) { crate::modpack::outside_needs(luma) } else { needs_of(&luma_file::read_entry(luma, "luma.json").unwrap_or_default()) };
+    needs
         .into_iter()
         .filter(|need| !seen.contains(need) && !mods.join(need).is_dir())
         .filter_map(|need| bundled_luma(&need, found, inputs).map(|file| (need, file)))
@@ -646,7 +651,15 @@ fn tool_answer(said: &str) -> Option<serde_json::Value> {
 /// The mod at `path` checked as [`install`] checks it, as a .luma: a folder packed into `dir`, a .luma validated. Err:
 /// what to answer instead (it does not pack, or the validator refuses it).
 fn checked_luma(path: &Path, inputs: &Inputs, dir: &Path) -> Result<std::result::Result<PathBuf, Install>> {
-    if path.is_dir() {
+    if path.is_dir() && crate::modpack::is_modpack(path) {
+        // A modpack folder: packed as `pack-modpack` packs it, the game's pack check passed.
+        let output = dir.join("pack.lumas");
+        let (report, packed) = crate::modpack::pack_modpack(path, Some(output.clone()), inputs)?;
+        if packed.is_none() || !report.passed() {
+            return Ok(Err(Install::PackRefused(Box::new(report))));
+        }
+        Ok(Ok(output))
+    } else if path.is_dir() {
         // The game imports a .luma by the id inside it; the file's own name is not read.
         let output = dir.join("mod.luma");
         let (report, outcome) = pack(path, Some(output.clone()), inputs)?;
@@ -654,6 +667,13 @@ fn checked_luma(path: &Path, inputs: &Inputs, dir: &Path) -> Result<std::result:
             return Ok(Err(Install::NotPacked(Box::new(report), outcome)));
         }
         Ok(Ok(output))
+    } else if path.is_file() && crate::modpack::is_modpack(path) {
+        // A .lumas: the game's own pack check, as the Mods page runs it before it imports one.
+        let report = crate::modpack::check(path, inputs)?;
+        if !report.passed() {
+            return Ok(Err(Install::PackRefused(Box::new(report))));
+        }
+        Ok(Ok(path.to_path_buf()))
     } else if path.is_file() {
         let report = validate(path, inputs)?;
         if !report.passed() {
@@ -676,6 +696,9 @@ fn game_mods_folder(found: &Installed, game_args: &[OsString]) -> PathBuf {
 /// running"), so every reload loaded the build from before (MODQA-040). LumaLink checks the mod as an import does and
 /// writes it into the installed mod's folder itself, in place, file by file; a mod not installed yet is imported.
 pub fn install_for_reload(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
+    if crate::modpack::is_modpack(path) {
+        return install(path, inputs, found, game_args);
+    }
     let packed = tempfile::tempdir()?;
     let luma = match checked_luma(path, inputs, packed.path())? {
         Ok(luma) => luma,
@@ -1716,6 +1739,66 @@ mod tests {
         // The mods folder is the one the game's arguments name.
         let settings = dir.path().join("s");
         assert_eq!(needs_to_import(&luma, &found, &inputs, &["--settings".into(), settings.into_os_string()], &[]).len(), 2);
+    }
+
+    /// A modpack installs as the game's Mods page imports one: a .lumas the pack check passes goes to the game's mod
+    /// tool as it is, a folder is packed first, one the check refuses never reaches the game; and the needs of its
+    /// members that no member answers (LumaKit) are imported first.
+    #[test]
+    fn a_modpack_installs_through_the_pack_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let program_folder = dir.path().join("bin");
+        std::fs::create_dir_all(program_folder.join("luma").join("mods")).unwrap();
+        std::fs::write(program_folder.join(crate::installed::PROGRAM), b"").unwrap();
+        let found = Installed { pak: dir.path().join("game.pak"), data: dir.path().join("data"), root: None, version: Some(program_folder.clone()) };
+        let kit = dir.path().join("kit");
+        assert!(matches!(new_mod(&kit, "lumakit", "LumaKit", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let shipped = program_folder.join("luma").join("mods").join("lumakit.luma");
+        assert!(matches!(pack(&kit, Some(shipped.clone()), &Inputs::none()).unwrap().1, PackOutcome::Packed { .. }));
+        // Two members: the first needs LumaKit and the second; the second needs nothing.
+        let pack_folder = dir.path().join("pack");
+        std::fs::create_dir_all(pack_folder.join("mods")).unwrap();
+        for (id, needs) in [("test.first", serde_json::json!([{ "id": "lumakit", "version": "*" }, { "id": "test.second", "version": "*" }])), ("test.second", serde_json::json!([]))] {
+            let folder = dir.path().join(id);
+            assert!(matches!(new_mod(&folder, id, id, "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+            let mut manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("luma.json")).unwrap()).unwrap();
+            manifest["needs"] = needs;
+            std::fs::write(folder.join("luma.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+            crate::luma_file::write(&crate::luma_file::folder_files(&folder).unwrap(), &pack_folder.join("mods").join(format!("{id}.luma"))).unwrap();
+        }
+        let pack_json = r#"{ "format": "1.0", "id": "test.pack", "version": "1.0.0", "name": "Pack", "summary": "Two mods.", "authors": ["Me"],
+  "game": { "id": "RMG" }, "mods": [ { "file": "mods/test.first.luma" }, { "file": "mods/test.second.luma" } ] }"#;
+        std::fs::write(pack_folder.join("pack.json"), pack_json).unwrap();
+        // The check finds LumaKit where a session's inputs name it (the player's mod folder here).
+        let mine = dir.path().join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::copy(&shipped, mine.join("lumakit.luma")).unwrap();
+        let inputs = Inputs { mods: Some(mine), ..Inputs::none() };
+        let staged = tempfile::tempdir().unwrap();
+        // A folder: packed, the check passing it.
+        let packed = match checked_luma(&pack_folder, &inputs, staged.path()).unwrap() {
+            Ok(file) => file,
+            Err(Install::PackRefused(r)) => panic!("{:?}", crate::modpack::report_lines(&r)),
+            Err(_) => panic!("not a pack's answer"),
+        };
+        assert!(crate::modpack::is_modpack(&packed) && packed.is_file());
+        // The .lumas: the same file.
+        let lumas = dir.path().join("test.pack.lumas");
+        std::fs::copy(&packed, &lumas).unwrap();
+        assert!(matches!(checked_luma(&lumas, &inputs, staged.path()).unwrap(), Ok(file) if file == lumas));
+        // Only LumaKit is imported first: test.second is the pack's own.
+        assert_eq!(needs_to_import(&lumas, &found, &inputs, &[], &[]), [("lumakit".to_string(), shipped.clone())]);
+        // A .lumas the check refuses (its members' files as stored, the second's checksum wrong) is never imported.
+        let wrong = std::fs::read_to_string(pack_folder.join("pack.json")).unwrap().replace(r#"{ "file": "mods/test.second.luma" }"#, r#"{ "file": "mods/test.second.luma", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" }"#);
+        std::fs::write(pack_folder.join("pack.json"), wrong).unwrap();
+        let refused = dir.path().join("refused.lumas");
+        crate::luma_file::write(&crate::luma_file::folder_files(&pack_folder).unwrap(), &refused).unwrap();
+        assert!(matches!(checked_luma(&refused, &inputs, staged.path()).unwrap(), Err(Install::PackRefused(_))));
+        // A folder the check refuses (a stray file under mods/) is not packed.
+        std::fs::write(pack_folder.join("mods").join("stray.luma"), b"x").unwrap();
+        let again = tempfile::tempdir().unwrap();
+        assert!(matches!(checked_luma(&pack_folder, &inputs, again.path()).unwrap(), Err(Install::PackRefused(_))));
+        assert!(!again.path().join("pack.lumas").exists());
     }
 
     #[test]

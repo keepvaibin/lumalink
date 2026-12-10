@@ -557,6 +557,32 @@ pub fn toolkit(target: &Path) -> Option<PathBuf> {
     found.into_iter().next()
 }
 
+/// The dev toolkit a session of the mod `playing` loads.
+#[derive(Debug, PartialEq)]
+pub enum Toolkit {
+    /// The target's, loaded with the mod.
+    Bundled(PathBuf),
+    /// The mod played is the dev toolkit itself (the target's has its id): it is played, and the target's copy is not
+    /// loaded over it.
+    Own(PathBuf),
+    /// The target has none.
+    None,
+}
+
+/// The dev toolkit of a session of the mod `playing` (its id), from the target's folder.
+pub fn toolkit_for(target: Option<&Path>, playing: &str) -> Toolkit {
+    let Some(kit) = target.and_then(toolkit) else { return Toolkit::None };
+    let id = crate::luma_file::read_entry(&kit, "luma.json")
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .and_then(|m| m.get("id")?.as_str().map(str::to_string));
+    if id.as_deref() == Some(playing) {
+        Toolkit::Own(kit)
+    } else {
+        Toolkit::Bundled(kit)
+    }
+}
+
 /// Session files and their acks older than an hour: no game will take them any more.
 fn sweep(folder: &Path) {
     let old = |p: &Path| p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(3600));
@@ -595,6 +621,23 @@ pub fn utc_text(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Playing the dev toolkit's own project (MODQA-062): the target's copy, with the same id, is not loaded over it;
+    /// any other mod gets the target's toolkit; a target without one, none.
+    #[test]
+    fn the_toolkits_own_project_is_played_not_the_targets_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("project");
+        assert!(matches!(crate::jobs::new_mod(&project, "lumakit-dev-toolkit", "Toolkit", "One line.", &["Me".into()]).unwrap(), crate::jobs::NewMod::Made(_)));
+        let target = dir.path().join("target");
+        std::fs::create_dir_all(target.join(TOOLKIT)).unwrap();
+        let kit = target.join(TOOLKIT).join("lumakit-dev-toolkit-1.0.2.luma");
+        crate::luma_file::write(&crate::luma_file::folder_files(&project).unwrap(), &kit).unwrap();
+        assert_eq!(toolkit_for(Some(&target), "lumakit-dev-toolkit"), Toolkit::Own(kit.clone()));
+        assert_eq!(toolkit_for(Some(&target), "my-mod"), Toolkit::Bundled(kit));
+        assert_eq!(toolkit_for(Some(&dir.path().join("none")), "my-mod"), Toolkit::None);
+        assert_eq!(toolkit_for(None, "my-mod"), Toolkit::None);
+    }
 
     #[test]
     fn the_games_answer_is_read() {
@@ -855,6 +898,8 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(TOOLKIT)).unwrap();
         std::fs::write(dir.path().join(TOOLKIT).join("readme.txt"), "x").unwrap();
         std::fs::write(dir.path().join(TOOLKIT).join("lumakit-dev-toolkit.luma"), "x").unwrap();
+        // A file that is no .luma has no id: the target's toolkit, loaded.
+        assert_eq!(toolkit_for(Some(dir.path()), "lumakit-dev-toolkit"), Toolkit::Bundled(dir.path().join(TOOLKIT).join("lumakit-dev-toolkit.luma")));
         assert_eq!(toolkit(dir.path()), Some(dir.path().join(TOOLKIT).join("lumakit-dev-toolkit.luma")));
     }
 }

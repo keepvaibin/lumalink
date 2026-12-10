@@ -49,6 +49,9 @@ struct Measure {
     tab: f32,
 }
 
+/// Open files' mods: mods, modpacks, archives of Wii mods, models and patches.
+pub(crate) const MOD_FILES: &[&str] = &["luma", "lumas", "zip", "7z", "rar", "glb", "gltf", "xdelta", "vcdiff", "bps", "ips", "ppf"];
+
 impl Measure {
     fn of(full: Rect) -> Measure {
         let width = full.width().min(full.height() * 16.0 / 9.0).round();
@@ -123,9 +126,17 @@ pub(crate) fn name_of(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The moment the clock shows in a test, in place of now.
+    pub(crate) static CLOCK_AT: std::cell::Cell<Option<jiff::civil::DateTime>> = const { std::cell::Cell::new(None) };
+}
+
 /// The clock and date in the window's language, and the seconds to the next minute.
-fn clock() -> (String, String, u64) {
-    let now = jiff::Zoned::now();
+pub(crate) fn clock() -> (String, String, u64) {
+    let now = jiff::Zoned::now().datetime();
+    #[cfg(test)]
+    let now = CLOCK_AT.with(|at| at.get()).unwrap_or(now);
     let (h, m) = (now.hour(), now.minute());
     let twelve = text::language() == "UsEnglish";
     let hour = if twelve { ((h + 11) % 12 + 1).to_string() } else { format!("{h:02}") };
@@ -177,8 +188,31 @@ impl App {
     /// One frame of the window (eframe's update, and the tests' frames).
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.take_done();
+        // Settings' disc import and VS Code run on threads of their own: heard on every screen, not only in Settings.
+        if self.import.poll() {
+            ctx.request_repaint();
+        }
+        self.vscode.poll();
+        if self.import.working() || self.vscode.working() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        // The game files are written while the import runs: the window stays open, and says why.
+        if self.import.working() {
+            if ctx.input(|i| i.viewport().close_requested()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.close_held = true;
+            }
+        } else {
+            self.close_held = false;
+        }
+        // A file dropped while the Add mods choices or the New mod form are open is not taken: it would open its own
+        // screen under them.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
-        self.added(dropped);
+        if self.add_menu || self.new_form.is_some() {
+            drop(dropped);
+        } else {
+            self.added(dropped);
+        }
         if self.items.iter().any(|i| i.busy) {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
@@ -201,14 +235,58 @@ impl App {
             }
         });
         self.banner(ctx);
+        self.running(ctx);
         self.add_window(ctx);
         self.new_window(ctx);
+        self.keep_tiles();
+    }
+
+    /// Settings' jobs still running, on the other screens: a small card at the top (the disc import with Cancel).
+    fn running(&mut self, ctx: &egui::Context) {
+        if matches!(self.view, View::Settings | View::Languages) || !(self.import.working() || self.vscode.working()) {
+            return;
+        }
+        let top = if self.update.showing() { 120.0 } else { 10.0 };
+        egui::Area::new(Id::new("running")).order(Order::Foreground).anchor(Align2::CENTER_TOP, vec2(0.0, top)).show(ctx, |ui| {
+            chrome::card().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+                ui.set_max_width((ctx.screen_rect().width() - 48.0).min(520.0));
+                if let Some(progress) = self.import.progress() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(progress).size(14.0).color(SOFT));
+                        if !self.import.cancelling() && ui.button(say!("LumaLink.Window.Cancel")).clicked() {
+                            self.import.cancel();
+                        }
+                    });
+                    if self.close_held {
+                        ui.add(Label::new(RichText::new(say!("LumaLink.Window.CloseWhileImporting")).size(14.0).color(AMBER)).wrap());
+                    }
+                }
+                if self.vscode.working() {
+                    ui.label(RichText::new(say!("LumaLink.Window.VsCode.Working")).size(14.0).color(SOFT));
+                }
+            });
+        });
+    }
+
+    /// A job is running that the update's restart would cut: a mod's, the disc import, the VS Code install. The update
+    /// banner waits for them.
+    pub(crate) fn update_waits(&self) -> bool {
+        self.items.iter().any(|i| i.busy) || self.import.working() || self.vscode.working()
+    }
+
+    /// A job that writes is running (a mod's, the disc import): the target, the game and the imported files stay as
+    /// they are until it ends.
+    fn writing(&self) -> bool {
+        self.import.working() || self.items.iter().any(|i| i.busy)
     }
 
     /// Paths dropped or chosen: one opens its own screen, several show the page with the last of them.
     fn added(&mut self, paths: Vec<PathBuf>) {
         let one = paths.len() == 1;
         let Some(last) = paths.into_iter().map(|p| self.add(p)).last() else { return };
+        if self.view == View::Explorer {
+            self.leave_explorer();
+        }
         self.view = View::Home;
         if one {
             self.chosen = Some(last);
@@ -221,7 +299,9 @@ impl App {
     /// One screen back: a mod's screen and Settings to home, the languages to Settings.
     fn back(&mut self) {
         if self.chosen.is_none() && self.view == View::Explorer {
-            self.leave_explorer();
+            if !self.explorer.as_mut().is_some_and(explorer::Explorer::back_to_list) {
+                self.leave_explorer();
+            }
         } else if self.chosen.is_some() {
             self.chosen = None;
         } else {
@@ -243,7 +323,7 @@ impl App {
     fn open_files(&mut self) {
         let files = rfd::FileDialog::new()
             .set_title(say!("LumaLink.Window.OpenFiles"))
-            .add_filter(say!("LumaLink.Window.Filter.Mods"), &["luma", "zip", "7z", "rar", "glb", "gltf", "xdelta", "vcdiff", "bps", "ips", "ppf"])
+            .add_filter(say!("LumaLink.Window.Filter.Mods"), MOD_FILES)
             .add_filter(say!("LumaLink.Window.Filter.All"), &["*"])
             .pick_files()
             .unwrap_or_default();
@@ -347,10 +427,22 @@ impl App {
         let (time, date, next) = clock();
         ctx.request_repaint_after(std::time::Duration::from_secs(next));
         let middle = area.center().x;
-        let clock_galley = painter.layout_no_wrap(time, chrome::body((dip * 1.05).clamp(30.0, 46.0).round()), chrome::CLOCK);
+        // Its largest size from the dip's down to 16 that fits between the round buttons' sockets (MODQA-059: at the
+        // smallest size it ran over both).
+        let room = (right.x - socket) - (left.x + socket) - 2.0 * m.gap;
+        let mut clock_size = (dip * 1.05).clamp(30.0, 46.0).round();
+        let clock_galley = loop {
+            let galley = painter.layout_no_wrap(time.clone(), chrome::body(clock_size), chrome::CLOCK);
+            if galley.size().x <= room || clock_size <= 16.0 {
+                break galley;
+            }
+            clock_size -= 1.0;
+        };
         // Its figures standing on the dip's edge, as on a shelf.
         let clock_top = bar_top + dip - clock_galley.size().y * 0.92;
-        painter.galley(pos2(middle - clock_galley.size().x / 2.0, clock_top), clock_galley, chrome::CLOCK);
+        let clock_rect = Rect::from_min_size(pos2(middle - clock_galley.size().x / 2.0, clock_top), clock_galley.size());
+        ui.interact(clock_rect, Id::new("clock"), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &time));
+        painter.galley(clock_rect.min, clock_galley, chrome::CLOCK);
 
         // Below the dip, between the round buttons: the date, and above it what to do while there is nothing yet. The
         // two are one block, centred both ways in that space.
@@ -361,27 +453,35 @@ impl App {
         let date_galley = painter.layout_no_wrap(date, chrome::bold((m.bar * 0.15).clamp(17.0, 22.0).round()), INK);
         let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let spacing = 6.0;
-        let hint = (self.items.is_empty() || hovering_files).then(|| {
-            // The largest size from 15 down to 12 at which it fits in two rows above the date.
-            let room = below.height() - date_galley.size().y - spacing;
-            let words = say!("LumaLink.Window.Drop");
-            let mut size = 15.0;
-            loop {
-                let galley = chrome::fitted(&painter, &words, chrome::body(size), INK, below.width(), 2, Align::Center);
-                if galley.size().y <= room || size <= 12.0 {
-                    break galley;
+        // The hint: the largest size from 15 down to 12 at which it fits whole in two rows above the date; else its
+        // first sentence alone; in a window too small for that beside the date, the hint in the date's place, in as
+        // many as six rows in a narrow one (MODQA-059: it was cut in the middle). It is never cut.
+        let fit = |words: &str, room: f32| {
+            (12..=15).rev().map(|size| chrome::fitted(&painter, words, chrome::body(size as f32), INK, below.width(), 2, Align::Center)).find(|g| g.size().y <= room && !g.elided && !g.text().ends_with("..."))
+        };
+        let with_date = below.height() - date_galley.size().y - spacing;
+        let (whole, short) = (say!("LumaLink.Window.Drop"), say!("LumaLink.Window.DropShort"));
+        let (hint, date) = if self.items.is_empty() || hovering_files {
+            match fit(&whole, with_date).or_else(|| fit(&short, with_date)) {
+                Some(hint) => (Some(hint), true),
+                None => {
+                    let alone = fit(&short, below.height()).unwrap_or_else(|| chrome::fitted(&painter, &short, chrome::body(12.0), INK, below.width(), 6, Align::Center));
+                    (Some(alone), false)
                 }
-                size -= 1.0;
             }
-        });
-        let block = hint.as_ref().map_or(0.0, |h| h.size().y + spacing) + date_galley.size().y;
+        } else {
+            (None, true)
+        };
+        let block = hint.as_ref().map_or(0.0, |h| h.size().y) + if date { date_galley.size().y + if hint.is_some() { spacing } else { 0.0 } } else { 0.0 };
         let mut y = (below.center().y - block / 2.0).round();
         if let Some(hint) = hint {
             let height = hint.size().y;
             ui.put(Rect::from_min_size(pos2(below.left(), y), vec2(below.width(), height)), Label::new(hint).halign(Align::Center));
             y += height + spacing;
         }
-        painter.galley(pos2(middle - date_galley.size().x / 2.0, y), date_galley, INK);
+        if date {
+            painter.galley(pos2(middle - date_galley.size().x / 2.0, y), date_galley, INK);
+        }
     }
 
     /// The pages of tiles in `grid`, the page tabs on the window's edges.
@@ -643,6 +743,7 @@ impl App {
                         let end = if l == now { End::Chosen } else { End::Nothing };
                         if chrome::row(ui, row_size, Id::new(("language", l)), words::name(l), None, end, true).clicked() {
                             text::set_language(l);
+                            self.keep_language(l);
                             go = Some(View::Settings);
                         }
                     }
@@ -698,8 +799,10 @@ impl App {
             ui.add_sized(vec2(size.x - 56.0, 0.0), Label::new(RichText::new(text).size(14.0).color(color)).wrap());
         };
         // The game target: the Nebula release mods are made for. Pressed, the next one there is.
+        // While the disc import or a mod's job runs, what they read and write stays as it is.
+        let free = !self.writing();
         let all = targets::all();
-        let many = all.len() > 1;
+        let many = all.len() > 1 && free;
         let name = self.session.target.name().to_string();
         if chrome::row(ui, size, Id::new("target"), &say!("LumaLink.Window.Target"), None, End::Value(name, SOFT), many).clicked() && many {
             let at = all.iter().position(|t| t.id() == self.session.target.id()).unwrap_or(0);
@@ -717,7 +820,7 @@ impl App {
             None => (String::new(), AMBER),
         };
         ui.add_space(gap);
-        if chrome::row(ui, size, Id::new("game"), &say!("LumaLink.Window.ChooseGame"), None, End::Value(value, color), true).clicked() {
+        if chrome::row(ui, size, Id::new("game"), &say!("LumaLink.Window.ChooseGame"), None, End::Value(value, color), free).clicked() && free {
             self.choose_game();
         }
         if game.is_none() {
@@ -725,29 +828,30 @@ impl App {
         }
 
         // The player's own disc, prepared as the target's game files where LumaLink keeps them (never Nebula's own).
-        let importing = matches!(self.import, DiscImport::Working(..));
-        if self.import.poll() {
-            ui.ctx().request_repaint();
-        }
+        let importing = self.import.working();
         ui.add_space(gap);
-        if chrome::row(ui, size, Id::new("import"), &say!("LumaLink.Window.ImportDisc"), None, End::Nothing, !importing).clicked() && !importing {
+        if chrome::row(ui, size, Id::new("import"), &say!("LumaLink.Window.ImportDisc"), None, End::Nothing, free).clicked() && free {
             self.import_disc();
         }
-        let said = match &self.import {
-            DiscImport::Idle => None,
-            DiscImport::Working(_, (done, whole)) => {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-                let percent = if *whole == 0 { 0 } else { done * 100 / whole };
-                Some((say!("LumaLink.Import.Progress", percent = percent), SOFT))
+        if let Some(progress) = self.import.progress() {
+            // The progress, and Cancel beside it.
+            ui.add_space(gap / 2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.set_max_width(size.x - 56.0);
+                ui.label(RichText::new(progress).size(14.0).color(SOFT));
+                if !self.import.cancelling() && ui.button(say!("LumaLink.Window.Cancel")).clicked() {
+                    self.import.cancel();
+                }
+            });
+            if self.close_held {
+                note(ui, say!("LumaLink.Window.CloseWhileImporting"), AMBER);
             }
-            DiscImport::Said(text, color) => Some((text.clone(), *color)),
-        };
-        if let Some((text, color)) = said {
-            note(ui, text, color);
+        } else if let DiscImport::Said(text, color) = &self.import {
+            note(ui, text.clone(), *color);
         }
         if !importing && self.session.target.imported_game().is_some() {
             ui.add_space(gap);
-            if chrome::row(ui, size, Id::new("remove-import"), &say!("LumaLink.Window.RemoveImport"), None, End::Nothing, true).clicked() {
+            if chrome::row(ui, size, Id::new("remove-import"), &say!("LumaLink.Window.RemoveImport"), None, End::Nothing, free).clicked() && free {
                 let name = self.session.target.name().to_string();
                 self.import = match targets::remove_imported(&self.session.target) {
                     Ok(true) => DiscImport::Said(say!("LumaLink.Import.Removed", name = name), SOFT),
@@ -757,11 +861,11 @@ impl App {
             }
         }
         ui.add_space(gap);
-        if chrome::row(ui, size, Id::new("add-target"), &say!("LumaLink.Window.AddTarget"), None, End::Nothing, true).clicked() {
+        if chrome::row(ui, size, Id::new("add-target"), &say!("LumaLink.Window.AddTarget"), None, End::Nothing, free).clicked() && free {
             self.add_target();
         }
         ui.add_space(gap);
-        if chrome::row(ui, size, Id::new("sync-target"), &say!("LumaLink.Window.SyncTarget"), None, End::Nothing, true).clicked() {
+        if chrome::row(ui, size, Id::new("sync-target"), &say!("LumaLink.Window.SyncTarget"), None, End::Nothing, free).clicked() && free {
             self.sync_target();
         }
         let language = words::name(text::language()).to_string();
@@ -791,19 +895,15 @@ impl App {
         if chrome::row(ui, size, Id::new("explore"), &say!("LumaLink.Window.Explore"), None, End::Nothing, true).clicked() {
             self.open_explorer(None);
         }
-        // LumaScript in Visual Studio Code: errors, completion and help as a mod's code is typed.
-        self.vscode.poll();
-        let working = matches!(self.vscode, VsCode::Working(_));
+        // LumaScript in Visual Studio Code: errors, completion and help as a mod's code is typed (polled in ui()).
+        let working = self.vscode.working();
         ui.add_space(gap);
         if chrome::row(ui, size, Id::new("vscode"), &say!("LumaLink.Window.VsCode"), None, End::Nothing, !working).clicked() && !working {
             self.vscode = VsCode::start();
         }
         let said = match &self.vscode {
             VsCode::Idle => None,
-            VsCode::Working(_) => {
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-                Some((say!("LumaLink.Window.VsCode.Working"), SOFT))
-            }
+            VsCode::Working(_) => Some((say!("LumaLink.Window.VsCode.Working"), SOFT)),
             VsCode::Said(text, color) => Some((text.clone(), *color)),
         };
         if let Some((text, color)) = said {
@@ -846,7 +946,9 @@ impl App {
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(3));
         }
         let ready = self.session.link.ready().is_some();
-        let refusal = self.session.link.refusal().filter(|_| matches!(kind, Kind::Folder | Kind::Luma));
+        let installs = matches!(kind, Kind::Folder | Kind::Luma | Kind::Modpack);
+        let main_installs = matches!(kind, Kind::Folder | Kind::Luma) || (kind == Kind::Modpack && !path.is_dir());
+        let refusal = self.session.link.refusal().filter(|_| installs);
         let mut outer = ui.new_child(UiBuilder::new().max_rect(content));
         egui::ScrollArea::vertical().id_salt(("screen", id)).auto_shrink([false, false]).show(&mut outer, |inner| {
             // The cards' shadows show past the sides (only up and down scroll).
@@ -949,12 +1051,18 @@ impl App {
                                             if button(ui, "LumaLink.Window.PackModpack") {
                                                 job = Some((id, Job::PackModpack));
                                             }
+                                            if install(ui) {
+                                                job = Some((id, Job::Install { play: false, saves: self.dev_saves, toolkit: self.dev_toolkit }));
+                                            }
                                             if button(ui, "LumaLink.Window.Verify") {
                                                 if let Some(lumas) = rfd::FileDialog::new().add_filter("lumas", &["lumas"]).pick_file() {
                                                     add = Some((lumas, Job::Verify { folder: path.clone() }));
                                                 }
                                             }
                                         } else {
+                                            if install(ui) {
+                                                job = Some((id, Job::Install { play: false, saves: self.dev_saves, toolkit: self.dev_toolkit }));
+                                            }
                                             if button(ui, "LumaLink.Window.List") {
                                                 job = Some((id, Job::List));
                                             }
@@ -1062,16 +1170,16 @@ impl App {
         let main_words = match kind {
             Kind::Folder | Kind::Luma => say!("LumaLink.Window.Play"),
             Kind::Modpack if path.is_dir() => say!("LumaLink.Window.PackModpack"),
-            Kind::Modpack => say!("LumaLink.Window.Check"),
+            Kind::Modpack => say!("LumaLink.Window.Install"),
             Kind::Model => say!("LumaLink.Window.CharacterMod"),
             Kind::Other => say!("LumaLink.Window.MakeLuma"),
         };
-        let main_on = !busy && (ready || !matches!(kind, Kind::Folder | Kind::Luma));
+        let main_on = !busy && (ready || !main_installs);
         if chrome::primary_button(ui, main, Id::new("main"), &main_words, main_on, false).clicked() {
             match kind {
                 Kind::Folder | Kind::Luma => job = Some((id, Job::Install { play: true, saves: self.dev_saves, toolkit: self.dev_toolkit })),
                 Kind::Modpack if path.is_dir() => job = Some((id, Job::PackModpack)),
-                Kind::Modpack => job = Some((id, Job::Check)),
+                Kind::Modpack => job = Some((id, Job::Install { play: false, saves: self.dev_saves, toolkit: self.dev_toolkit })),
                 Kind::Model => job = Some((id, Job::CharacterMod { replaces: self.replaces.clone() })),
                 Kind::Other => {
                     if let Some(luma) = save_luma(&path) {
@@ -1161,7 +1269,9 @@ impl App {
         }
         let mut choice = None;
         let modal = egui::Modal::new(Id::new("add-menu")).frame(chrome::card().inner_margin(26.0)).backdrop_color(Color32::from_black_alpha(70)).show(ctx, |ui| {
-            let width = (ctx.screen_rect().width() - 120.0).clamp(300.0, 500.0);
+            // 500 points, narrower in a narrow window; the rows scroll when the window is too short for them, the title
+            // and Cancel always in sight (MODQA-059).
+            let width = (ctx.screen_rect().width() - 76.0).clamp(240.0, 500.0);
             ui.set_width(width);
             ui.label(RichText::new(say!("LumaLink.Window.Add")).font(chrome::bold(22.0)).color(INK));
             ui.add_space(14.0);
@@ -1170,14 +1280,17 @@ impl App {
                 ("LumaLink.Window.OpenFolder", "LumaLink.Window.OpenFolder.Detail"),
                 ("LumaLink.Window.New", "LumaLink.Window.New.Detail"),
             ];
-            for (n, (row, detail)) in rows.into_iter().enumerate() {
-                if n > 0 {
-                    ui.add_space(10.0);
+            let room = (ctx.screen_rect().height() - 190.0).max(90.0);
+            egui::ScrollArea::vertical().id_salt("add-rows").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                for (n, (row, detail)) in rows.into_iter().enumerate() {
+                    if n > 0 {
+                        ui.add_space(10.0);
+                    }
+                    if chrome::row(ui, vec2(width, 78.0), Id::new(("add-choice", n)), &text::say(row, &[]), Some(&text::say(detail, &[])), End::Nothing, true).clicked() {
+                        choice = Some(n);
+                    }
                 }
-                if chrome::row(ui, vec2(width, 78.0), Id::new(("add-choice", n)), &text::say(row, &[]), Some(&text::say(detail, &[])), End::Nothing, true).clicked() {
-                    choice = Some(n);
-                }
-            }
+            });
             ui.add_space(18.0);
             ui.vertical_centered(|ui| {
                 if ui.add_sized(vec2(150.0, 44.0), egui::Button::new(say!("LumaLink.Window.Cancel"))).clicked() {
@@ -1203,7 +1316,7 @@ impl App {
         if !self.update.showing() {
             return;
         }
-        let busy = self.items.iter().any(|i| i.busy);
+        let busy = self.update_waits();
         let width = (ctx.screen_rect().width() - 48.0).min(760.0);
         let mut close = false;
         egui::Area::new(Id::new("update")).order(Order::Foreground).anchor(Align2::CENTER_TOP, vec2(0.0, 16.0)).show(ctx, |ui| {

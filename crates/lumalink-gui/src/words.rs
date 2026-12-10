@@ -27,7 +27,13 @@ pub fn name(language: &str) -> &'static str {
 
 /// The language to start in.
 pub fn language() -> &'static str {
-    let wanted = std::env::var("LUMALINK_LANGUAGE").ok().filter(|l| !l.is_empty()).or_else(sys_locale::get_locale).unwrap_or_default();
+    // LUMALINK_LANGUAGE, else the one chosen in Settings (kept in the data folder), else the system's.
+    let wanted = std::env::var("LUMALINK_LANGUAGE")
+        .ok()
+        .filter(|l| !l.is_empty())
+        .or_else(|| lumalink_core::update::Settings::load().window_language)
+        .or_else(sys_locale::get_locale)
+        .unwrap_or_default();
     lumalink_core::text::language_for(&wanted)
 }
 

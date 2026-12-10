@@ -22,7 +22,9 @@ mod updates;
 
 use sky::{AMBER, BLUE_INK, GREEN, INK, RED, SOFT};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 
 /// What a dropped or opened path is, which says the jobs it has.
 #[derive(Clone, Copy, PartialEq)]
@@ -263,6 +265,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                 }
                 Install::NotPacked(r, outcome) => return Ok((pack_lines(&r, outcome, root).0, None)),
                 Install::Refused(r) => return Ok((report(&r, root), None)),
+                Install::PackRefused(r) => return Ok((modpack_report(&r), None)),
             };
             if play {
                 // A mod folder plays in dev mode (lumalink_core::dev) until the game is closed: with a Nebula that has
@@ -281,12 +284,13 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                     if dev_mode {
                         let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], saves, ..dev::Plan::default() };
                         if toolkit {
-                            match session.target.folder.as_deref().and_then(dev::toolkit) {
-                                Some(kit) => {
+                            match dev::toolkit_for(session.target.folder.as_deref(), id) {
+                                dev::Toolkit::Bundled(kit) => {
                                     lines.push(Line::words(say!("LumaLink.Run.Toolkit", file = kit.display()), SOFT));
                                     plan.mandatory.push(kit);
                                 }
-                                None => lines.push(Line::words(say!("LumaLink.Run.NoToolkit"), AMBER)),
+                                dev::Toolkit::Own(kit) => lines.push(Line::words(say!("LumaLink.Run.OwnToolkit", file = kit.display()), SOFT)),
+                                dev::Toolkit::None => lines.push(Line::words(say!("LumaLink.Run.NoToolkit"), AMBER)),
                             }
                         }
                         let written = dev::Session::write(&dev::sessions_folder(), &plan)?;
@@ -522,6 +526,10 @@ fn watch(path: &Path, id: &str, mods: &Path, game: jobs::Game, served: &std::col
                 *refused.borrow_mut() = report(&r, root);
                 Some(say!("LumaLink.Run.NotPacked"))
             }
+            Install::PackRefused(r) => {
+                *refused.borrow_mut() = modpack_report(&r);
+                Some(say!("LumaLink.Run.NotPacked"))
+            }
         })
     };
     while !watch.ended() {
@@ -656,6 +664,10 @@ impl VsCode {
         VsCode::Working(answer)
     }
 
+    fn working(&self) -> bool {
+        matches!(self, VsCode::Working(_))
+    }
+
     /// The answer, once it came.
     fn poll(&mut self) {
         let VsCode::Working(answer) = self else { return };
@@ -674,8 +686,9 @@ impl VsCode {
 /// Settings' Import disc: the player's disc prepared as the target's game files, on a thread of its own (minutes).
 enum DiscImport {
     Idle,
-    /// The bytes done and the whole as they come, then the answer.
-    Working(Receiver<ImportNews>, (u64, u64)),
+    /// The bytes done and the whole as they come, then the answer; Cancel sets the flag its progress reads, and the
+    /// import stops at its next step, changing nothing (targets::import_disc).
+    Working(Receiver<ImportNews>, (u64, u64), Arc<AtomicBool>),
     /// What came of it, and its colour.
     Said(String, Color32),
 }
@@ -687,26 +700,59 @@ enum ImportNews {
 
 impl DiscImport {
     fn start(target: targets::Target, disc: PathBuf) -> DiscImport {
+        DiscImport::start_job(move |progress| {
+            let done = targets::import_disc(&target, &disc, progress);
+            done.map(|made| say!("LumaLink.Import.Done", name = target.name(), game = made.game_id, path = made.pak.display())).map_err(|e| format!("{e:#}"))
+        })
+    }
+
+    /// `job` on a thread of its own, told the bytes done and the whole as it goes: what it says to that is false once
+    /// Cancel is pressed.
+    fn start_job(job: impl FnOnce(&mut dyn FnMut(u64, u64) -> bool) -> Result<String, String> + Send + 'static) -> DiscImport {
         let (sender, news) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
         std::thread::spawn(move || {
             let progress = sender.clone();
-            let mut told = std::time::Instant::now();
-            let done = targets::import_disc(&target, &disc, &mut |done, whole| {
-                if told.elapsed().as_millis() >= 200 {
-                    told = std::time::Instant::now();
+            let mut told: Option<std::time::Instant> = None;
+            let done = job(&mut |done, whole| {
+                if told.is_none_or(|t| t.elapsed().as_millis() >= 200) {
+                    told = Some(std::time::Instant::now());
                     let _ = progress.send(ImportNews::Progress(done, whole));
                 }
-                true
+                !stop.load(Ordering::Relaxed)
             });
-            let said = done.map(|made| say!("LumaLink.Import.Done", name = target.name(), game = made.game_id, path = made.pak.display()));
-            let _ = sender.send(ImportNews::Done(said.map_err(|e| format!("{e:#}"))));
+            let _ = sender.send(ImportNews::Done(done));
         });
-        DiscImport::Working(news, (0, 0))
+        DiscImport::Working(news, (0, 0), cancel)
+    }
+
+    fn working(&self) -> bool {
+        matches!(self, DiscImport::Working(..))
+    }
+
+    /// Cancel: the import stops at its next step.
+    fn cancel(&self) {
+        if let DiscImport::Working(_, _, cancel) = self {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Cancel was pressed and the import has not stopped yet.
+    fn cancelling(&self) -> bool {
+        matches!(self, DiscImport::Working(_, _, cancel) if cancel.load(Ordering::Relaxed))
+    }
+
+    /// The progress line while it runs.
+    fn progress(&self) -> Option<String> {
+        let DiscImport::Working(_, (done, whole), _) = self else { return None };
+        let percent = if *whole == 0 { 0 } else { done * 100 / whole };
+        Some(say!("LumaLink.Import.Progress", percent = percent))
     }
 
     /// The news since the last frame; true when the import ended.
     fn poll(&mut self) -> bool {
-        let DiscImport::Working(news, at) = self else { return false };
+        let DiscImport::Working(news, at, _) = self else { return false };
         loop {
             match news.try_recv() {
                 Err(std::sync::mpsc::TryRecvError::Empty) => return false,
@@ -738,6 +784,12 @@ struct App {
     game: Option<PathBuf>,
     /// Settings' Import disc, while it runs and what came of it.
     import: DiscImport,
+    /// The window was asked to close while the disc import writes: it stays open, and says why.
+    close_held: bool,
+    /// The data folder the tiles and the chosen language are kept in (MODQA-061), and the tiles last kept there. None:
+    /// nothing kept (the window's tests).
+    keep_in: Option<PathBuf>,
+    kept_tiles: Vec<PathBuf>,
     /// What came of Settings' Add target SDK, and its colour.
     target_said: Option<(String, Color32)>,
     replaces: String,
@@ -780,6 +832,9 @@ impl App {
             session,
             game: None,
             import: DiscImport::Idle,
+            close_held: false,
+            keep_in: None,
+            kept_tiles: Vec::new(),
             target_said: None,
             replaces: "mario".into(),
             accept_losses: false,
@@ -799,12 +854,48 @@ impl App {
             wheel: 0.0,
             card_height: 0.0,
         };
-        let added: Vec<u64> = paths.map(|p| app.add(p)).collect();
-        // One path given opens its screen.
-        if let [one] = added[..] {
-            app.chosen = Some(one);
-        }
+        app.open_given(paths);
         app
+    }
+
+    /// Paths given to the program: each a tile; one alone opens its screen.
+    fn open_given(&mut self, paths: impl Iterator<Item = PathBuf>) {
+        let added: Vec<u64> = paths.map(|p| self.add(p)).collect();
+        if let [one] = added[..] {
+            self.chosen = Some(one);
+        }
+    }
+
+    /// The tiles kept in `folder` back on Home (those still there), and the tiles kept there from now on.
+    fn restore(&mut self, folder: PathBuf) {
+        let kept = lumalink_core::update::Settings::load_from(&folder).window_tiles;
+        for path in kept.into_iter().filter(|p| p.exists()) {
+            self.add(path);
+        }
+        self.kept_tiles = self.items.iter().map(|i| i.path.clone()).collect();
+        self.keep_in = Some(folder);
+    }
+
+    /// The tiles, kept when they changed since they last were.
+    fn keep_tiles(&mut self) {
+        let Some(folder) = &self.keep_in else { return };
+        let tiles: Vec<PathBuf> = self.items.iter().map(|i| i.path.clone()).collect();
+        if tiles == self.kept_tiles {
+            return;
+        }
+        let mut settings = lumalink_core::update::Settings::load_from(folder);
+        settings.window_tiles = tiles.clone();
+        // A folder that cannot be written keeps nothing; the window goes on.
+        let _ = std::fs::create_dir_all(folder).map_err(anyhow::Error::from).and_then(|_| settings.save_to(folder));
+        self.kept_tiles = tiles;
+    }
+
+    /// The language chosen in Settings, kept for the next start.
+    fn keep_language(&self, language: &str) {
+        let Some(folder) = &self.keep_in else { return };
+        let mut settings = lumalink_core::update::Settings::load_from(folder);
+        settings.window_language = Some(language.to_string());
+        let _ = std::fs::create_dir_all(folder).map_err(anyhow::Error::from).and_then(|_| settings.save_to(folder));
     }
 
     /// The validator's inputs: the game.pak chosen, else the target's, with its self-description.
@@ -966,7 +1057,12 @@ fn main() -> eframe::Result<()> {
             // Paths given to the program (a file dropped on its icon, "Open with") are added as dropped ones are.
             // The chosen target, else the newest (a LUMALINK_TARGET that names none is the command line's to refuse).
             let session = Session::find(None).unwrap_or_else(|_| Session::of(targets::all().remove(0), lumalink_core::installed::Installed::find()));
-            let mut app = App::with(session, std::env::args_os().skip(1).map(PathBuf::from));
+            // The tiles of the last start first (MODQA-061), then the paths given.
+            let mut app = App::with(session, std::iter::empty());
+            if let Some(folder) = lumalink_core::update::data_folder() {
+                app.restore(folder);
+            }
+            app.open_given(std::env::args_os().skip(1).map(PathBuf::from));
             app.add_stopped(lumalink_core::running::left_over(lumalink_core::update::data_folder().as_deref()));
             app.update = Update::at_start();
             Ok(Box::new(Window {
@@ -985,6 +1081,344 @@ mod tests {
     //! read back from that tree, each answer checked against the library's own for the same job.
     use super::*;
     use eframe::egui::accesskit::{Action, ActionRequest, Node, NodeId, Role};
+    use screen::View;
+
+    /// The window's words are in one language at a time for the whole program: a test that reads them holds this
+    /// while it runs, so another test's language never changes them under it.
+    fn in_language(language: &str) -> std::sync::MutexGuard<'static, ()> {
+        static WORDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let held = WORDS.lock().unwrap_or_else(|e| e.into_inner());
+        text::set_language(language);
+        held
+    }
+
+    /// A modpack the pack check passes, written as a .lumas in `dir`.
+    fn a_lumas(dir: &Path) -> PathBuf {
+        let pack = dir.join("pack");
+        std::fs::create_dir_all(pack.join("mods")).unwrap();
+        let member = dir.join("member");
+        assert!(matches!(jobs::new_mod(&member, "test.member", "Member", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        lumalink_core::luma_file::write(&lumalink_core::luma_file::folder_files(&member).unwrap(), &pack.join("mods").join("member.luma")).unwrap();
+        let json = r#"{ "format": "1.0", "id": "test.pack", "version": "1.0.0", "name": "Pack", "summary": "One mod.", "authors": ["Me"], "game": { "id": "RMG" }, "mods": [ { "file": "mods/member.luma" } ] }"#;
+        std::fs::write(pack.join("pack.json"), json).unwrap();
+        let file = dir.join("test.pack.lumas");
+        let (report, packed) = lumalink_core::modpack::pack_modpack(&pack, Some(file.clone()), &jobs::Inputs::none()).unwrap();
+        assert!(packed.is_some(), "{:?}", lumalink_core::modpack::report_lines(&report));
+        file
+    }
+
+    /// Open files takes modpacks, and a .lumas is installed from its screen as a .luma is: Add to Nebula, the main
+    /// button too, refused with the game link's words when no Nebula is ready (a .lumas had only Check, List, Extract
+    /// and Verify).
+    #[test]
+    fn a_lumas_opens_and_installs_as_a_luma_does() {
+        let _words = in_language("UsEnglish");
+        assert!(screen::MOD_FILES.contains(&"lumas") && screen::MOD_FILES.contains(&"luma"));
+        let dir = tempfile::tempdir().unwrap();
+        let lumas = a_lumas(dir.path());
+        assert!(matches!(Kind::of(&lumas), Kind::Modpack));
+        let ext = lumas.extension().unwrap().to_string_lossy().into_owned();
+        assert!(screen::MOD_FILES.contains(&ext.as_str()), "Open files lists the kind the window takes");
+        let mut s = Screen::new(App::with(Session::of(targets::Target::own(), None), std::iter::empty()));
+        s.drop_on(&lumas);
+        let install = say!("LumaLink.Window.Install");
+        // Two: the job and the main button, neither pressable with no Nebula, and why said.
+        assert_eq!(s.bounds(&install).len(), 2, "{:?}", s.words());
+        assert!(!s.enabled(&install), "{:?}", s.words());
+        let why = s.app.session.link.refusal().expect("no Nebula in the test");
+        assert!(s.shows(&why), "{:?}", s.words());
+        for row in ["LumaLink.Window.List", "LumaLink.Window.Extract", "LumaLink.Window.Verify"] {
+            assert!(s.enabled(&text::say(row, &[])), "{row}: {:?}", s.words());
+        }
+        // Its folder: Add to Nebula too (packed first), refused the same way; its main button makes the .lumas.
+        let pack = dir.path().join("pack");
+        s.button("LumaLink.Window.Menu");
+        s.drop_on(&pack);
+        assert!(s.bounds(&install).len() == 1 && !s.enabled(&install), "{:?}", s.words());
+        assert_eq!(s.bounds(&say!("LumaLink.Window.PackModpack")).len(), 2, "{:?}", s.words());
+        assert!(s.enabled(&say!("LumaLink.Window.PackModpack")) && s.shows(&why), "{:?}", s.words());
+        // The install itself refuses a .lumas the pack check refuses before any game is asked.
+        std::fs::write(pack.join("mods").join("stray.luma"), b"x").unwrap();
+        let refused = dir.path().join("refused.lumas");
+        lumalink_core::luma_file::write(&lumalink_core::luma_file::folder_files(&pack).unwrap(), &refused).unwrap();
+        let report = lumalink_core::modpack::check(&refused, &jobs::Inputs::none()).unwrap();
+        assert!(!report.passed() && !modpack_report(&report).is_empty());
+    }
+
+    /// Settings' disc import runs on every screen: heard there, Cancel beside its progress on Home too, the update
+    /// waiting for it, the target and game settings locked, the window not closed under it (its close says why); Cancel
+    /// stops it, nothing written, and then the window closes again.
+    #[test]
+    fn the_disc_import_is_heard_everywhere_and_can_be_canceled() {
+        let _words = in_language("UsEnglish");
+        let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+        app.import = DiscImport::start_job(|progress| loop {
+            if !progress(1, 2) {
+                return Err(say!("LumaLink.Import.Stopped"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        });
+        let mut s = Screen::new(app);
+        let progress = say!("LumaLink.Import.Progress", percent = 50);
+        s.wait_for(&progress);
+        let cancel = say!("LumaLink.Window.Cancel");
+        assert!(s.enabled(&cancel), "Cancel on Home: {:?}", s.words());
+        assert!(s.app.update_waits(), "the update waits for the import");
+        // Settings: the import's progress and Cancel; what the import writes to cannot be changed meanwhile.
+        s.button("LumaLink.Window.Settings");
+        assert!(s.shows(&progress) && s.enabled(&cancel), "{:?}", s.words());
+        for row in ["LumaLink.Window.ImportDisc", "LumaLink.Window.ChooseGame", "LumaLink.Window.AddTarget", "LumaLink.Window.SyncTarget"] {
+            let words = text::say(row, &[]);
+            assert!(!s.bounds(&words).is_empty() && !s.enabled(&words), "{row} is locked: {:?}", s.words());
+        }
+        // The system's close: refused, and why said.
+        s.close = true;
+        s.frame();
+        assert!(s.commands.contains(&egui::ViewportCommand::CancelClose), "{:?}", s.commands);
+        s.frame();
+        assert!(s.shows(&say!("LumaLink.Window.CloseWhileImporting")), "{:?}", s.words());
+        // Cancel: the job told to stop, which it does; the window says so and can close again.
+        s.press(Role::Button, Some(&cancel));
+        s.wait_for(&say!("LumaLink.Import.Stopped"));
+        assert!(!s.app.import.working() && !s.app.update_waits());
+        for row in ["LumaLink.Window.ImportDisc", "LumaLink.Window.AddTarget", "LumaLink.Window.SyncTarget"] {
+            assert!(s.enabled(&text::say(row, &[])), "{row}: {:?}", s.words());
+        }
+        s.close = true;
+        s.frame();
+        assert!(!s.commands.contains(&egui::ViewportCommand::CancelClose), "{:?}", s.commands);
+    }
+
+    /// A job's answer is heard on whatever screen is shown: the import's end on Home, without Settings opened.
+    #[test]
+    fn the_disc_imports_end_is_heard_away_from_settings() {
+        let _words = in_language("UsEnglish");
+        let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+        app.import = DiscImport::start_job(|_| Ok("done".into()));
+        let mut s = Screen::new(app);
+        for _ in 0..200 {
+            s.frame();
+            if !s.app.import.working() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(&s.app.import, DiscImport::Said(text, _) if text == "done"));
+        assert!(s.app.view == View::Home);
+    }
+
+    /// A file dropped while Add mods or the New mod form is open is not taken; one dropped on the explorer leaves it
+    /// (its music stopped) for the file's screen.
+    #[test]
+    fn drops_wait_for_the_dialogs_and_leave_the_explorer() {
+        let _words = in_language("UsEnglish");
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("dropped");
+        assert!(matches!(jobs::new_mod(&folder, "test.dropped", "Dropped", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let mut s = Screen::new(App::with(Session::of(targets::Target::own(), None), std::iter::empty()));
+        s.app.add_menu = true;
+        s.drop_on(&folder);
+        assert!(s.app.items.is_empty() && s.app.chosen.is_none());
+        s.app.add_menu = false;
+        s.app.new_form = Some(Default::default());
+        s.drop_on(&folder);
+        assert!(s.app.items.is_empty() && s.app.chosen.is_none());
+        s.app.new_form = None;
+        s.app.open_explorer(None);
+        s.frame();
+        s.drop_on(&folder);
+        assert!(s.app.explorer.is_none() && s.app.view == View::Home && s.app.chosen.is_some(), "the explorer left for the mod's screen");
+        assert!(s.shows(&say!("LumaLink.Window.Kind.Folder")), "{:?}", s.words());
+    }
+
+    /// The explorer in the smallest window (480 x 420) in every language: the title, the kinds, the search and Back
+    /// whole in the window and apart, the list under them; under 680 points the list and the chosen thing stack, Back
+    /// going from the thing to the list and from the list out. In a wide window both stand side by side.
+    #[test]
+    fn the_explorer_fits_the_smallest_window_in_every_language() {
+        let things = || {
+            (0..30)
+                .map(|n| lumalink_core::explore::Item {
+                    name: format!("VeryLongGalaxyNameThatKeepsGoing{n:02}"),
+                    detail: "A galaxy with a long description that wraps onto more than one row in a narrow window.".into(),
+                    more: vec!["More about it.".into()],
+                    table: None,
+                    entries: vec![],
+                    music: None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let _words = in_language("UsEnglish");
+        // The window's least, and a 480 x 420 window on a screen at 125 % (MODQA-058).
+        for (width, height, language) in [(480.0, 420.0), (384.0, 336.0)].into_iter().flat_map(|(w, h)| luma_validate::LANGUAGES.map(move |l| (w, h, l))) {
+            text::set_language(language);
+            let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+            app.open_explorer(None);
+            app.explorer.as_mut().unwrap().read_as(lumalink_core::explore::Kind::Galaxies, things());
+            let mut s = Screen::sized(app, width, height);
+            s.frame();
+            let back = say!("LumaLink.Window.Back");
+            let back_at = s.inside(&back);
+            // The kinds: one list to open.
+            let place = |n: &Node| n.bounds().map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)));
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, s.size).expand(0.5);
+            let kinds: Vec<egui::Rect> = s.nodes.iter().filter(|(_, n)| n.role() == Role::ComboBox).filter_map(|(_, n)| place(n)).collect();
+            assert_eq!(kinds.len(), 1, "{language} {width}: {:?}", s.words());
+            assert!(window.contains_rect(kinds[0]), "{language} {width}: the kinds at {:?}", kinds[0]);
+            let mut top_controls: Vec<(String, egui::Rect)> = vec![("kinds".into(), kinds[0])];
+            let search: Vec<egui::Rect> = s.nodes.iter().filter(|(_, n)| n.role() == Role::TextInput).filter_map(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))).collect();
+            assert_eq!(search.len(), 1, "{language} {width}");
+            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, s.size).expand(0.5).contains_rect(search[0]), "{language} {width}: the search at {:?}", search[0]);
+            top_controls.push(("search".into(), search[0]));
+            for (i, (a, ra)) in top_controls.iter().enumerate() {
+                for (b, rb) in &top_controls[i + 1..] {
+                    assert!(!ra.shrink(1.0).intersects(rb.shrink(1.0)), "{language} {width}: {a} {ra:?} over {b} {rb:?}");
+                }
+                assert!(ra.bottom() <= back_at.top(), "{language} {width}: {a} under Back");
+            }
+            let first = "VeryLongGalaxyNameThatKeepsGoing00";
+            let row = s.inside(first);
+            assert!(top_controls.iter().all(|(_, r)| r.bottom() <= row.top() + 0.5), "{language} {width}: the list starts under the kinds and the search");
+            assert!(row.bottom() <= back_at.top(), "{language} {width}: the first row {row:?} is not above Back {back_at:?}; the kinds and the search end at {}", top_controls.iter().map(|(_, r)| r.bottom()).fold(0.0, f32::max));
+            // Chosen: the thing alone, Copy in sight; Back to the list, then out.
+            s.press(Role::Button, Some(first));
+            // The thing's name in sight; Copy on its card (scrolled to in a short window), and it works.
+            let name_at = s.place_of(Role::Label, first);
+            assert!(s.in_window(name_at), "{language} {width}");
+            assert_eq!(s.bounds(&say!("LumaLink.Explore.Copy")).len(), 1, "{language} {width}");
+            assert!(s.scroll_to(name_at.center(), &say!("LumaLink.Explore.Copy")), "{language} {width}: Copy {:?} can't be scrolled into the window", s.bounds(&say!("LumaLink.Explore.Copy")));
+            s.press(Role::Button, Some(&say!("LumaLink.Explore.Copy")));
+            assert!(s.shows(&say!("LumaLink.Explore.Copied", name = first)), "{language} {width}: {:?}", s.words());
+            assert!(s.bounds("VeryLongGalaxyNameThatKeepsGoing01").is_empty(), "{language} {width}: stacked, the list is not under the thing");
+            s.press(Role::Button, Some(&back));
+            assert!(s.app.view == View::Explorer && s.app.explorer.is_some(), "{language} {width}");
+            s.inside("VeryLongGalaxyNameThatKeepsGoing01");
+            s.press(Role::Button, Some(&back));
+            assert!(s.app.explorer.is_none() && s.app.view == View::Settings, "{language} {width}");
+        }
+        // Not stacked, but too narrow for the tabs in one row in some languages: the list starts under all of them.
+        let mut wrapped = 0;
+        for language in luma_validate::LANGUAGES {
+            text::set_language(language);
+            let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+            app.open_explorer(None);
+            app.explorer.as_mut().unwrap().read_as(lumalink_core::explore::Kind::Galaxies, things());
+            let mut s = Screen::sized(app, 760.0, 560.0);
+            s.frame();
+            let mut strip: Vec<egui::Rect> = lumalink_core::explore::Kind::ALL.iter().map(|k| s.inside(&k.word())).collect();
+            strip.extend(s.nodes.iter().filter(|(_, n)| n.role() == Role::TextInput).filter_map(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))));
+            assert_eq!(strip.len(), lumalink_core::explore::Kind::ALL.len() + 1, "{language}: the tabs and the search");
+            let (top, bottom) = strip.iter().fold((f32::MAX, 0.0f32), |(t, b), r| (t.min(r.top()), b.max(r.bottom())));
+            if bottom - top > 1.5 * strip[0].height() {
+                wrapped += 1;
+            }
+            let row = s.inside("VeryLongGalaxyNameThatKeepsGoing00");
+            assert!(bottom <= row.top() + 0.5 && s.in_window(row), "{language}: the first row {row:?}; the tabs and the search end at {bottom}");
+        }
+        assert!(wrapped > 0, "at 760 points the tabs are one row in every language: the wrap is not tried");
+        // Wide: the list and the chosen thing side by side.
+        text::set_language("UsEnglish");
+        let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+        app.open_explorer(None);
+        app.explorer.as_mut().unwrap().read_as(lumalink_core::explore::Kind::Galaxies, things());
+        let mut s = Screen::new(app);
+        // Each kind a tab of its own.
+        for kind in lumalink_core::explore::Kind::ALL {
+            s.inside(&kind.word());
+        }
+        assert!(!s.nodes.iter().any(|(_, n)| n.role() == Role::ComboBox));
+        let search: Vec<egui::Rect> = s.nodes.iter().filter(|(_, n)| n.role() == Role::TextInput).filter_map(|(_, n)| n.bounds()).map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32))).collect();
+        assert!(search.len() == 1 && s.in_window(search[0]), "the search at 1024 x 700: {search:?}");
+        s.press(Role::Button, Some("VeryLongGalaxyNameThatKeepsGoing00"));
+        let copy = s.inside(&say!("LumaLink.Explore.Copy"));
+        let other = s.inside("VeryLongGalaxyNameThatKeepsGoing01");
+        assert!(other.right() < copy.left(), "{other:?} {copy:?}");
+        s.press(Role::Button, Some(&say!("LumaLink.Window.Back")));
+        assert!(s.app.explorer.is_none());
+    }
+
+    /// Home and the Add mods sheet at the smallest sizes, in every language: the window's least (480 x 420) and that
+    /// of a 480 x 420 window on a screen at 125 % (384 x 336, MODQA-059): the clock between the round buttons, the hint
+    /// in the window; the sheet's title, its first choice and Cancel in the window.
+    #[test]
+    fn home_and_add_mods_fit_the_smallest_windows() {
+        let _words = in_language("UsEnglish");
+        // The window's least, a 480 x 420 window at 125 %, and that narrow but tall, where the clock is at its full size.
+        for (width, height) in [(480.0, 420.0), (384.0, 336.0), (384.0, 700.0)] {
+            for language in luma_validate::LANGUAGES {
+                text::set_language(language);
+                // The clock at its widest: 12:58 PM in the 12-hour clock, 12:58 in the others.
+                screen::CLOCK_AT.with(|at| at.set(Some(jiff::civil::date(2026, 12, 30).at(12, 58, 0, 0))));
+                let mut s = Screen::sized(App::with(Session::of(targets::Target::own(), None), std::iter::empty()), width, height);
+                s.frame();
+                let time = screen::clock().0;
+                let clock = s.bounds(&time);
+                assert!(!clock.is_empty(), "{language} {width}: no clock {time} in {:?}", s.words());
+                let settings = s.place_of(Role::Button, &say!("LumaLink.Window.Settings"));
+                // Add mods: the round button on the bar (the grid's first tile says it too).
+                let add = s.bounds(&say!("LumaLink.Window.Add")).into_iter().max_by(|a, b| a.top().total_cmp(&b.top())).expect("Add mods");
+                let (left, right) = if settings.left() < add.left() { (settings, add) } else { (add, settings) };
+                assert!(
+                    s.in_window(clock[0]) && left.right() <= clock[0].left() && clock[0].right() <= right.left(),
+                    "{language} {width}: the clock {:?} is not between the buttons {left:?} {right:?}",
+                    clock[0]
+                );
+                // The hint whole, or its first sentence whole: never cut.
+                let (whole, short) = (say!("LumaLink.Window.Drop"), say!("LumaLink.Window.DropShort"));
+                let shown = if s.bounds(&whole).is_empty() { short } else { whole };
+                let hint = s.place_of(Role::Label, &shown);
+                assert!(s.in_window(hint) && !hint.intersects(settings) && !hint.intersects(add), "{language} {width}: the hint at {hint:?}");
+                // The sheet.
+                s.app.add_menu = true;
+                s.frame();
+                s.frame();
+                let title = s.place_of(Role::Label, &say!("LumaLink.Window.Add"));
+                let cancel = s.place_of(Role::Button, &say!("LumaLink.Window.Cancel"));
+                let first = s.place_of(Role::Button, &say!("LumaLink.Window.OpenFiles"));
+                for (what, at) in [("title", title), ("Cancel", cancel), ("Open mod files", first)] {
+                    assert!(s.in_window(at), "{language} {width}: the sheet's {what} at {at:?}");
+                }
+                assert!(title.bottom() <= first.top() && first.bottom() <= cancel.top(), "{language} {width}");
+            }
+        }
+        screen::CLOCK_AT.with(|at| at.set(None));
+    }
+
+    /// The window keeps its tiles and the language chosen in its Settings in its data folder, and has them again at
+    /// the next start (MODQA-061); a kept tile whose file is gone is left out.
+    #[test]
+    fn the_tiles_and_the_language_are_there_at_the_next_start() {
+        let _words = in_language("UsEnglish");
+        let keep = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("kept");
+        assert!(matches!(jobs::new_mod(&folder, "test.kept", "Kept", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let kept = || lumalink_core::update::Settings::load_from(keep.path());
+        let mut app = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+        app.restore(keep.path().to_path_buf());
+        let mut s = Screen::new(app);
+        s.drop_on(&folder);
+        assert_eq!(kept().window_tiles, std::slice::from_ref(&folder));
+        s.button("LumaLink.Window.Menu");
+        s.button("LumaLink.Window.Settings");
+        s.button("LumaLink.Window.Language");
+        s.press(Role::Button, Some(words::name("EuGerman")));
+        assert_eq!(kept().window_language.as_deref(), Some("EuGerman"));
+        text::set_language("UsEnglish");
+        // The next start: the tile again; one whose file is gone left out.
+        let mut settings = kept();
+        settings.window_tiles.push(dir.path().join("gone.luma"));
+        settings.save_to(keep.path()).unwrap();
+        let mut next = App::with(Session::of(targets::Target::own(), None), std::iter::empty());
+        next.restore(keep.path().to_path_buf());
+        assert_eq!(next.items.iter().map(|i| i.path.clone()).collect::<Vec<_>>(), std::slice::from_ref(&folder));
+        // Taken off the list: kept so.
+        let mut s = Screen::new(next);
+        s.app.items.clear();
+        s.frame();
+        assert!(kept().window_tiles.is_empty());
+        assert_eq!(kept().window_language.as_deref(), Some("EuGerman"), "the language stays");
+    }
 
     /// A character mod's folder is beside its model whatever is there already: with `hero mod` to `hero mod 99` taken
     /// it was the empty path, and the mod was made in the program's current folder.
@@ -1007,31 +1441,98 @@ mod tests {
         nodes: Vec<(NodeId, Node)>,
         events: Vec<egui::Event>,
         dropped: Vec<egui::DroppedFile>,
+        size: egui::Vec2,
+        /// The system asks the window to close in the next frame (its close button).
+        close: bool,
+        /// What the window told the system in the last frame (close, cancel a close).
+        commands: Vec<egui::ViewportCommand>,
     }
 
     impl Screen {
         fn new(app: App) -> Screen {
+            Screen::sized(app, 1024.0, 700.0)
+        }
+
+        fn sized(app: App, width: f32, height: f32) -> Screen {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             look::setup(&ctx);
-            let mut screen = Screen { ctx, app, nodes: vec![], events: vec![], dropped: vec![] };
+            let mut screen = Screen { ctx, app, nodes: vec![], events: vec![], dropped: vec![], size: egui::vec2(width, height), close: false, commands: vec![] };
             screen.frame();
             screen
         }
 
-        /// One frame of the window at its first size, with what was dropped and pressed since the last.
+        /// One frame of the window at its size, with what was dropped and pressed since the last.
+        /// Turns the wheel over `at` until the control `name` is in the window; whether it got there.
+        fn scroll_to(&mut self, at: egui::Pos2, name: &str) -> bool {
+            for _ in 0..60 {
+                if self.bounds(name).first().is_some_and(|r| self.in_window(*r)) {
+                    return true;
+                }
+                self.events.push(egui::Event::PointerMoved(at));
+                self.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -40.0), modifiers: egui::Modifiers::NONE });
+                self.frame();
+            }
+            false
+        }
+
         fn frame(&mut self) {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 700.0))),
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)),
                 events: std::mem::take(&mut self.events),
                 dropped_files: std::mem::take(&mut self.dropped),
                 ..Default::default()
             };
+            if std::mem::take(&mut self.close) {
+                input.viewports.insert(egui::ViewportId::ROOT, egui::ViewportInfo { events: vec![egui::ViewportEvent::Close], ..Default::default() });
+            }
             let app = &mut self.app;
             let out = self.ctx.run(input, |ctx| app.ui(ctx));
+            self.commands = out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default();
             if let Some(update) = out.platform_output.accesskit_update {
                 self.nodes = update.nodes;
             }
+        }
+
+        /// Where each control or label named `name` is, in points.
+        fn bounds(&self, name: &str) -> Vec<egui::Rect> {
+            self.nodes
+                .iter()
+                .filter(|(_, n)| n.label().or(n.value()) == Some(name))
+                .filter_map(|(_, n)| n.bounds())
+                .map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                .collect()
+        }
+
+        /// The one place of `name`, which must be shown once and whole in the window.
+        fn inside(&self, name: &str) -> egui::Rect {
+            let found = self.bounds(name);
+            assert_eq!(found.len(), 1, "{name}: {found:?} in {:?}", self.words());
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, self.size).expand(0.5);
+            assert!(window.contains_rect(found[0]), "{name} at {:?} is not in the {:?} window", found[0], self.size);
+            found[0]
+        }
+
+        /// Where the one control or label of `role` named `name` is.
+        fn place_of(&self, role: Role, name: &str) -> egui::Rect {
+            let found: Vec<egui::Rect> = self
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.role() == role && n.label().or(n.value()) == Some(name))
+                .filter_map(|(_, n)| n.bounds())
+                .map(|b| egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32)))
+                .collect();
+            assert_eq!(found.len(), 1, "{role:?} {name}: {found:?} in {:?}", self.words());
+            found[0]
+        }
+
+        fn in_window(&self, rect: egui::Rect) -> bool {
+            egui::Rect::from_min_size(egui::Pos2::ZERO, self.size).expand(0.5).contains_rect(rect)
+        }
+
+        /// Whether the control named `name` can be pressed.
+        fn enabled(&self, name: &str) -> bool {
+            self.nodes.iter().any(|(_, n)| n.label() == Some(name) && !n.is_disabled())
         }
 
         /// Every word the window shows: its controls' names and its labels' text.
@@ -1081,7 +1582,7 @@ mod tests {
     /// (M-165).
     #[test]
     fn a_job_the_last_window_did_not_finish_is_said() {
-        text::set_language("UsEnglish");
+        let _words = in_language("UsEnglish");
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("cut");
         assert!(matches!(jobs::new_mod(&folder, "test.cut", "Cut", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
@@ -1099,7 +1600,7 @@ mod tests {
     /// and lists what it made: a modpack's member as a mod folder and its pack as a modpack.
     #[test]
     fn the_new_mod_form_makes_a_mod_from_every_template() {
-        text::set_language("UsEnglish");
+        let _words = in_language("UsEnglish");
         let dir = tempfile::tempdir().unwrap();
         for template in lumalink_core::templates::NAMES {
             let name = format!("Moon {template}");
@@ -1125,7 +1626,7 @@ mod tests {
 
     #[test]
     fn a_person_works_on_a_mod_in_the_window() {
-        text::set_language("UsEnglish");
+        let _words = in_language("UsEnglish");
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("round");
         assert!(matches!(jobs::new_mod(&folder, "test.round", "Round", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));

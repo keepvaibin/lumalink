@@ -338,6 +338,22 @@ enum Command {
         #[arg(last = true, value_name = "ARGUMENTS")]
         args: Vec<OsString>,
     },
+    /// Import a mod into the installed game's mods without starting the game, as the game's Mods page imports one: a
+    /// folder is packed first, a .luma checked, a modpack passed through the game's pack check; the needs the game's
+    /// mods lack that Nebula ships (LumaKit) imported first.
+    Install {
+        /// A mod folder, a .luma file, a modpack folder or a .lumas file.
+        path: PathBuf,
+        /// A Nebula folder to import into in place of the installed one. Default: LUMALINK_NEBULA, then the installed
+        /// Nebula.
+        #[arg(long, value_name = "FOLDER")]
+        bin: Option<PathBuf>,
+        #[command(flatten)]
+        inputs: Inputs,
+        /// The game's arguments that choose its mods folder, after -- (--data...).
+        #[arg(last = true, value_name = "ARGUMENTS")]
+        args: Vec<OsString>,
+    },
     /// Run a mod's tests through the proof harness: built first, each tests/**/test.json run, each check said.
     Test {
         folder: PathBuf,
@@ -617,7 +633,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         bail!(say!("LumaLink.UnknownLanguage", value = cli.language, list = luma_validate::LANGUAGES.join(", ")));
     }
     // `run --bin`: the Nebula folder named is the installed game for this command, chosen before the session reads it.
-    if let Command::Run { bin: Some(bin), inputs, .. } = &cli.command {
+    if let Command::Run { bin: Some(bin), inputs, .. } | Command::Install { bin: Some(bin), inputs, .. } = &cli.command {
         let bin = std::path::absolute(bin).unwrap_or_else(|_| bin.clone());
         if lumalink_core::installed::Installed::at(&bin, inputs.game.as_deref()).is_none() {
             eprintln!("{}", say!("LumaLink.Run.BinNoGame", folder = bin.display()));
@@ -706,6 +722,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             let saves = dev_save.as_deref().and_then(lumalink_core::dev::Saves::named).unwrap_or_default();
             run_game(&path, saves, no_toolkit, &inputs, &args)
         }
+        Command::Install { path, bin: _, inputs, args } => install(&path, &inputs, &args),
         Command::Test { folder, bin, runner, python, work, lock, renderer, game } => test(&folder, bin, runner, python, work, lock, renderer, game),
         Command::Format { paths, check } => format(&paths, check),
         Command::Add(args) => add(*args),
@@ -778,6 +795,57 @@ fn update_lumalink(check: bool, setting: Option<&str>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// What an import said, printed: the needs imported first and the mod, or why it was not (the exit code).
+fn print_install(done: Install) -> Result<std::result::Result<(Option<String>, PathBuf), ExitCode>> {
+    match done {
+        Install::Imported { luma, id, mods, first } => {
+            for line in &first {
+                println!("{line}");
+            }
+            println!("{}", say!("LumaLink.Run.Imported", file = luma.display()));
+            Ok(Ok((id, mods)))
+        }
+        Install::NotImported { luma, why } => {
+            println!("{}", say!("LumaLink.Run.NotImported", file = luma.display(), why = why));
+            Ok(Err(ExitCode::from(1)))
+        }
+        Install::NotPacked(report, outcome) => print_pack(&report, outcome).map(Err),
+        Install::Refused(report) => {
+            print_report(&report);
+            Ok(Err(ExitCode::from(1)))
+        }
+        Install::PackRefused(report) => {
+            lumalink_core::modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
+            Ok(Err(ExitCode::from(1)))
+        }
+    }
+}
+
+/// `install`: the mod at `path` imported into the installed game's mods (as `run` imports it), the game not started. A
+/// mod folder with code is built first, as `run` builds it.
+fn install(path: &Path, inputs: &Inputs, game_args: &[OsString]) -> Result<ExitCode> {
+    let Some(found) = installed_or_say() else { return Ok(ExitCode::from(1)) };
+    let inputs = inputs.resolved();
+    if path.is_dir() && jobs::has_source(path) {
+        let names = found.self_description().or_else(|| session().names());
+        let names = names.as_deref().with_context(|| session().no_names())?;
+        let built = jobs::build_mod(path, names, jobs::sdk_folder(None, Some(names)), None, None, &[], &jobs::NeedsFrom::from(&inputs))?;
+        for line in &built.lines {
+            if line.to_stderr { eprintln!("{}", line.text.trim_end()) } else { println!("{}", line.text.trim_end()) }
+        }
+        if let Some(failed) = &built.failed {
+            if let jobs::BuildFailed::Platforms(why) = failed {
+                eprintln!("{}", why.trim_end());
+            }
+            return Ok(ExitCode::from(1));
+        }
+    }
+    Ok(match print_install(jobs::install(path, &inputs, &found, game_args)?)? {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(code) => code,
+    })
+}
+
 /// The installed game started with the mod at `path` (a folder, packed first as `pack` packs it, or a
 /// .luma), imported into the game's mods by the game's own mod tool (`jobs::install`). A folder plays in dev mode: with
 /// a Nebula that has Dev Mode, in a session (`dev::Session`) on `saves`, with the target's dev toolkit unless
@@ -812,23 +880,9 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
             return Ok(ExitCode::from(1));
         }
     }
-    let (id, mods) = match jobs::install(path, &inputs, &found, game_args)? {
-        Install::Imported { luma, id, mods, first } => {
-            for line in &first {
-                println!("{line}");
-            }
-            println!("{}", say!("LumaLink.Run.Imported", file = luma.display()));
-            (id, mods)
-        }
-        Install::NotImported { luma, why } => {
-            println!("{}", say!("LumaLink.Run.NotImported", file = luma.display(), why = why));
-            return Ok(ExitCode::from(1));
-        }
-        Install::NotPacked(report, outcome) => return print_pack(&report, outcome),
-        Install::Refused(report) => {
-            print_report(&report);
-            return Ok(ExitCode::from(1));
-        }
+    let (id, mods) = match print_install(jobs::install(path, &inputs, &found, game_args)?)? {
+        Ok(imported) => imported,
+        Err(code) => return Ok(code),
     };
     let pak = inputs.game.clone().unwrap_or_else(|| found.pak.clone());
     let dev = if coded || dev_mode { id.clone() } else { None };
@@ -843,12 +897,13 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
         if dev_mode {
             let mut plan = dev::Plan { dev_mods: vec![id.clone()], watch: vec![path.to_path_buf()], saves, mandatory: vec![] };
             if !no_toolkit {
-                match session().target.folder.as_deref().and_then(dev::toolkit) {
-                    Some(kit) => {
+                match dev::toolkit_for(session().target.folder.as_deref(), id) {
+                    dev::Toolkit::Bundled(kit) => {
                         println!("{}", say!("LumaLink.Run.Toolkit", file = kit.display()));
                         plan.mandatory.push(kit);
                     }
-                    None => println!("{}", say!("LumaLink.Run.NoToolkit")),
+                    dev::Toolkit::Own(kit) => println!("{}", say!("LumaLink.Run.OwnToolkit", file = kit.display())),
+                    dev::Toolkit::None => println!("{}", say!("LumaLink.Run.NoToolkit")),
                 }
             }
             let written = dev::Session::write(&dev::sessions_folder(), &plan)?;
@@ -880,6 +935,10 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
             Install::NotImported { why, .. } => Some(why),
             Install::NotPacked(report, _) | Install::Refused(report) => {
                 print_report(&report);
+                Some(say!("LumaLink.Run.NotPacked"))
+            }
+            Install::PackRefused(report) => {
+                lumalink_core::modpack::report_lines(&report).iter().for_each(|l| println!("{l}"));
                 Some(say!("LumaLink.Run.NotPacked"))
             }
         })

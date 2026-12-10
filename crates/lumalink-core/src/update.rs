@@ -213,6 +213,12 @@ pub struct Settings {
     /// (crate::targets::chosen).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The language chosen in the window's Settings; none: the system's (LUMALINK_LANGUAGE comes first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_language: Option<String>,
+    /// The window's Home tiles, in their order: the files and folders it was given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub window_tiles: Vec<PathBuf>,
 }
 
 fn yes() -> bool {
@@ -221,21 +227,27 @@ fn yes() -> bool {
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { check_for_updates: true, skipped_version: None, last_notice: 0, target: None }
+        Settings { check_for_updates: true, skipped_version: None, last_notice: 0, target: None, window_language: None, window_tiles: Vec::new() }
     }
 }
 
 impl Settings {
     /// The saved settings; the defaults when there are none or they do not read.
     pub fn load() -> Settings {
-        data_folder()
-            .and_then(|d| std::fs::read(d.join("settings.json")).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        data_folder().map(|d| Settings::load_from(&d)).unwrap_or_default()
+    }
+
+    /// The settings saved in `folder` (a data folder); the defaults when there are none or they do not read.
+    pub fn load_from(folder: &Path) -> Settings {
+        std::fs::read(folder.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
     pub fn save(&self) -> Result<()> {
         let folder = data_folder().ok_or_else(|| anyhow::anyhow!(crate::say!("LumaLink.Update.NoFolder")))?;
+        self.save_to(&folder)
+    }
+
+    pub fn save_to(&self, folder: &Path) -> Result<()> {
         write_atomically(&folder.join("settings.json"), &serde_json::to_vec_pretty(self)?)
     }
 }

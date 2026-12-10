@@ -13,6 +13,8 @@ use std::collections::HashMap;
 const MOST_SHOWN: usize = 400;
 /// A model's texture is shown at most this many points on a side.
 const PICTURE_SIDE: u32 = 96;
+/// Narrower than this (the list's and the chosen thing's room together), the two stack.
+const STACKED_BELOW: f32 = 680.0;
 
 /// The chosen model's textures: being read, or each as the window's texture with its name and size.
 enum Pictures {
@@ -48,12 +50,32 @@ pub struct Explorer {
     pictures: Option<(String, Pictures)>,
     /// The music track played last, by its name.
     music: Option<(String, Music)>,
+    /// The window is too narrow for the list and the chosen thing side by side: they stack, one shown at a time.
+    stacked: bool,
 }
 
 impl Explorer {
     pub fn new(from: Option<(u64, PathBuf)>) -> Explorer {
-        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None, pictures: None, music: None }
+        Explorer { kind: Category::Galaxies, search: String::new(), chosen: None, from, loaded: HashMap::new(), said: None, pictures: None, music: None, stacked: false }
     }
+
+    /// Back in a stacked explorer showing a chosen thing: the list again. False when there is nothing to go back to.
+    pub(super) fn back_to_list(&mut self) -> bool {
+        if !(self.stacked && self.chosen.is_some()) {
+            return false;
+        }
+        self.chosen = None;
+        self.said = None;
+        true
+    }
+
+    /// The things of `kind` as if read from the game (the window's tests have no game).
+    #[cfg(test)]
+    pub(crate) fn read_as(&mut self, kind: Category, things: Vec<Thing>) {
+        self.kind = kind;
+        self.loaded.insert(kind, Loaded::Ready(things));
+    }
+
 
     /// Whether a kind is still being read (the debug pictures wait for it).
     #[cfg(debug_assertions)]
@@ -248,37 +270,78 @@ impl App {
         let painter = ui.painter().clone();
         let header = Rect::from_min_size(m.full.min, vec2(m.full.width(), (m.bar * 0.56).round()));
         chrome::header(&painter, header);
-        let title = painter.layout_no_wrap(say!("LumaLink.Explore.Title"), chrome::bold((header.height() * 0.36).round()), INK);
+        // The title in the header's width in every language, cut when even that is too little.
+        let title = chrome::fitted(&painter, &say!("LumaLink.Explore.Title"), chrome::bold((header.height() * 0.36).round()), INK, area.width() - 2.0 * m.margin, 1, Align::LEFT);
         painter.galley(pos2(area.left() + m.margin, header.center().y - title.size().y / 2.0), title, INK);
 
-        // The kinds and the search, under the header.
+        // The kinds and the search, under the header, on as many rows as the width needs: the search on the kinds' last
+        // row when there is room for it, else on a row of its own. In a narrow window the kinds are one list to open,
+        // which leaves the room under it to the things.
         let side = m.margin;
         let width = area.width() - 2.0 * side;
-        let strip = Rect::from_min_size(pos2(area.left() + side, header.bottom() + m.gap), vec2(width, 36.0));
+        ex.stacked = width < STACKED_BELOW;
+        let bottom = m.bar_top() - m.gap;
+        let strip = Rect::from_min_max(pos2(area.left() + side, header.bottom() + m.gap), pos2(area.left() + side + width, bottom));
         let mut strip_ui = ui.new_child(UiBuilder::new().max_rect(strip));
-        strip_ui.horizontal_centered(|ui| {
-            for kind in Category::ALL {
-                let words = RichText::new(kind.word()).size(16.0).color(if ex.kind == kind { BLUE_INK } else { INK });
-                if ui.selectable_label(ex.kind == kind, words).clicked() && ex.kind != kind {
-                    ex.kind = kind;
-                    ex.chosen = None;
-                    ex.said = None;
+        strip_ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.y = m.gap / 2.0;
+            let mut picked = None;
+            if ex.stacked {
+                egui::ComboBox::from_id_salt("explore-kind").selected_text(RichText::new(ex.kind.word()).size(16.0).color(BLUE_INK)).show_ui(ui, |ui| {
+                    for kind in Category::ALL {
+                        if ui.selectable_label(ex.kind == kind, RichText::new(kind.word()).size(16.0)).clicked() {
+                            picked = Some(kind);
+                        }
+                    }
+                });
+            } else {
+                for kind in Category::ALL {
+                    let words = RichText::new(kind.word()).size(16.0).color(if ex.kind == kind { BLUE_INK } else { INK });
+                    if ui.selectable_label(ex.kind == kind, words).clicked() {
+                        picked = Some(kind);
+                    }
                 }
             }
+            if let Some(kind) = picked.filter(|k| *k != ex.kind) {
+                ex.kind = kind;
+                ex.chosen = None;
+                ex.said = None;
+            }
             ui.add_space(m.gap);
-            let search = egui::TextEdit::singleline(&mut ex.search).hint_text(say!("LumaLink.Explore.Search")).desired_width(f32::INFINITY);
+            const SEARCH_LEAST: f32 = 140.0;
+            let room = ui.available_size_before_wrap().x;
+            let search_width = if room >= SEARCH_LEAST {
+                room
+            } else {
+                ui.end_row();
+                width
+            };
+            // The box is its text's width and its margins.
+            let margin = egui::Margin::symmetric(6, 4);
+            let search = egui::TextEdit::singleline(&mut ex.search).hint_text(say!("LumaLink.Explore.Search")).margin(margin).desired_width(search_width - margin.sum().x - 1.0);
             ui.add(search);
         });
 
-        // The list at the left, the chosen thing at the right.
-        let top = strip.bottom() + m.gap;
-        let bottom = m.bar_top() - m.gap;
-        let list_width = (width * 0.56).round();
-        let list = Rect::from_min_max(pos2(strip.left(), top), pos2(strip.left() + list_width, bottom));
-        let detail = Rect::from_min_max(pos2(list.right() + 2.0 * m.gap, top), pos2(strip.right(), bottom));
+        // The list at the left, the chosen thing at the right; in a narrow window, the one or the other in the whole
+        // width.
+        let top = strip_ui.min_rect().bottom() + m.gap;
+        let mut chosen_thing: Option<Thing> = match ex.loaded.get(&ex.kind) {
+            Some(Loaded::Ready(things)) => ex.chosen.as_ref().and_then(|name| things.iter().find(|t| &t.name == name)).cloned(),
+            _ => None,
+        };
+        let showing_detail = ex.stacked && chosen_thing.is_some();
+        let (list, detail) = if ex.stacked {
+            let whole = Rect::from_min_max(pos2(strip.left(), top), pos2(strip.right(), bottom.max(top)));
+            (whole, whole)
+        } else {
+            let list_width = (width * 0.56).round();
+            let list = Rect::from_min_max(pos2(strip.left(), top), pos2(strip.left() + list_width, bottom.max(top)));
+            (list, Rect::from_min_max(pos2(list.right() + 2.0 * m.gap, top), pos2(strip.right(), bottom.max(top))))
+        };
+        let list_width = list.width();
         let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
-        let mut chosen_thing: Option<Thing> = None;
         match ex.loaded.get(&ex.kind) {
+            _ if showing_detail => {}
             None | Some(Loaded::Working(_)) => {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                 list_ui.label(RichText::new(say!("LumaLink.Explore.Reading")).size(15.0).color(SOFT));
@@ -318,11 +381,15 @@ impl App {
         let mut patch = None;
         let model = chosen_thing.as_ref().filter(|_| ex.kind == Category::Models).map(|t| t.name.clone());
         match &chosen_thing {
+            None if ex.stacked => {}
             None => {
                 detail_ui.add(Label::new(RichText::new(say!("LumaLink.Explore.Pick")).size(15.0).color(SOFT)).wrap());
             }
             Some(thing) => {
-                chrome::card().show(&mut detail_ui, |ui| {
+                // The card scrolls as one page when it is taller than its room (a short or narrow window).
+                let stacked = ex.stacked;
+                egui::ScrollArea::vertical().id_salt(("explore-detail", ex.kind as u8)).max_height(detail.height()).auto_shrink([false, true]).show(&mut detail_ui, |ui| {
+                chrome::card().show(ui, |ui| {
                     ui.set_width(detail.width() - 44.0);
                     ui.add(Label::new(RichText::new(&thing.name).font(chrome::bold(18.0)).color(INK)).wrap());
                     ui.add(Label::new(RichText::new(&thing.detail).size(15.0).color(SOFT)).wrap());
@@ -341,7 +408,7 @@ impl App {
                     let entries = thing.entries_for(&ex.search);
                     if !thing.more.is_empty() || !entries.is_empty() || model.is_some() {
                         ui.add_space(m.gap / 2.0);
-                        egui::ScrollArea::vertical().id_salt("explore-more").max_height((detail.height() - 170.0 - said_height).max(PICTURE_SIDE as f32)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().id_salt("explore-more").max_height(if stacked { f32::INFINITY } else { (detail.height() - 170.0 - said_height).max(PICTURE_SIDE as f32) }).show(ui, |ui| {
                             if let Some(model) = &model {
                                 ui.label(RichText::new(say!("LumaLink.Explore.Textures")).size(14.0).color(SOFT));
                                 match ex.pictures(&ctx, model, game.clone()) {
@@ -411,6 +478,7 @@ impl App {
                         }
                     });
                 });
+                });
             }
         }
         if let Some((table, folder)) = patch {
@@ -426,7 +494,7 @@ impl App {
         chrome::bar(&painter, m.full, m.bar_top(), 0.0, &[]);
         let size = m.big_button();
         let back = Rect::from_min_size(pos2(area.left() + m.margin, m.bar_middle() - size.y / 2.0), size);
-        if chrome::big_button(ui, back, Id::new("back"), &say!("LumaLink.Window.Back"), true).clicked() {
+        if chrome::big_button(ui, back, Id::new("back"), &say!("LumaLink.Window.Back"), true).clicked() && !self.explorer.as_mut().is_some_and(Explorer::back_to_list) {
             self.leave_explorer();
         }
     }

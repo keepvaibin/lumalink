@@ -164,12 +164,18 @@ pub fn check(path: &Path, inputs: &Inputs) -> Result<PackReport> {
 /// The ids the members of the modpack at `path` (a folder or a `.lumas`) name in their `needs`, each once. The pack
 /// check finds a need among the members first; the rest are looked for as a mod's build looks for them.
 fn members_needs(path: &Path) -> Result<Vec<String>> {
+    Ok(members_and_needs(path)?.1)
+}
+
+/// The ids of the modpack's members, as their own luma.json says them, and the ids they need, each once.
+fn members_and_needs(path: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let read = |name: &str| -> Result<Vec<u8>> { if path.is_dir() { Ok(std::fs::read(path.join(name))?) } else { luma_file::read_entry(path, name) } };
-    let Ok(pack) = read(PACK_JSON) else { return Ok(Vec::new()) };
-    let Ok(pack) = serde_json::from_slice::<Value>(&pack) else { return Ok(Vec::new()) };
+    let Ok(pack) = read(PACK_JSON) else { return Ok(Default::default()) };
+    let Ok(pack) = serde_json::from_slice::<Value>(&pack) else { return Ok(Default::default()) };
     let files: Vec<String> = pack.get("mods").and_then(Value::as_array).into_iter().flatten().filter_map(|m| m.get("file")?.as_str().map(str::to_string)).collect();
     let staged = tempfile::tempdir()?;
     let mut ids = BTreeSet::new();
+    let mut members = BTreeSet::new();
     for (k, file) in files.iter().enumerate() {
         let member = if path.is_dir() {
             match member_path(path, file) {
@@ -184,9 +190,19 @@ fn members_needs(path: &Path) -> Result<Vec<String>> {
         };
         if let Ok(manifest) = luma_file::read_entry(&member, "luma.json") {
             ids.extend(crate::jobs::needs_of(&manifest));
+            if let Some(id) = serde_json::from_slice::<Value>(&manifest).ok().and_then(|m| m.get("id")?.as_str().map(str::to_string)) {
+                members.insert(id);
+            }
         }
     }
-    Ok(ids.into_iter().collect())
+    Ok((members.into_iter().collect(), ids.into_iter().collect()))
+}
+
+/// The needs of a modpack's members (a folder or a `.lumas`) that no member answers, such as LumaKit: what the game's
+/// mods must have for the pack to import.
+pub(crate) fn outside_needs(path: &Path) -> Vec<String> {
+    let Ok((members, needs)) = members_and_needs(path) else { return Vec::new() };
+    needs.into_iter().filter(|n| !members.contains(n)).collect()
 }
 
 /// The report's lines, as `check` prints a mod's.
@@ -665,6 +681,9 @@ mod tests {
         let lumas = dir.path().join("my.lumas");
         luma_file::write(&pack_files(&folder, &staged).unwrap(), &lumas).unwrap();
         assert_eq!(members_needs(&lumas).unwrap(), ["first.mod", "lumakit"], "the same read from the written pack");
+        // What the game's mods must have for the pack: first.mod is a member, so only LumaKit.
+        assert_eq!(outside_needs(&folder), ["lumakit"]);
+        assert_eq!(outside_needs(&lumas), ["lumakit"]);
         assert!(members_needs(dir.path()).unwrap().is_empty(), "no pack.json, no needs");
     }
 
