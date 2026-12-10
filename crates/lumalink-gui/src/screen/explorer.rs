@@ -15,6 +15,12 @@ const MOST_SHOWN: usize = 400;
 const PICTURE_SIDE: u32 = 96;
 /// Narrower than this (the list's and the chosen thing's room together), the two stack.
 const STACKED_BELOW: f32 = 680.0;
+#[cfg(test)]
+thread_local! {
+    /// The list's area in the last frame, where its rows are cut off: for the tests.
+    pub(crate) static LIST_AT: std::cell::Cell<Rect> = const { std::cell::Cell::new(Rect::NOTHING) };
+}
+
 /// Search's least width beside the kinds' drop-down.
 const SEARCH_STACKED: f32 = 96.0;
 
@@ -350,6 +356,8 @@ impl App {
             (list, Rect::from_min_max(pos2(list.right() + 2.0 * m.gap, top), pos2(strip.right(), bottom.max(top))))
         };
         let list_width = list.width();
+        #[cfg(test)]
+        LIST_AT.with(|at| at.set(list));
         let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
         match ex.loaded.get(&ex.kind) {
             _ if showing_detail => {}

@@ -11,7 +11,7 @@ use super::*;
 use eframe::egui::{pos2, vec2, Align, Align2, Id, Key, Label, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
 use lumalink_gui::chrome::{self, End, Icon, Mark};
 
-mod explorer;
+pub(crate) mod explorer;
 pub use explorer::Explorer;
 
 /// The screens besides home and a mod's own.
@@ -453,11 +453,18 @@ impl App {
         let date_galley = painter.layout_no_wrap(date, chrome::bold((m.bar * 0.15).clamp(17.0, 22.0).round()), INK);
         let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
         let spacing = 6.0;
-        // The hint: the largest size from 15 down to 12 at which it fits whole in two rows above the date; else its
+        // The hint: the largest size from 15 down to 12 at which it fits whole, in the rows there are, above the date; else its
         // first sentence alone; in a window too small for that beside the date, the hint in the date's place, in as
         // many rows as it holds in a narrow one (MODQA-059: it was cut in the middle). It is never cut.
         let fit = |words: &str, room: f32| {
-            (12..=15).rev().map(|size| chrome::fitted(&painter, words, chrome::body(size as f32), INK, below.width(), 2, Align::Center)).find(|g| g.size().y <= room && !g.elided && !g.text().ends_with("..."))
+            (12..=15)
+                .rev()
+                .map(|size| {
+                    // As many rows as `room` holds at this size.
+                    let rows = (room / painter.layout_no_wrap("Ag".into(), chrome::body(size as f32), INK).size().y).floor().max(1.0) as usize;
+                    chrome::fitted(&painter, words, chrome::body(size as f32), INK, below.width(), rows, Align::Center)
+                })
+                .find(|g| g.size().y <= room && !g.elided && !g.text().ends_with("..."))
         };
         let with_date = below.height() - date_galley.size().y - spacing;
         let (whole, short) = (say!("LumaLink.Window.Drop"), say!("LumaLink.Window.DropShort"));

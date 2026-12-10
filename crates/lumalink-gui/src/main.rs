@@ -1279,10 +1279,14 @@ mod tests {
             let first = "VeryLongGalaxyNameThatKeepsGoing00";
             let row = s.inside(first);
             assert!(top_controls.iter().all(|(_, r)| r.bottom() <= row.top() + 0.5), "{language} {width}: the list starts under the kinds and the search");
-            assert!(row.bottom() <= back_at.top(), "{language} {width}: the first row {row:?} is not above Back {back_at:?}; the kinds and the search end at {}", top_controls.iter().map(|(_, r)| r.bottom()).fold(0.0, f32::max));
-            // At least two rows show whole.
-            let second = s.inside("VeryLongGalaxyNameThatKeepsGoing01");
-            assert!(second.bottom() <= back_at.top() + 0.5, "{language} {width}: the second row {second:?} is not above Back {back_at:?}; first {row:?}; strip {top_controls:?}");
+            // Rows whole inside the list's own area (it ends at the bar, above Back): two of them, and at 320 x 280 one
+            // (a 480 x 420 px window at 150 %, below the window's least size).
+            let list_at = screen::explorer::LIST_AT.with(|at| at.get());
+            assert!(row.bottom() <= list_at.bottom() + 0.5 && list_at.bottom() <= back_at.top(), "{language} {width}: the first row {row:?} is not whole in the list {list_at:?}; the kinds and the search end at {}", top_controls.iter().map(|(_, r)| r.bottom()).fold(0.0, f32::max));
+            if width > 320.0 {
+                let second = s.inside("VeryLongGalaxyNameThatKeepsGoing01");
+                assert!(second.bottom() <= list_at.bottom() + 0.5, "{language} {width}: the second row {second:?} is not whole in the list {list_at:?}; first {row:?}; strip {top_controls:?}");
+            }
             // Chosen: the thing alone, Copy in sight; Back to the list, then out.
             s.press(Role::Button, Some(first));
             // The thing's name in sight; Copy on its card (scrolled to in a short window), and it works.
@@ -1395,6 +1399,15 @@ mod tests {
             }
         }
         screen::CLOCK_AT.with(|at| at.set(None));
+        // The hint names modpacks in its short form too (MODQA-057), which is the start of the whole one.
+        text::set_language("UsEnglish");
+        let s = Screen::new(App::with(Session::of(targets::Target::own(), None), std::iter::empty()));
+        assert!(s.words().iter().any(|w| w.starts_with("Drop a mod or modpack here")), "{:?}", s.words());
+        for language in luma_validate::LANGUAGES {
+            text::set_language(language);
+            assert!(say!("LumaLink.Window.Drop").starts_with(&say!("LumaLink.Window.DropShort")), "{language}");
+        }
+        text::set_language("UsEnglish");
     }
 
     /// The window keeps its tiles and the language chosen in its Settings in its data folder, and has them again at
