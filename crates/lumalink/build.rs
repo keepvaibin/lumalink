@@ -12,4 +12,14 @@ fn main() {
         std::fs::write(&res, bytes).unwrap();
         println!("cargo:rustc-link-arg-bins={}", res.display());
     }
+    // Windows gives a program's first thread 1 MB of stack; Linux and macOS give 8. Unoptimised (the debug build the
+    // tests and CI run), the command line's parser alone takes more than 1 MB, and lumalink.exe stopped with a stack
+    // overflow before it read its arguments. 8 MB here too; only what is used is committed.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        } else {
+            println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608");
+        }
+    }
 }
