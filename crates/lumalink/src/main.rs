@@ -813,7 +813,10 @@ fn run_game(path: &Path, saves: lumalink_core::dev::Saves, no_toolkit: bool, inp
         }
     }
     let (id, mods) = match jobs::install(path, &inputs, &found, game_args)? {
-        Install::Imported { luma, id, mods } => {
+        Install::Imported { luma, id, mods, first } => {
+            for line in &first {
+                println!("{line}");
+            }
             println!("{}", say!("LumaLink.Run.Imported", file = luma.display()));
             (id, mods)
         }

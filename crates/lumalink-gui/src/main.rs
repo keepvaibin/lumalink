@@ -252,7 +252,8 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                 return Ok((lines, None));
             }
             let (id, mods) = match jobs::install(path, inputs, found, &[])? {
-                Install::Imported { luma, id, mods } => {
+                Install::Imported { luma, id, mods, first } => {
+                    lines.extend(first.into_iter().map(|line| Line::words(line, GREEN)));
                     lines.push(Line::words(say!("LumaLink.Run.Imported", file = luma.display()), GREEN));
                     (id, mods)
                 }

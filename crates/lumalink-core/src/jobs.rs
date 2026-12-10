@@ -459,11 +459,32 @@ pub fn pack(folder: &Path, output: Option<PathBuf>, inputs: &Inputs) -> Result<(
     Ok((report, PackOutcome::Packed { file: output, summary }))
 }
 
+/// The platforms a build left out, each group with its reason (the owner's M-006): Windows on ARM runs Nebula's x64
+/// build, so a mod's windows-x64 code; iOS runs Nebula but lets no app load code it did not come with; any other the
+/// game does not run on yet.
+pub fn not_built_lines(left: &[&str]) -> Vec<String> {
+    let arm: Vec<&str> = left.iter().copied().filter(|p| *p == "windows-arm64").collect();
+    let ios: Vec<&str> = left.iter().copied().filter(|p| p.starts_with("ios-")).collect();
+    let other: Vec<&str> = left.iter().copied().filter(|p| !arm.contains(p) && !ios.contains(p)).collect();
+    let mut lines = Vec::new();
+    if !arm.is_empty() {
+        lines.push(say!("LumaLink.Build.NotBuiltForArm", list = arm.join(", ")));
+    }
+    if !ios.is_empty() {
+        lines.push(say!("LumaLink.Build.NotBuiltForIos", list = ios.join(", ")));
+    }
+    if !other.is_empty() {
+        lines.push(say!("LumaLink.Build.NotBuiltFor", list = other.join(", ")));
+    }
+    lines
+}
+
 /// What came of putting a mod into the installed game's mods.
 pub enum Install {
     /// The game's mod tool took it: as `id` (its answer's; None from a game that does not say) into `mods` (the game's
-    /// mods folder, from its answer; the found data folder's when it does not say).
-    Imported { luma: PathBuf, id: Option<String>, mods: PathBuf },
+    /// mods folder, from its answer; the found data folder's when it does not say). `first`: what was imported before
+    /// it, each said (a need the game's mods did not have yet, from the .luma Nebula or the target ships).
+    Imported { luma: PathBuf, id: Option<String>, mods: PathBuf, first: Vec<String> },
     /// The game's mod tool refused it, with its words.
     NotImported { luma: PathBuf, why: String },
     /// A folder that does not pack: its report and what came of packing.
@@ -476,12 +497,35 @@ pub enum Install {
 /// game's mods by the game's own mod tool (`--import-mod`, as the launcher's Mods page does). `inputs` resolved;
 /// `game_args` the arguments `start` will give the game (their folder options are the import's too).
 pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString]) -> Result<Install> {
+    install_seen(path, inputs, found, game_args, &mut Vec::new())
+}
+
+/// [`install`], with the needs already being imported (`seen`), so a need that needs it back is not imported twice.
+fn install_seen(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsString], seen: &mut Vec<String>) -> Result<Install> {
     let program = found.program().with_context(|| say!("LumaLink.Run.NoProgram", folder = found.version.as_ref().unwrap_or(&found.data).display()))?;
     let packed = tempfile::tempdir()?;
     let luma = match checked_luma(path, inputs, packed.path())? {
         Ok(luma) => luma,
         Err(not) => return Ok(not),
     };
+    // The temporary .luma is gone once this returns: a folder's mod is named by its folder.
+    let shown = if path.is_dir() { path.to_path_buf() } else { luma.clone() };
+    // A need the game's mods do not have yet (LumaKit before a fresh Nebula's first start) that Nebula or the target
+    // ships as a .luma: imported first, so the game's mod tool does not refuse the mod with L800.
+    let mut first = Vec::new();
+    for (need, bundled) in needs_to_import(&luma, found, inputs, game_args, seen) {
+        seen.push(need.clone());
+        match install_seen(&bundled, inputs, found, game_args, seen)? {
+            Install::Imported { first: before, .. } => {
+                first.extend(before);
+                first.push(say!("LumaLink.Run.NeedImported", need = need, file = bundled.display()));
+            }
+            Install::NotImported { why, .. } => {
+                return Ok(Install::NotImported { luma: shown, why: say!("LumaLink.Run.NeedNotImported", need = need, file = bundled.display(), why = why) })
+            }
+            refused => return Ok(refused),
+        }
+    }
     let pak = inputs.game.clone().unwrap_or_else(|| found.pak.clone());
     // The game's mod tool prints one JSON line: {"ok": ..., "message": ...}. Its mods are those of the data folder
     // found (or the folders `game_args` name), the ones the game `start` starts reads.
@@ -494,11 +538,8 @@ pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsS
         .output()
         .with_context(|| say!("LumaLink.Run.CannotStart", program = program.display()))?;
     let said = String::from_utf8_lossy(&import.stdout).trim().to_string();
-    // The temporary .luma is gone once this returns: a folder's mod is named by its folder.
-    let shown = if path.is_dir() { path.to_path_buf() } else { luma };
     if !import.status.success() {
-        let why = serde_json::from_str::<serde_json::Value>(&said).ok().and_then(|v| v.get("message").and_then(|m| m.as_str()).map(str::to_string)).unwrap_or(said);
-        return Ok(Install::NotImported { luma: shown, why });
+        return Ok(Install::NotImported { luma: shown, why: refusal_words(&said) });
     }
     // {"folder": <the mods folder>, "results": [{"id": ...}], "ok": true}. Anything else imported nothing, whatever the
     // exit code: a game already running answers its log's "the game is already running" and exits 0 (MODQA-040).
@@ -506,9 +547,95 @@ pub fn install(path: &Path, inputs: &Inputs, found: &Installed, game_args: &[OsS
     if answer.is_none() {
         return Ok(Install::NotImported { luma: shown, why: if said.is_empty() { say!("LumaLink.Run.NoAnswer") } else { said } });
     }
+    if answer.as_ref().and_then(|a| a.get("ok")).and_then(|o| o.as_bool()) == Some(false) {
+        return Ok(Install::NotImported { luma: shown, why: refusal_words(&said) });
+    }
     let id = answer.as_ref().and_then(|a| a.pointer("/results/0/id")).and_then(|i| i.as_str()).filter(|i| !i.is_empty()).map(str::to_string);
     let mods = answer.as_ref().and_then(|a| a.get("folder")).and_then(|f| f.as_str()).map(PathBuf::from).unwrap_or_else(|| found.data.join("mods"));
-    Ok(Install::Imported { luma: shown, id, mods })
+    Ok(Install::Imported { luma: shown, id, mods, first })
+}
+
+/// The needs of the .luma at `luma` that the game's mods (for `game_args`) do not have and that Nebula or the target
+/// ships as a .luma, each with that file; the ones in `seen` (being imported) left out. A need found nowhere is left to the
+/// game's mod tool, which says it (L800).
+fn needs_to_import(luma: &Path, found: &Installed, inputs: &Inputs, game_args: &[OsString], seen: &[String]) -> Vec<(String, PathBuf)> {
+    let mods = game_mods_folder(found, game_args);
+    needs_of(&luma_file::read_entry(luma, "luma.json").unwrap_or_default())
+        .into_iter()
+        .filter(|need| !seen.contains(need) && !mods.join(need).is_dir())
+        .filter_map(|need| bundled_luma(&need, found, inputs).map(|file| (need, file)))
+        .collect()
+}
+
+/// A mod Nebula or the target ships as a .luma, by its id: the game's own first (`luma/mods` beside its program, the
+/// mods it installs at its start), then the target's (its luma folder's `mods`, the target folder and each folder in
+/// it, such as `dev-toolkit`).
+fn bundled_luma(id: &str, found: &Installed, inputs: &Inputs) -> Option<PathBuf> {
+    let mut folders = Vec::new();
+    if let Some(dir) = found.program().as_deref().and_then(Path::parent) {
+        folders.push(dir.join("luma").join("mods"));
+    }
+    if let Some(names) = &inputs.names {
+        folders.push(names.join("mods"));
+        if let Some(target) = names.parent() {
+            folders.push(target.to_path_buf());
+            let mut inside: Vec<PathBuf> = std::fs::read_dir(target).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            inside.sort();
+            folders.extend(inside);
+        }
+    }
+    let is_it = |file: &Path| {
+        let manifest = luma_file::read_entry(file, "luma.json").ok()?;
+        let json = serde_json::from_slice::<serde_json::Value>(&manifest).ok()?;
+        Some(json.get("id")?.as_str()? == id)
+    };
+    folders.iter().find_map(|folder| {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(folder).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("luma"))).collect();
+        files.sort();
+        files.into_iter().find(|f| is_it(f) == Some(true))
+    })
+}
+
+/// The game's mod tool's refusal in words: each finding of its answer as `lumalink check` says one (level, code, text
+/// and the file it is about), else each result's message, else the answer's; what it printed when none of that reads.
+fn refusal_words(said: &str) -> String {
+    let Ok(answer) = serde_json::from_str::<serde_json::Value>(said.lines().last().unwrap_or("").trim()) else {
+        return said.to_string();
+    };
+    let mut lines = Vec::new();
+    for result in answer.get("results").and_then(|r| r.as_array()).into_iter().flatten() {
+        let findings: Vec<String> = result
+            .get("findings")
+            .and_then(|f| f.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                let text = f.get("text")?.as_str()?;
+                let level = if f.get("error").and_then(|e| e.as_bool()).unwrap_or(true) { say!("LumaLink.Level.Error") } else { say!("LumaLink.Level.Note") };
+                let code = match f.get("code") {
+                    Some(serde_json::Value::Number(n)) => n.to_string(),
+                    Some(serde_json::Value::String(s)) => s.trim_start_matches('L').to_string(),
+                    _ => String::new(),
+                };
+                Some(match f.get("file").and_then(|p| p.as_str()).filter(|p| !p.is_empty()) {
+                    Some(file) => say!("LumaLink.FindingAt", level = level, code = code, message = text, place = file),
+                    None => say!("LumaLink.Finding", level = level, code = code, message = text),
+                })
+            })
+            .collect();
+        if findings.is_empty() {
+            lines.extend(result.get("message").and_then(|m| m.as_str()).filter(|m| !m.is_empty()).map(str::to_string));
+        }
+        lines.extend(findings);
+    }
+    if lines.is_empty() {
+        lines.extend(answer.get("message").and_then(|m| m.as_str()).filter(|m| !m.is_empty()).map(str::to_string));
+    }
+    match lines.len() {
+        0 => said.to_string(),
+        1 => lines.remove(0),
+        _ => format!("\n  {}", lines.join("\n  ")),
+    }
 }
 
 /// The game's mod tool's answer to an import: its last line, a JSON object with `results`; None for anything else.
@@ -566,7 +693,7 @@ pub fn install_for_reload(path: &Path, inputs: &Inputs, found: &Installed, game_
     if let Err(error) = put_in_place(&staged, &mods.join(&id)) {
         return Ok(Install::NotImported { luma: shown, why: say!("LumaLink.Run.NotInPlace", id = id, why = format!("{error:#}")) });
     }
-    Ok(Install::Imported { luma: shown, id: Some(id), mods })
+    Ok(Install::Imported { luma: shown, id: Some(id), mods, first: Vec::new() })
 }
 
 /// The mod folder `from` (the new build, unpacked) written over the installed folder `to`: each file
@@ -1550,6 +1677,72 @@ mod tests {
         // A --settings folder is where the game's mods are.
         assert_eq!(game_mods_folder(&found, &["--settings".into(), "S".into(), "--data".into(), "D".into()]), Path::new("S").join("mods"));
         assert_eq!(game_mods_folder(&found, &[]), dir.path().join("data").join("mods"));
+    }
+
+    #[test]
+    fn a_need_the_game_does_not_have_is_imported_from_what_nebula_ships() {
+        // Owner's playtest: on a fresh Nebula, `run` of a mod that needs LumaKit was refused with L800.
+        let dir = tempfile::tempdir().unwrap();
+        let program_folder = dir.path().join("bin");
+        std::fs::create_dir_all(program_folder.join("luma").join("mods")).unwrap();
+        std::fs::write(program_folder.join(crate::installed::PROGRAM), b"").unwrap();
+        let found = Installed { pak: dir.path().join("game.pak"), data: dir.path().join("data"), root: None, version: Some(program_folder.clone()) };
+        // The game's LumaKit, and the target's toolkit in a folder of the target.
+        let kit = dir.path().join("kit");
+        assert!(matches!(new_mod(&kit, "lumakit", "LumaKit", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let shipped = program_folder.join("luma").join("mods").join("lumakit.luma");
+        assert!(matches!(pack(&kit, Some(shipped.clone()), &Inputs::none()).unwrap().1, PackOutcome::Packed { .. }));
+        let tool = dir.path().join("tool");
+        assert!(matches!(new_mod(&tool, "test.toolkit", "Toolkit", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let target = dir.path().join("target");
+        std::fs::create_dir_all(target.join("luma")).unwrap();
+        std::fs::create_dir_all(target.join("dev-toolkit")).unwrap();
+        let toolkit = target.join("dev-toolkit").join("toolkit-1.0.0.luma");
+        assert!(matches!(pack(&tool, Some(toolkit.clone()), &Inputs::none()).unwrap().1, PackOutcome::Packed { .. }));
+        let inputs = Inputs { names: Some(target.join("luma")), ..Inputs::none() };
+        // A mod that needs both, and one nobody ships.
+        let folder = dir.path().join("m");
+        assert!(matches!(new_mod(&folder, "test.m", "M", "One line.", &["Me".into()]).unwrap(), NewMod::Made(_)));
+        let mut manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(folder.join("luma.json")).unwrap()).unwrap();
+        manifest["needs"] = serde_json::json!([{ "id": "lumakit", "version": "*" }, { "id": "test.toolkit", "version": "*" }, { "id": "test.nowhere", "version": "*" }]);
+        let luma = dir.path().join("m.luma");
+        std::fs::write(folder.join("luma.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        crate::luma_file::write(&crate::luma_file::folder_files(&folder).unwrap(), &luma).unwrap();
+        let wanted = needs_to_import(&luma, &found, &inputs, &[], &[]);
+        assert_eq!(wanted, [("lumakit".to_string(), shipped.clone()), ("test.toolkit".to_string(), toolkit.clone())]);
+        // One the game's mods have already, or one being imported, is not imported again.
+        std::fs::create_dir_all(dir.path().join("data").join("mods").join("lumakit")).unwrap();
+        assert_eq!(needs_to_import(&luma, &found, &inputs, &[], &["test.toolkit".into()]), []);
+        // The mods folder is the one the game's arguments name.
+        let settings = dir.path().join("s");
+        assert_eq!(needs_to_import(&luma, &found, &inputs, &["--settings".into(), settings.into_os_string()], &[]).len(), 2);
+    }
+
+    #[test]
+    fn a_refused_import_says_the_games_findings_not_its_json() {
+        // Owner's playtest: the game's refusal was printed as its JSON line.
+        let said = r#"{"folder":"D:/x/mods","results":[{"ok":false,"id":"test.g8","message":"NOT IMPORTED: G8","checked":true,"refused":true,"findings":[{"code":800,"error":true,"file":"luma.json","text":"test.g8 needs lumakit *: it is not installed."}]}],"ok":false}"#;
+        let words = refusal_words(said);
+        assert_eq!(words, say!("LumaLink.FindingAt", level = say!("LumaLink.Level.Error"), code = 800, message = "test.g8 needs lumakit *: it is not installed.", place = "luma.json"));
+        assert!(!words.contains('{') && words.contains("L800"), "{words}");
+        // Two findings: one a line; a result with none says its message; an answer with only a message says it.
+        let two = r#"{"results":[{"findings":[{"code":"L800","error":true,"text":"a"},{"code":507,"error":false,"text":"b"}]}],"ok":false}"#;
+        assert_eq!(refusal_words(two).lines().filter(|l| l.starts_with("  ")).count(), 2);
+        assert!(refusal_words(two).contains(&say!("LumaLink.Finding", level = say!("LumaLink.Level.Note"), code = 507, message = "b")));
+        assert_eq!(refusal_words(r#"{"results":[{"ok":false,"message":"NOT IMPORTED: G8"}],"ok":false}"#), "NOT IMPORTED: G8");
+        assert_eq!(refusal_words(r#"{"ok": false, "message": "no settings folder"}"#), "no settings folder");
+        assert_eq!(refusal_words("host: cannot read the game"), "host: cannot read the game");
+    }
+
+    #[test]
+    fn the_platforms_left_out_say_why_each_is() {
+        // Owner's playtest: "Nebula does not run there yet" was wrong for both: it runs on iOS, and on Windows on ARM as x64.
+        let lines = not_built_lines(&["windows-arm64", "ios-arm64"]);
+        assert_eq!(lines, [say!("LumaLink.Build.NotBuiltForArm", list = "windows-arm64"), say!("LumaLink.Build.NotBuiltForIos", list = "ios-arm64")]);
+        assert!(lines.iter().all(|l| !l.contains("does not run there")), "{lines:?}");
+        assert!(lines[1].contains("iPhone") && lines[0].contains("windows-x64"));
+        assert_eq!(not_built_lines(&["somewhere-new"]), [say!("LumaLink.Build.NotBuiltFor", list = "somewhere-new")]);
+        assert!(not_built_lines(&[]).is_empty());
     }
 
     #[test]
@@ -2626,8 +2819,8 @@ pub fn build_mod_as(folder: &Path, names: &Path, sdk: Option<PathBuf>, clang: Op
             // A build that named no platform: the ones the game does not run on yet are said, not left out in silence.
             if platforms_asked.is_empty() && !tests && !platforms.is_empty() {
                 let left: Vec<&str> = luma_validate::PLATFORMS.iter().copied().filter(|p| !platforms.contains(p)).collect();
-                if !left.is_empty() {
-                    say_line(&mut out, say!("LumaLink.Build.NotBuiltFor", list = left.join(", ")), false);
+                for line in not_built_lines(&left) {
+                    say_line(&mut out, line, false);
                 }
             }
             if !tests {
