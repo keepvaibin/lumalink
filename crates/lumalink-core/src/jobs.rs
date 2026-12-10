@@ -2199,9 +2199,11 @@ for t in tests:
     verdict = "pass" if after is None or after in passed else "setup-failed"
     if verdict == "pass":
         passed.add(test["name"])
-    out = work / "runs" / suite.parent.name / test["name"] / "d3d12"
+    # The runner's rule: the renderer --renderer names (lumalink gives Vulkan on Linux, Metal on macOS), else Direct3D 12.
+    renderer = a[a.index("--renderer") + 1] if "--renderer" in a else "d3d12"
+    out = work / "runs" / suite.parent.name / test["name"] / renderer
     out.mkdir(parents=True)
-    (out / "result.json").write_text(json.dumps({"harness": 1, "test": test["name"], "renderer": "d3d12", "verdict": verdict, "reason": "", "checks": []}))
+    (out / "result.json").write_text(json.dumps({"harness": 1, "test": test["name"], "renderer": renderer, "verdict": verdict, "reason": "", "checks": []}))
     print(test["name"], verdict)
 lock.unlink()
 "#,
@@ -2275,10 +2277,15 @@ def put(test, renderer, text):
     out.mkdir(parents=True)
     (out / "result.json").write_text(text)
 ok = lambda t, r: json.dumps({"harness": 1, "test": t, "renderer": r, "verdict": "pass", "reason": "", "checks": []})
-put("both", "d3d12", ok("both", "d3d12"))
-put("torn", "d3d12", ok("torn", "d3d12"))
-put("torn", "vulkan", "{ not json")
-put("fine", "d3d12", ok("fine", "d3d12"))
+# The runner's rule: the renderer --renderer names, else each test's own list. "both" leaves a pass on its first renderer
+# only; "torn" a pass on its first and an unreadable result on the rest.
+named = [a[a.index("--renderer") + 1]] if "--renderer" in a else None
+first = (named or ["d3d12"])[0]
+put("both", first, ok("both", first))
+put("torn", first, ok("torn", first))
+for r in (named or ["d3d12", "vulkan"])[1:]:
+    put("torn", r, "{ not json")
+put("fine", first, ok("fine", first))
 "#,
         )
         .unwrap();
@@ -2288,9 +2295,12 @@ put("fine", "d3d12", ok("fine", "d3d12"))
         let runs = test(&m, &setup, &|_| Ok(()), &mut |_| {}).expect("one unreadable result does not lose every result");
         let verdict: Vec<(String, bool, usize)> =
             runs.iter().map(|r| (r.test.file_name().unwrap().to_string_lossy().into_owned(), r.passed(), r.results.len())).collect();
+        // Where no renderer is given (Windows) each test runs on its own list, and a test with two passes only on both.
+        // Where this system's renderer is given (Linux, macOS), each runs on that one alone.
+        let two = asked_renderers(&m.join("tests").join("a-both"), renderer_to_give(None)).len() == 2;
         assert_eq!(
             verdict,
-            [("a-both".to_string(), false, 1), ("b-torn".to_string(), false, 1), ("c-fine".to_string(), true, 1)],
+            [("a-both".to_string(), !two, 1), ("b-torn".to_string(), !two, 1), ("c-fine".to_string(), true, 1)],
             "{}",
             runs[0].said
         );
@@ -2333,9 +2343,10 @@ put("fine", "d3d12", ok("fine", "d3d12"))
 a = sys.argv[1:]
 suite = pathlib.Path(a[1])
 work = pathlib.Path(a[a.index("--work") + 1])
-out = work / "runs" / suite.parent.name / "fine" / "d3d12"
+renderer = a[a.index("--renderer") + 1] if "--renderer" in a else "d3d12"
+out = work / "runs" / suite.parent.name / "fine" / renderer
 out.mkdir(parents=True)
-(out / "result.json").write_text(json.dumps({"harness": 1, "test": "fine", "renderer": "d3d12", "verdict": "pass", "reason": "", "checks": []}))
+(out / "result.json").write_text(json.dumps({"harness": 1, "test": "fine", "renderer": renderer, "verdict": "pass", "reason": "", "checks": []}))
 "#,
         )
         .unwrap();
