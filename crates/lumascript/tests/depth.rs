@@ -109,6 +109,9 @@ fn blank_lines_stay_linear() {
 
 /// Many unknown names in a module of many items: each is said with its nearest known names, found in time that does
 /// not grow with the product of the two (each one listed, sorted and compared with every known name took minutes).
+/// The bound is a minute: most of the time here is the check's fixed cost (the standard library and the game's facts),
+/// about 5 s unoptimised and under 1 s optimised on this machine, and a slower one (a Windows on ARM CI runner,
+/// unoptimised) took 11 s, past the 10 s this had. The product of the two would take minutes.
 #[test]
 fn unknown_names_stay_linear() {
     use lumascript::check::{check, ModFacts, Source};
@@ -130,7 +133,7 @@ fn unknown_names_stay_linear() {
     let said = lumascript::on_compiler_stack(|| check(&sources, &[], ModFacts::of_game(&game)).diags.len()).unwrap();
     let took = start.elapsed();
     assert_eq!(said, N);
-    assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+    assert!(took < std::time::Duration::from_secs(60), "took {took:?}");
 }
 
 /// A long chain of structs, each also holding the first by value: every cycle is said, each with a chain of bounded

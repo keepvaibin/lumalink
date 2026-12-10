@@ -1402,8 +1402,10 @@ mod tests {
                 let clock = s.bounds(&time);
                 assert!(!clock.is_empty(), "{language} {width}: no clock {time} in {:?}", s.words());
                 let settings = s.place_of(Role::Button, &say!("LumaLink.Window.Settings"));
-                // Add mods: the round button on the bar (the grid's first tile says it too).
-                let add = s.bounds(&say!("LumaLink.Window.Add")).into_iter().max_by(|a, b| a.top().total_cmp(&b.top())).expect("Add mods");
+                // Add mods: the round button on the bar, level with Settings (the grid's first tile says it too, above or
+                // below the bar as the system's font for the language lays it out: lower on macOS in Chinese).
+                let level = |r: &egui::Rect| (r.center().y - settings.center().y).abs();
+                let add = s.bounds(&say!("LumaLink.Window.Add")).into_iter().min_by(|a, b| level(a).total_cmp(&level(b))).expect("Add mods");
                 let (left, right) = if settings.left() < add.left() { (settings, add) } else { (add, settings) };
                 assert!(
                     s.in_window(clock[0]) && left.right() <= clock[0].left() && clock[0].right() <= right.left(),
