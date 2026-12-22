@@ -799,7 +799,7 @@ impl Builder<'_> {
                 self.comet_name.clone_from(&self.naming);
                 return;
             }
-            if known_patches::find(patch.offset, value).is_none() && known_patches::is_spare_memory(patch.offset) {
+            if known_patches::is_spare_memory(patch.offset) {
                 self.spare.parts.push((patch.offset | 0x8000_0000, value.to_vec()));
                 self.spare_names.push(self.naming.clone());
                 return;
@@ -825,20 +825,8 @@ impl Builder<'_> {
             self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "search", release, own, value, original, code: self.naming.clone() });
             return;
         }
-        match known_patches::find(patch.offset, &patch.value) {
-            Some(known) => {
-                if known.id != known_patches::id::NATIVE_ALREADY {
-                    self.plan.native_patches.insert(known.id, known.parameter);
-                }
-                if !self.plan.known_patches.iter().any(|w| w == known.what) {
-                    self.plan.known_patches.push(known.what.to_string());
-                }
-            }
-            None => {
-                let (release, value, original) = (self.version, patch.value.clone(), patch.original.clone());
-                self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "memory", release, own, value, original, code: self.naming.clone() });
-            }
-        }
+        let (release, value, original) = (self.version, patch.value.clone(), patch.original.clone());
+        self.plan.unknown_code.push(UnknownCode { address: patch.offset, bytes: patch.value.len(), kind: "memory", release, own, value, original, code: self.naming.clone() });
     }
 
     /// Dolphin's game settings (`GameSettings/<id>.ini`): every code by its name, as a setting of Nebula's, a code to
@@ -1025,7 +1013,8 @@ impl Builder<'_> {
             let part = self.fragment(disc, section, option, i, file, &format!("RMG{letter}01"));
             parts.push((letter, part));
         }
-        let best = parts.iter().max_by_key(|(_, p)| (p.known_patches.len(), std::cmp::Reverse(p.unknown_code.len()))).map(|(_, p)| p.clone());
+        // A choice with no code at all knows nothing: it never stands for one whose code is listed.
+        let best = parts.iter().max_by_key(|(_, p)| (p.known_patches.len(), !p.unknown_code.is_empty(), std::cmp::Reverse(p.unknown_code.len()))).map(|(_, p)| p.clone());
         if let Some(best) = best {
             self.take_notes(&Plan { known_patches: best.known_patches, unknown_code: best.unknown_code, ..Default::default() });
             self.plan.native_patches.extend(best.native_patches);
@@ -1717,9 +1706,9 @@ mod tests {
         let plan = build(&Layout::of(dir.path()), "RMGE01", Some(&store)).unwrap();
         let text: Vec<_> = plan.notes.iter().map(|n| n.text.as_str()).collect();
         assert!(text.iter().any(|t| t.contains("/M/none.arc")), "{text:?}");
-        assert_eq!(plan.native_patches[&known_patches::id::SKELETAL_FISH_BABY_NO_BUBBLE], 1);
-        assert_eq!(plan.known_patches.len(), 2);
-        assert_eq!(plan.unknown_code.len(), 2);
+        // A write that is no setting of the game's is listed as code, whatever its bytes: none is known by them.
+        assert!(plan.native_patches.is_empty() && plan.known_patches.is_empty(), "{:?} {:?}", plan.native_patches, plan.known_patches);
+        assert_eq!(plan.unknown_code.len(), 4);
         // Each write keeps what it writes and where the patch says, for the list of code changes.
         for u in plan.unknown_code.iter().filter(|u| u.kind == "memory") {
             assert!(u.value.len() == u.bytes && u.bytes != 0 && u.release != '\0' && u.own != 0, "{u:?}");

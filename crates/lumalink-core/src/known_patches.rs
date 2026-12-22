@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: GPL-3.0-only
-//! Code patches with a native version. A Riivolution memory patch changes the Wii program, which Nebula does not have, so
-//! it cannot be carried over byte for byte. Those listed here were studied and each has a tunable in the native game:
-//! when a mod's bytes match, the package sets the tunable (`luma.json` "tunables", see `tunable`) to the value read from
-//! them. The numbers in `id` only name the changes inside LumaLink.
+//! What a mod's writes to the Wii program mean to the native game. A Riivolution memory patch changes the program,
+//! which Nebula does not have, so it cannot be carried over byte for byte. A write to a place where the game keeps a
+//! setting is read from the instruction the mod wrote there, whatever value it gives it, and the package sets the
+//! tunable (`luma.json` "tunables", see `tunable`). No mod's bytes are matched: a patch maps to the game or to nothing.
+//! The numbers in `id` only name the changes inside LumaLink.
 //!
-//! To add one: note the mod's region, address and bytes, find or add the game's tunable in Nebula, and add rows here and
-//! in `TUNABLES`.
+//! To add a setting: find the place the game keeps it, find or add the game's tunable in Nebula, and add rows to
+//! `SETTINGS` and `TUNABLES`.
 
 use serde::Serialize;
 
-/// The changes LumaLink recognises, each one tunable's (`TUNABLES`). 0: nothing to do, Nebula covers it by itself.
+/// The changes LumaLink recognises, each one tunable's (`TUNABLES`).
 pub mod id {
-    pub const NATIVE_ALREADY: u32 = 0;
     pub const FLIP_PANEL_GROUP: u32 = 1;
     pub const FLIP_PANEL_OBSERVER_GROUP: u32 = 2;
     pub const WATER_BAZOOKA_SHOT_FLAG: u32 = 3;
@@ -42,47 +42,7 @@ pub mod id {
     pub const WATER_AIR: u32 = 27;
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct KnownPatch {
-    pub address: u32,
-    pub value: &'static str,
-    pub id: u32,
-    pub parameter: u32,
-    /// Its row in LumaLink's text (LumaLink.Patch.*): what the change does, in the player's language with say!.
-    pub what: &'static str,
-}
-
 use id::*;
-
-const fn row(address: u32, value: &'static str, id: u32, parameter: u32, what: &'static str) -> KnownPatch {
-    KnownPatch { address, value, id, parameter, what }
-}
-
-pub const KNOWN: &[KnownPatch] = &[
-    row(0x80153D84, "39000001", WATER_BAZOOKA_SHOT_FLAG, 1, "LumaLink.Patch.WaterCannonFlag"),
-    row(0x80001800, "C4BB8000C03E00103C608000C0031800EC00082AD01E0010809E008C4E800020", KAMECK_BARRIER_OFFSET_Y, 0xC4BB8000, "LumaLink.Patch.KamekBarrierLower"),
-    row(0x800382B8, "4BFC954D", KAMECK_BARRIER_OFFSET_Y, 0xC4BB8000, "LumaLink.Patch.KamekBarrierLower"),
-    row(0x8007679C, "60000000", SKELETAL_FISH_BABY_NO_BUBBLE, 1, "LumaLink.Patch.NoFishBubble"),
-    row(0x80054490, "4836F0A9", DODORYU_SHELL_ONLY, 1, "LumaLink.Patch.DodoryuShellsOnly"),
-    row(0x800564C4, "4836D075", DODORYU_SHELL_ONLY, 1, "LumaLink.Patch.DodoryuShellsOnly"),
-    row(0x803F82D8, "4BC0A058", MISS_STAR_PIECES, 0xFFFFFC19, "LumaLink.Patch.MissLosesStarBits"),
-    row(0x80002330, "3860FC19483ADFB980010034483F5FA0", MISS_STAR_PIECES, 0xFFFFFC19, "LumaLink.Patch.MissLosesStarBits"),
-    row(0x803F6298, "38600000", NO_HIDDEN_STAR_TABLE, 1, "LumaLink.Patch.HiddenStarsNoTable"),
-    row(0x803F5D40, "386000004E800020", NO_SUDDEN_DEATH_DODORYU, 1, "LumaLink.Patch.NoSuddenDeathDodoryu"),
-    row(0x800D02C0, "38600000", BEGOMAN_FIRE_PROOF, 1, "LumaLink.Patch.BegomanFireProof"),
-    row(0x800D5DD8, "38600000", BEGOMAN_FIRE_PROOF, 1, "LumaLink.Patch.BegomanFireProof"),
-    row(0x800D7D50, "38600000", BEGOMAN_FIRE_PROOF, 1, "LumaLink.Patch.BegomanFireProof"),
-    row(0x80275440, "60000000", MESSENGER_ALWAYS_EX, 1, "LumaLink.Patch.MessengerSupply"),
-    row(0x8039AA2C, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x8039AAF0, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x804A432C, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x8039AA48, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x8039AB0C, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x804A430C, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x8039BF80, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x8039C044, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-    row(0x804A656C, "60000000", NATIVE_ALREADY, 0, "LumaLink.Patch.CrashDebugger"),
-];
 
 /// How a setting's value is read from what a mod writes at its place in the program.
 #[derive(Clone, Copy)]
@@ -375,12 +335,6 @@ impl SpareMemory {
     }
 }
 
-/// The native version of a patch's bytes, if there is one. Nebula's switches don't depend on the version of the game; the
-/// table has the addresses mods use.
-pub fn find(address: u32, value: &[u8]) -> Option<&'static KnownPatch> {
-    KNOWN.iter().find(|k| k.address == (address | 0x8000_0000) && crate::riivolution::hex_bytes(k.value) == value)
-}
-
 /// Whether a place in the program is a table of pointers, whose values also differ between versions.
 pub fn is_table(address: u32) -> bool {
     let address = address | 0x8000_0000;
@@ -521,20 +475,13 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_is_known_by_region_address_and_bytes() {
-        assert_eq!(find(0x8039AA2C, &[0x60, 0, 0, 0]).unwrap().id, 0);
-        assert_eq!(find(0x0007679C, &[0x60, 0, 0, 0]).unwrap().id, SKELETAL_FISH_BABY_NO_BUBBLE);
-        assert!(find(0x8007679C, &[0x60, 0, 0, 1]).is_none());
-    }
-
-    #[test]
     fn each_change_becomes_its_tunable_with_the_value_carried_over() {
         assert_eq!(tunable(PLAYER_HEALTH, 2), Some(("GameRules.cPlayerHealth", serde_json::json!(2))));
         assert_eq!(tunable(MISS_STAR_PIECES, 4294966297), Some(("SequenceUtil.cMissStarPieceNum", serde_json::json!(-999))));
         assert_eq!(tunable(KAMECK_BARRIER_OFFSET_Y, 0xC4BB_8000), Some(("BossKameckBarrier.cOffsetY", serde_json::json!(-1500.0))));
         assert_eq!(tunable(SKELETAL_FISH_BABY_NO_BUBBLE, 1), Some(("SkeletalFishBaby.cBreakAirBubble", serde_json::json!(false))));
         assert_eq!(tunable(DODORYU_SHELL_ONLY, 1), Some(("GameRules.cDodoryuShellOnly", serde_json::json!(true))));
-        assert_eq!(tunable(NATIVE_ALREADY, 1), None);
+        assert_eq!(tunable(0, 1), None);
         assert!((1..=WATER_AIR).all(|id| tunable(id, 1).is_some()), "every change has its tunable");
         assert_eq!(tunable_for_switch("no_low_health_warning"), Some(("MarioEffect.cLowHealthWarning", true)));
         assert_eq!(tunable_for_switch("max_coins"), Some(("GameRules.cMaxCoins", false)));
@@ -607,11 +554,6 @@ mod tests {
         let spare = SpareMemory { parts: vec![(0x8000_1000, table), (target, code)] };
         let (rows, _) = spare.comet_limits(target).unwrap();
         assert_eq!(rows, vec![CometLimitRow { galaxy: "AGalaxy".to_string(), mission: 4, seconds: 90 }]);
-    }
-
-    #[test]
-    fn every_row_has_bytes() {
-        assert!(KNOWN.iter().all(|k| !crate::riivolution::hex_bytes(k.value).is_empty()));
     }
 }
 

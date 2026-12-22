@@ -422,7 +422,7 @@ mod tests {
             (0x4E80_0020, 0, "blr"),
             (0x4E80_0421, 0, "bctrl"),
             (0x4D82_0020, 0, "beqlr"),
-            // known_patches.rs: the miss patch's branch into its code at 0x80002330.
+            // A mod's branch from the game's code into its own, in spare memory.
             (0x4BC0_A058, 0x803F_82D8, "b 0x80002330"),
             (0x483A_DFB9, 0x8000_2334, "bl 0x803B02EC"),
             (0x7C08_02A6, 0, "mflr r0"),
