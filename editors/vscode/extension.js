@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
 // SPDX-License-Identifier: MIT
 // LumaScript for Visual Studio Code: starts `lumalink lsp` and speaks the Language Server Protocol to it over its
 // standard input and output. No packages: the protocol's framing and the few shapes VS Code needs are written here.

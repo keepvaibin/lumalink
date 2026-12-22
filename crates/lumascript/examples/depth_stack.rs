@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! How much stack each form of nesting needs at the deepest the parser takes (lib.rs, COMPILER_STACK): for each form,
 //! the least stack, to 16 KB, on which lexing, parsing and dropping the tree ends. Each try runs in a child process,
 //! since a stack overflow ends the process.

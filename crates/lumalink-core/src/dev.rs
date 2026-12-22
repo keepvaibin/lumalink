@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Dev mode (docs/modding/lumalink/reload.md 4 and 5; CONTRACT-M1-M2 8): a mod folder played in Nebula. Each change of
 //! the folder is built (its source) and put into the game's mods, then reloaded in the running game by kind: its code,
 //! textures, shaders, tables, messages or luma.json. LumaLink is told how each went. A Nebula that serves Dev Mode

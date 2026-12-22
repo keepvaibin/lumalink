@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.player.form: a power-up: its look, aura, timer, music,
 // what the player's actions do while it lasts, its physics and scale, and the game's own forms by name.
 // One form holds the player at a time: giving a form puts it on top; when it ends the one under it holds

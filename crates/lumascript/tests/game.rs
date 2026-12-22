@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's type text to LumaScript (checker 4.2 part a): each rule of `lumascript::game` on a fixture in the types
 //! file's form, and an ignored test over a kernel build's real rows and types file.
 

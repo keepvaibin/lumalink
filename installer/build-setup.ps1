@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
+
 <#
 .SYNOPSIS
 Builds LumaLink-Setup.exe: LumaLink's command line and window, the C compiler mods are built with, and LumaKit, in
@@ -26,7 +29,7 @@ The installed files:
                                         Settings > Add LumaScript to Visual Studio Code installs
   licenses\                             LLVM's licence, the window font's and the Rust crates' (rust-crates.txt,
                                         installer/rust_licenses.py)
-  LICENSE, README.md
+  LICENSE, NOTICE, README.md
 
 Output: <OutputDirectory>\LumaLink-Setup.exe and LumaLink-Setup.exe.sig (LumaLink-Beta-Setup.exe for a beta) on x64,
 LumaLink-Setup-windows-arm64.exe on Windows on ARM (update::package_name), the Windows files a release carries. The release workflow builds the Linux and macOS Setups (installer/build-setup.sh);
@@ -111,7 +114,7 @@ try {
     Invoke-Checked python @((Join-Path $installer 'vsix.py'), (Join-Path $stage 'editors\lumascript.vsix'))
     Copy-Into (Join-Path $installer 'licenses\LLVM.txt') (Join-Path $stage 'licenses\LLVM.txt')
     Copy-Into (Join-Path $repo 'crates\lumalink-gui\assets\MPLUSRounded1c-OFL.txt') (Join-Path $stage 'licenses\M PLUS Rounded 1c.txt')
-    foreach ($name in 'LICENSE', 'README.md') { Copy-Into (Join-Path $repo $name) (Join-Path $stage $name) }
+    foreach ($name in 'LICENSE', 'NOTICE', 'README.md') { Copy-Into (Join-Path $repo $name) (Join-Path $stage $name) }
     Invoke-Checked python @((Join-Path $installer 'rust_licenses.py'), $(if ($arm) { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }), (Join-Path $stage 'licenses\rust-crates.txt'), 'lumalink', 'lumalink-gui', 'lumalink-setup')
 
     # LumaLink ships the target SDK and never the game.

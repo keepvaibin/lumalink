@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `use optional svc.<name>` (language 12; consent 1.4): the service's kind 5 row carries LUMA_OPTIONAL, so the mod
 //! loads when the service is not given (the player declined its permission) and the slot stays null. The alias is
 //! `none` then: `x == none` and `x != none` test the slot, and a call needs such a test before it (`if x != none`, a

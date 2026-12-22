@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! What the compiler says (docs/modding/language/language.md, section 9.1): a code `S<number>`, the place, and parameters by name. The words are
 //! LumaLink's (`Script.S<code>` rows and `Script.Want.*` / `Script.Found.*` phrases, in the game's 14 languages); this
 //! crate holds no text of its own, as the validator holds none.

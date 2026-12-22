@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 """vsix.py OUT: packs editors/vscode (the LumaScript extension) into OUT, a .vsix that Visual Studio Code installs
 (`code --install-extension OUT`; LumaLink's Settings > Add LumaScript to Visual Studio Code). A .vsix is a zip
 (Open Packaging Conventions): [Content_Types].xml, extension.vsixmanifest and the extension's files under extension/.

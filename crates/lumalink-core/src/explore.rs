@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The player's game as the window's explorer shows it: each kind of thing in it by the name a mod uses, with what it
 //! is, so nobody has to know the disc's paths. Read from the imported game (its store), in the player's language where
 //! the game has one.

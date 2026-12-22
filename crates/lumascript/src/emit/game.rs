@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's places (docs/modding/language/compiled-form.md, section 3 and): a field is reached through its kind 1 row's slot (`lm_off_<n>`,
 //! the offset the loader binds), a global through its kind 7 row's slot (`lm_gl_<n>`, its address), a bit-field
 //! through LUMA_BITS_GET and LUMA_BITS_SET with its slot's position in bits. No offset, size or address is taken from

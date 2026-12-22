@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.ride: mounts and vehicles: getting on and off, their moves, the player posed on
 // them.
 // A mount is defined once by a mod (define, or its kit/ride/<name>.json, read on the first frame the mod runs, so

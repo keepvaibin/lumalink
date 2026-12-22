@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A picture of a window, for checking its layout (the debug builds' LUMALINK_SHOT, in the LumaLink window and Setup).
 
 use eframe::egui;

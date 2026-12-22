@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod's functions for other mods, and its calls of another mod's (docs/modding/language/compiled-form.md).
 //!
 //! Exported: every `pub fn` at a module's top level whose parameters and result cross (below), as

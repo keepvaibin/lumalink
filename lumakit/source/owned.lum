@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.owned: who holds a value that several mods ask for at once. An OwnedStack keeps claims, oldest first; each has
 // an id (never 0, never given again) and the mod it is for. The newest claim holds; when it ends, the one before holds
 // again. The stack keeps no values: its user keeps them under the claim's id (a map<u64, T>), so one stack serves

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's table of objects by name, in the US program: each row's name and the two addresses that say what it creates and loads.
 //! Generated; a mod that writes over a row is read by these.
 

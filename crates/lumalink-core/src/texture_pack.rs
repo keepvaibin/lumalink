@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Texture packs: Dolphin's (`tex1_<width>x<height>[_m]_<hash>[_<palette hash>|_$]_<format>[_arb][_mip<n>].(png|dds)` files
 //! in a game-id folder, loose, or in a resource pack with a `manifest.json`) and Nebula's own (files named for the game's
 //! textures, `<model>/<texture>.png`). A `.luma` carries Nebula's names: Dolphin names are converted against the player's

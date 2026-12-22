@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.shop: buying things with coins or star bits. A shop is a list
 // screen of kit.screen: a row a ware, its name, its price and what is left of it; the title carries what the player
 // holds. Taking a row the player can pay for takes the price from the game's own counter, the one the HUD shows

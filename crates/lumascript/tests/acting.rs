@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The mod a service call names: always the mod whose code makes it. A library's calls name the library, in its
 //! exports, in tasks started there, in its requests and in their takes: the library's content and handles are its own.
 //! A service that needs a permission is the exception's check: inside an export, the player's answer for the calling

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Every number of the player's table, by the name a layer's `player_constants` gives it. A patch writing over one of the
 //! two tables in the program is a change to those numbers, whatever mod it comes from. Generated from the game's MarioConst.hpp
 //! and the first release of the program (RMGE01).

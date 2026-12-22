@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: MIT
 """make.py: writes the LumaScript extension's files (grammar, brackets, snippets, package.json) from the language's
 word lists, and checks them: every pattern compiles, and every .lum file under FOLDER (default: the LumaLink checkout)
 is read without a character the grammar has no rule for outside strings and comments.

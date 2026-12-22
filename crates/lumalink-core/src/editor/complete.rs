@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! What may be written at a place (completion) and the call being written (signature help). The place's kind comes
 //! from the compiler's own tokens (nothing is offered in a comment or a string); what is offered comes from the scopes
 //! the checker made, the types it gave, the needed mods' interfaces, the services' faces and the game's

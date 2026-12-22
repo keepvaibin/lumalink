@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The pieces LumaLink's windows are made of, drawn in the manner of a console's home screen: soft tiles, a curved
 //! bar along the bottom with round buttons set into it, large rounded buttons, cards, a spinner and small icons.
 //! Every shape is drawn here; there are no pictures.

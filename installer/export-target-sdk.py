@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 """Makes a Nebula release's mod SDK: the game target LumaLink checks, builds and packs mods against with no Nebula
 installed (docs/modding/reference/lumalink-commands/target.md). It holds the game's self-description and LumaKit's
 source, and none of the game: no program, game module, shader, renderer file or game files.

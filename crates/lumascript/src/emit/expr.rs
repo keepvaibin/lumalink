@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Expressions: numbers, names, operators (integers checked, docs/modding/language/compiled-form.md, section 6), conversions, the mod's values (tuples, structs,
 //! enum cases, options), calls of the mod's functions and the game's (docs/modding/language/compiled-form.md, section 5), the standard functions, and text
 //! and JSON as log and facts write them.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A music track played from the explorer, one at a time: on Windows by the system's own PlaySound, from a WAV held in
 //! memory. Elsewhere there is no player, and the explorer shows no Play button.
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod's `test` blocks (docs/modding/reference/lumascript/tests.md): left out of the mod's own build; in a test build
 //! the plain tests run from `luma_tests` with no game (a host as LumaLink's runner is), and the game tests one after
 //! another from start, each saying its end as a fact. Built and run with clang against the SDK (`LUMA_SDK`).

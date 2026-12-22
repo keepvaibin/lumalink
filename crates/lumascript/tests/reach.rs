@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The service parts the SDK's headers declare, read by the rules that make them a script's: each call checked, written
 //! as C and compiled against the SDK's own headers (`LUMA_SDK`). What stays unreachable is draw.native alone.
 

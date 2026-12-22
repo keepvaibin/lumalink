@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The check of a mod's files before it is packed or published: every `layers/<l>/files/<path>` (at `<path>`) and every
 //! `layers/<l>/assets/<path>` (at `Luma/<id>/<path>`) cooked alone against the player's game by the function the
 //! game's start cooks each file with (nebula-import's overlay::cook_source): models, animation files, collision,

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.player.state: a mod's own move for the player (what starts it, its animation, its physics each
 // frame, how it ends, whether it attacks) and the player's constants changed by name. Built on the game's player by
 // name (MarioActor, Mario, MarioConst's setMarioConstant/getMarioConstant) and svc.input for a move's action.

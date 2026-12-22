@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaLink Setup: installs LumaLink for the signed-in user, updates it, repairs it and removes it (install.rs), the
 //! same way on Windows, Linux and macOS.
 //!

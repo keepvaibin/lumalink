@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A service's header in the registry's one form (docs/modding/services/registry.md, section 3) read into the
 //! service's LumaScript face (docs/modding/language/language.md). Two steps: [`Header::read`] takes the C text (only what the form
 //! allows: `#define`s, named and anonymous enums, structs, `typedef`s of a type or a function pointer, and service

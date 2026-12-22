@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The syntax tree of one LumaScript file (language appendix G). It keeps every name, literal and place as written;
 //! what they mean (types, the game's names, content) is the checker's, which reads this tree.
 

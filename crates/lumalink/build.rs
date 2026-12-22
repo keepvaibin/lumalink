@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! On Windows (MSVC) a resource file linked into lumalink.exe: LumaLink's icon (lumalink-gui's icon.rs draws it) and the
 //! program's details (version, name, publisher), which Explorer's Properties show.
 

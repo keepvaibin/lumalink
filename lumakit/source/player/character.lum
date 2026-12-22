@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.player.character: a playable character (name, icon, model, animations, voice, constants),
 // switched to mid-level and back. Built on the game's player by name: its animations where every clip change of the
 // player's code ends (MarioAnimator::change, changeUpper, changeDefault, changeDefaultUpper), its voice where every

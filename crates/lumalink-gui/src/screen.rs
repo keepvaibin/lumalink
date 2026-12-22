@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! What the window shows. Home: the mods as tiles, four across and three down a page, the slot after the last one
 //! adding more, a tab on the window's edge turning to the next page; along the bottom, the bar with Settings (left), the
 //! clock and the date (middle) and Add mods (right). A tile opens that mod's own screen: what it is and its jobs, what
@@ -931,6 +933,7 @@ impl App {
         }
         ui.add_space(gap);
         ui.label(RichText::new(say!("LumaLink.Window.Version", version = lumalink_core::update::VERSION)).size(13.0).color(SOFT));
+        ui.label(RichText::new(lumalink_core::update::COPYRIGHT).size(13.0).color(SOFT));
         go
     }
 

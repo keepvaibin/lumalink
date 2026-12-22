@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.pointer: the star pointer: where it points on screen and in the world, what B throws and what it
 // costs, grabbing, the source that aims it.
 // What B throws: the player's shooter (StarPieceShooter, one a pointer port) charges and shoots as the game's; while a

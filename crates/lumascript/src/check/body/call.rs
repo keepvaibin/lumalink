@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Calls: the mod's functions and its structs' and classes' (5.1, 5.2), enum cases, values of function
 //! type (5.4), the standard names (16a), the builtin methods (language.md 6.2, 11.1), the game's
 //! functions with their overloads (7.2, revision 3) and `start` (11.1).

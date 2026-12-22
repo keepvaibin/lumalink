@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaScript's compiler: the LumaScript language, read here and compiled to
 //! C, which LumaLink builds to machine code for each platform. Nothing of it runs in the game.
 

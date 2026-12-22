@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.stage: galaxies a mod adds, found by name, and warping to a galaxy's scenario. A galaxy a mod defines is
 // recorded under the mod (caller()) and leaves with it. Galaxies and domes are kept per name for each mod that defines
 // one (kit.owned): the newest definition of a name holds, and when its mod stops the earlier mod's holds again.

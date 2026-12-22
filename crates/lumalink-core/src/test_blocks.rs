@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod's own `test` blocks under `lumalink test` (docs/modding/reference/lumascript/tests.md).
 //!
 //! The mod is copied (its tests and built code left out) and built there as a test build for this system

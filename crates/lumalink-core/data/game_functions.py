@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 """game_functions.py SYMBOLS OUT: the function table LumaLink ships for 7.5 (a code patch named by the game function it
 touches). SYMBOLS: a symbols.txt of RMGE01 (the first release; region_map.rs reads other releases as it). OUT: zlib of
 lines "start size name params" (hex, hex, tab-separated), sorted by start, every function (type:function), the name

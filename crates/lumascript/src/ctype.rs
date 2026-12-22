@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's C++ type text, as the function rows and luma_types.json write it (clang's printing after the game's own
 //! typedefs: `const TVec3f &`, `const f32 (*)[4]`, `void (LiveActor::*)()`), read into a tree the checker maps to
 //! LumaScript types (docs/modding/language/language.md, section 7.2, docs/modding/language/compiled-form.md). A text this reader does not take is an error naming where,

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The back end (docs/modding/language/compiled-form.md, sections 2 to 8): a checked mod (part b to f of the checker, [`Checked`])
 //! written as C17 that clang builds with lumart (`rt/`) and the game's `luma.h` into the mod's library.
 //!

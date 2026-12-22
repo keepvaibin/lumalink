@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.menu: entries in the game's pause menu. While the pause menu is open (PauseMenu::appear to
 // PauseMenu::kill) the entries that are on show as the game's own buttons: each pair of rows is a screen of the game's
 // PauseMenu layout with everything hidden but its two buttons (NBackUp, NBackDown), their text the entries' labels, as

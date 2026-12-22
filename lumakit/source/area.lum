@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.area: new kinds of area, placed like the game's, with what happens inside.
 // A kind is defined once by a mod (define, or its kit/area/<name>.json, read on the first frame the mod runs, so its
 // stages can place it; again after a restart). Its areas are placed as the game's are, the shape by the name's end as

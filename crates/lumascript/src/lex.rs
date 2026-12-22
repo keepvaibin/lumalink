@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Tokens (docs/modding/language/language.md, section 2; appendix G.1). A lexical error is said and the scan goes on, so one
 //! run lists every error (9.1).
 

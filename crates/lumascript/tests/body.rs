@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The checker's part (c): bodies. One case per code 47 to 99 with its place, against a small game, and a sweep of the
 //! language's programs against a kernel build's real rows and types (ignored: it needs the build).
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Function values (docs/modding/language/language.md, section 5.4): a closure written where a value goes, a function of the mod used as a value, and a
 //! call of a value of function type.
 //!

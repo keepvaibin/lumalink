@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaLink's updates, the way Nebula's launcher does them. The releases are the GitHub releases of
 //! [`REPOSITORY`]; a beta updates to betas only and a release to releases only.
 //!
@@ -25,6 +27,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// This LumaLink's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The copyright line the programs show (NOTICE). A name and a license, so it is not translated.
+pub const COPYRIGHT: &str = "Copyright (C) 2026 keepvaibin, GPL-3.0-only";
 /// The GitHub repository whose releases are LumaLink's.
 pub const REPOSITORY: &str = "keepvaibin/lumalink";
 /// The least time between two checks, in seconds.

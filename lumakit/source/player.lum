@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.player: the player as a sandbox or a practice tool reads and moves them: where they are, how fast they go, and
 // their coins, star bits, health and air given as the game gives them. Built on the game's own player functions by
 // name (MR::getPlayerPos, MR::setPlayerPos, MR::incCoin...), so the HUD, sounds and counters follow as they do in play.

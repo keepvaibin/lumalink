@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Riivolution patch files: the `<wiidisc>` XML most Wii mods are published with, and the choices saved beside them.
 
 use crate::say;

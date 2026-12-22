@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! What the tests that compile and run C need: the SDK and LLVM 22.1.6's clang.
 //!
 //! The SDK is LUMA_SDK, else `nebula/native/include` in the Nebula tree beside this workspace (Cargo.toml's `nebula/`),

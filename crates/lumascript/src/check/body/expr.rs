@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Expressions: literals that take their place's type (docs/modding/language/language.md, section 3), strings and their escapes,
 //! names in the lookup order, members of every kind of value, operators (3), `as`, `if` and `match` as
 //! values (4), closures (5.4), `wait` (11.1) and `ref` (6.2).

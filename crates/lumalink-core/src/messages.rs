@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's messages as a mod writes them in `text` rows and messages merges: words with the game's message tags in
 //! brackets, the same words Nebula reads (native/include/nebula_text_tags.h):
 //!

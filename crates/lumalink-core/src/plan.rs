@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Decides where every file of a mod goes, and says why for each thing it does not use.
 
 use crate::game_store::GameStore;

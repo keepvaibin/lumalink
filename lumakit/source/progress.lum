@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.progress: stars beyond the game's own counted, what
 // getting a star does, comets added to any galaxy, flags and numbers kept per save file, new-file rules.
 // Stars. A star of a galaxy the game knows is the game's (its own save data, GameDataFunction). A star of a galaxy a

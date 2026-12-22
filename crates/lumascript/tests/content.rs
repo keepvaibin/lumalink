@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The checker's part (f): content literals against the mod's content (docs/modding/language/language.md, section 10) and `on option` against
 //! luma.json.
 

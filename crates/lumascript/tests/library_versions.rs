@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A library built at a newer version than the mod that calls it (docs/modding/language/compiled-form.md, the
 //! library's types: fields only ever added at the end). Built as the library it is, linked with lld, loaded by a host
 //! that calls its exports as a caller built against the older version does: with the older struct and case, and a

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Debug builds only: the window takes a picture of itself, for checking its layout at a size. LUMALINK_SHOT is the
 //! .bmp to write; LUMALINK_SHOT_SIZE the window's size in points (`1024x700`); LUMALINK_SHOT_OPEN the tile to open
 //! (its number from 0); LUMALINK_SHOT_VIEW `settings`, `languages` or `explore` (LUMALINK_SHOT_EXPLORE: the tab's

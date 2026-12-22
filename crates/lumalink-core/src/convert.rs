@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A published mod (a Riivolution pack, a folder laid out as the disc, loose files, a texture pack, a Gecko
 //! list...) written as a mod folder in the one form: `luma.json`, each layer's
 //! `files/<game path>`, a texture pack's textures in `layers/base/textures/` (decision 3), and the rules of the game the

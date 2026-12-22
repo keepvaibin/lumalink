@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The built Setup as LumaLink's updates and a terminal see it.
 
 /// The version written into the Setup's bytes is the one it installs, and `--version` prints it.

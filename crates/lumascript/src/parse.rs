@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The parser (language appendix G; `ls_parse.py` was its first executable form and this follows it rule for rule).
 //! An error is said with its place and what was expected; the parser then skips to the end of that statement or item
 //! and goes on, so one run lists every error (9.1).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game installed on this computer: every command that reads the game finds it here when the modder
 //! names none. The order is the launcher's own (installer/src/Launcher/Launcher.cs `LaunchSession`,
 //! Common/NebulaPaths.cs):

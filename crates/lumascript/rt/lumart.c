@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* lumart: see lumart.h. Freestanding C17; the compiler's memcpy/memset come from luma.h's LUMA_MEMORY in the mod. */
 #include "lumart.h"

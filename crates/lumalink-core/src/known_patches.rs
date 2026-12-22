@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Code patches with a native version. A Riivolution memory patch changes the Wii program, which Nebula does not have, so
 //! it cannot be carried over byte for byte. Those listed here were studied and each has a tunable in the native game:
 //! when a mod's bytes match, the package sets the tunable (`luma.json` "tunables", see `tunable`) to the value read from

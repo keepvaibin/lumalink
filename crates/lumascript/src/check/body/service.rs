@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Services in a body (docs/modding/language/language.md): the faces LumaLink reads from the game's SDK headers
 //! ([`crate::svc`]) give `use svc.<name>`'s calls with their arguments and results, requests with their
 //! closures or `wait`, struct fields, enum cases, constants, the event records, `svc.Answer`, and

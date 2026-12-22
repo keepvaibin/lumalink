@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Part (c): bodies (design section 4, pass 4; revisions 2 to 4). Every expression of the mod's modules gets its type
 //! and every name, member and call what it stands for, in [`super::Checked`]. Lookup is in this order: locals, the
 //! module, its uses, the class's members, the standard names, then the game's. Literals take the type their place

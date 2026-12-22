@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Project templates (`lumalink new --template <name>`): nine starters, each a folder under `templates/` built into
 //! LumaLink. A template's `template.json` says what it adds to luma.json (`luma`), which folders it makes empty
 //! (`folders`), which files LumaLink makes from numbers (`made`: a texture, a music loop), whether its id must be one

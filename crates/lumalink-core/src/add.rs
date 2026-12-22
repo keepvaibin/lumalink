@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `lumalink add`: every part of a mod by command, so no modder writes `luma.json` or places a file by
 //! hand. A part is an entry of `luma.json` (a need, a conflict, the load order, a permission, an option, a layer, an
 //! author, a language's name) or a file at its place (a game file, an asset, a texture, the icon, a picture, a save,

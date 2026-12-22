@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `lumalink build` (docs/modding/language/compiled-form.md, section 1): a mod's LumaScript read, checked against the game's description,
 //! written as C (the back end, `lumascript::emit`) and built with clang and lld into `code/<platform>/mod.<ending>`.
 //! Nothing of it runs in the game but the library it makes.

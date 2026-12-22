@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 # Builds the Linux or macOS LumaLink Setup on that system: LumaLink's command line and window, the C compiler mods are
 # built with, and LumaKit, in one program (LumaLink-Setup-<platform>, LumaLink-Beta-Setup-<platform> for a beta).
 #
@@ -22,7 +24,7 @@
 #                                        from nebula/ by its tools/test_driver/test_kit.py
 #   editors/lumascript.vsix              the LumaScript extension for Visual Studio Code (installer/vsix.py)
 #   licenses/                            LLVM's licence, the window font's and the Rust crates'
-#   LICENSE, README.md
+#   LICENSE, NOTICE, README.md
 #
 # The Setup is not signed here: the release key stays on the release PC, where installer/sign-release.ps1 signs it.
 # Updates do not run an unsigned Setup.
@@ -99,7 +101,7 @@ cd "$repo"
 cargo build --release --locked -p lumalink -p lumalink-gui
 
 mkdir -p "$stage/toolchain/bin" "$stage/toolchain/lib/clang/$major" "$stage/licenses"
-cp "$release/lumalink" "$release/lumalink-gui" "$repo/LICENSE" "$repo/README.md" "$stage/"
+cp "$release/lumalink" "$release/lumalink-gui" "$repo/LICENSE" "$repo/NOTICE" "$repo/README.md" "$stage/"
 cp "$clang" "$stage/toolchain/bin/clang"
 cp "$llvm/bin/lld" "$stage/toolchain/bin/lld"
 cp -R "$llvm/lib/clang/$major/include" "$stage/toolchain/lib/clang/$major/include"

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The services' forms as `lumalink services --forms` prints them for the services' pages: each one, written as a
 //! function that takes its parameters and gives its result, is a program the checker takes with nothing to say. So a
 //! page that prints a form prints what a script can write (`LUMA_SDK`, the SDK's headers).

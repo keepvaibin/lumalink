@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.projectile: things thrown or shot, with bounces, life, trail, burst and a hit callback.
 // A shot is an object of the kit's class KitShot: made by std make the first time, and a dead one of a stage made again
 // for the next throw of the same look and radius (the game's actors stay for their stage, so the pool is the most shots

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.gravity: the player's gravity overridden, new gravity shapes placeable like the game's, the
 // gravity at a point.
 // The player's override (player 1's, the game's own; extra players of svc.player keep the game's gravity, and an

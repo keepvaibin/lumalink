@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `lumalink add character <model.glb> --replaces mario|luigi|<model>`: a rigged character from any tool
 //! made into a model that stands in for one of the game's, so the game's animations move it.
 //!

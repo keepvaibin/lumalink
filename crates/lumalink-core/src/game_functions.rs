@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's functions by address: where a code patch lands, named. The first release's (RMGE01; a patch
 //! for another release is read through `region_map` first), made by `data/game_functions.py` from a symbol table: each
 //! function's start, size, name and parameter types. Numbers and names only.

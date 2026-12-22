@@ -1,9 +1,12 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 [package]
 name = "lumalink-setup"
 description = "LumaLink Setup: installs, updates and removes LumaLink on Windows, Linux and macOS, for the signed-in user."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 keywords.workspace = true

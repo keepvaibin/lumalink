@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The back end on the programs of the corpus, against a kernel build's description:
 //! `LUMA_ROWS=<build>/luma LUMA_TYPES=<build>/luma_types/luma_types.json cargo test -p lumascript --test emit -- --ignored
 //! --nocapture`. Each program the checker passes is written as C; what the back end does not write yet (S0800) is

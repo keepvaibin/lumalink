@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The parser against the language's own programs (the worked programs, with ls_errata.json applied) and
 //! against the cases it must refuse, each by its code and line (the parser's negative cases and probes).
 

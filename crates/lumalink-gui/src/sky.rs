@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The window's colours and its pale backdrop with fine ruled lines, drawn by hand: no pictures anywhere.
 
 use eframe::egui::epaint::Mesh;

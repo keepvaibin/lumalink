@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `lumalink lsp`: the Language Server Protocol over stdin and stdout, for any editor that speaks it
 //! (VS Code, Neovim, Helix, Zed...). Each message is `Content-Length: <n>` then a blank line then n bytes of JSON-RPC.
 //! What it answers is [`crate::editor`]'s: each module's diagnostics as `lumalink build` gives them (their S-codes and

@@ -1,0 +1,17 @@
+LumaLink
+Copyright (C) 2026 keepvaibin
+
+All original source code in LumaLink (including crates/, installer/, tools/ and editors/) is
+copyrighted by keepvaibin and licensed under the GNU General Public License v3.0 only
+(GPL-3.0-only), except files whose header names another license (the Visual Studio Code
+extension in editors/vscode/ is MIT). See LICENSE for the full GPL text.
+
+Pursuant to Section 7(b) of the GNU General Public License v3.0, any redistribution, fork,
+clone, or derivative work of LumaLink in source or binary form must preserve this NOTICE file,
+all SPDX-FileCopyrightText copyright headers, and attribution to keepvaibin and LumaLink in
+documentation and user-facing legal/About notices.
+
+Third-party components remain under their own licenses and copyright notices (the fonts'
+license files beside them, installer/licenses/, and the licenses the Setup installs).
+
+LumaLink is an unofficial project and is not affiliated with or endorsed by Nintendo.
