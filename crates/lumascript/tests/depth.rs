@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Nesting: every form of nesting is taken up to the limit on the compiler's own stack in this build
 //! (a debug build under `cargo test`), refused one past it with S0022, and refused, never a crash, at 100 000; called
 //! from a thread of 1 MB, as a Windows main thread has.

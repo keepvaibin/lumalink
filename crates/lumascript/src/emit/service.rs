@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Calls of a service's functions (docs/modding/language/language.md).
 //!
 //! Each service a mod calls is a kind 5 import (`LUMA_SERVICE(slot, "<name>", "<major>.<minor>")`, docs/modding/language/compiled-form.md

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Installing, updating and removing LumaLink, for the signed-in user only: no administrator, nothing outside the
 //! user's own folders (and on Windows the user's own registry).
 //!
@@ -356,7 +358,7 @@ fn present(path: &Path) -> bool {
 fn own_files(folder: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = match std::fs::read_to_string(folder.join(MANIFEST)) {
         Ok(list) => list.lines().filter(|l| inside(l)).map(|l| folder.join(l)).collect(),
-        Err(_) => [CLI, GUI, SETUP_NAME, "LICENSE", "README.md"]
+        Err(_) => [CLI, GUI, SETUP_NAME, "LICENSE", "NOTICE", "README.md"]
             .iter()
             .map(|n| folder.join(n))
             .chain(["toolchain", "lumakit", "licenses", "targets"].iter().flat_map(|d| files_under(&folder.join(d))))
@@ -1197,7 +1199,7 @@ pub mod system {
                  \t<key>CFBundleExecutable</key>\n\t<string>LumaLink</string>\n\t<key>CFBundleIconFile</key>\n\t<string>LumaLink</string>\n\
                  \t<key>LSMinimumSystemVersion</key>\n\t<string>11.0</string>\n\t<key>NSHighResolutionCapable</key>\n\t<true/>\n\
                  \t<key>NSHumanReadableCopyright</key>\n\t<string>{}</string>\n{}</dict>\n</plist>\n",
-                xml(&lumalink_core::text::say_in(0, "LumaLink.Setup.Tagline", &[])),
+                xml(lumalink_core::update::COPYRIGHT),
                 crate::install::document_types()
             )
         }

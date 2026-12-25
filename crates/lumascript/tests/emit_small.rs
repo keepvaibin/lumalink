@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The back end against a small game: the C it writes for constructs the game itself has too few of to
 //! prove in a run (an enum's bit-field of unsigned storage, a bit-field over 32 bits), and for calls through `?.`
 //!. Each case reads the generated C; the game runs prove the rest.

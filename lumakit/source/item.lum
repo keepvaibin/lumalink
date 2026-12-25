@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.item: things picked up, placed in stages by name or made by code, in containers, carried in an inventory.
 // An item is defined once by a mod (define, or its kit/item/<id>.json) and is an object of the kit's class
 // KitItem wherever it stands: made by code (spawn: std make) or placed in a stage under "<mod id>/<id>" (the

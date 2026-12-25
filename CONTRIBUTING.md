@@ -1,6 +1,10 @@
 # Contributing to LumaLink
 
-## Code
+LumaLink is open source under GPL-3.0-only, with closed contribution: the source is public and keepvaibin maintains it
+alone. Pull requests to this repository are not accepted at this time. You may fork it under the GPL-3.0, and a fork
+must keep the credit NOTICE asks for.
+
+## Code (for your fork)
 
 ```console
 cargo test --workspace
@@ -22,5 +26,3 @@ A patch maps to the game, never to a mod: no list of a mod's bytes, names or has
 setting, `SETTINGS` in `crates/lumalink-core/src/known_patches.rs` names the place and how the instruction there is
 read, and conversion sets the game's tunable to the value the mod wrote. Any other write is reported by the game
 function it touches, under the name the mod's own description gives it.
-
-By contributing, you agree that your work is licensed under GPL-3.0-only.

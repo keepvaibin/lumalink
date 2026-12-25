@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The Wii's instructions as text: what a code patch wrote and what was there, for its report. The
 //! integer, branch, load and store, floating point and paired-single forms a mod writes in practice, in the assembler's
 //! simplified spellings (`li`, `lis`, `mr`, `nop`, `blr`, `slwi`, `beq`); any other word is `.long 0x...`.

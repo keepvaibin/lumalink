@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Text a modder is in the middle of writing, or any bytes at all: the compiler reads, checks, writes and formats it
 //! without a panic and in time in step with its size (M13). Every program of the corpus and a few that build, each
 //! cut short at many places and with a character taken out at many places; then text made to be hard.

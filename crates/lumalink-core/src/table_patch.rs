@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A game table a mod brings whole, written as the patch by key the one form takes (docs/modding/format/luma.md,
 //! section 5.1; docs/modding/format/table-keys.md; the validator's L303): the rows the mod changes (`set`, only the cells that differ), the rows it adds
 //! and the game's rows it leaves out (`remove`), against the game's own table. A table named by place keeps its rows

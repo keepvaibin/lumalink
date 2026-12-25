@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.screen: whole screens: a message, a choice, a list, a mod's layout as a screen, and a loading screen. Drawn by
 // the game's layout drawer through svc.ui on LumaKit's layout LumaKitScreen (layers/base: a panel, a title, a line and
 // ten rows), on the pause layer, the world held

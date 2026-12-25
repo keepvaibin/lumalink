@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Finds what a mod holds, however its folders are arranged: mods are published with a top folder or without, with
 //! `riivolution/` beside their files, with the disc's folders loose, or with both.
 

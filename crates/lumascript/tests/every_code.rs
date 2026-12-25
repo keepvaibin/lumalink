@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Every code the compiler can say (diag::code::ALL) has a test that makes it: one of the workspace's tests names
 //! it (`code::NAME`), or it is listed below with the reason no program can.
 

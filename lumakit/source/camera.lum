@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.camera: the main camera taken for a time, camera rigs for views (follow, eye, side, above), mirror, field of
 // view, shake. A rig is a svc.draw.view Camera, so the same rig drives the main camera (take) or a mod's draw.view
 // (view.rig).

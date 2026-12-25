@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
+
 """make_object.py: writes 02-new-object's model, layers/base/assets/Pinwheel.glb, from numbers.
 
     python -X utf8 -I tools/make_object.py        (from tests/reference-mods)

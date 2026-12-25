@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaScript's compile errors in the chosen language. The compiler (crate `lumascript`) gives each a code, a place and
 //! its values by name, some of them phrases; the words are the rows `LumaLink.Script.S<code>` and
 //! `LumaLink.Script.Want.*` / `Found.*`, and the line around them is `LumaLink.ScriptAt`, as a finding's is

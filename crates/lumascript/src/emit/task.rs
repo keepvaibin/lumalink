@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Tasks and `wait` (docs/modding/language/language.md, section 11.1): no scheduler in the game.
 //!
 //! A task's body is written as a function's is, its locals and temporaries at the top; the function is its step

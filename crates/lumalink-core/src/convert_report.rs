@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `source/convert-report.md`: what a conversion did, for the person who converted the mod and anyone who picks it up
 //! later. The layers it wrote and when each is on, what did not come across and why, the files left out, the code to
 //! write again, and the code LumaLink wrote. The game never reads `source/`.

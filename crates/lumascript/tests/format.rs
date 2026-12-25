@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The one style: formatting every `.lum` of the tree changes no token and a second time changes
 //! nothing; strings and comments stay as written.
 

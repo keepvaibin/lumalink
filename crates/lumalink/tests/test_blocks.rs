@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `lumalink test` on a mod with `test` blocks and no test folder (docs/modding/reference/lumascript/tests.md): the
 //! mod is built as a test build in a copy under the work folder, and the plain tests run in a process of their own
 //! with no game: each test said, each failed `expect` with its sides, a test that reaches the game named with what it

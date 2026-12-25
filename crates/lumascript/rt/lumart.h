@@ -1,3 +1,4 @@
+/* SPDX-FileCopyrightText: 2026 keepvaibin */
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* lumart: the run-time support a compiled LumaScript mod links (docs/modding/language/compiled-form.md, section 7). One C17 source
    set, compiled into each mod for each platform, freestanding: no C library, no system call, nothing imported. Its

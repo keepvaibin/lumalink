@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaLink's jobs, for its command line and its window alike: each takes paths and inputs and returns what
 //! came of it as data, its words in the chosen language. Neither front end has logic of its own: the command line
 //! prints what a job returns, the window shows it.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod of C alone (no LumaScript; its C declares its entry with LUMA_MOD) is built by `lumalink build` as it is: a
 //! library for each platform asked, recorded in luma.json, with nothing generated.
 //!

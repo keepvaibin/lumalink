@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
+
 <#
 .SYNOPSIS
 Signs LumaLink Setups with the release key: each file gets a .sig beside it (RSA PKCS#1 v1.5, SHA-256, base64).

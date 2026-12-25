@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A library mod's interface (docs/modding/language/compiled-form.md): the `lumi1` signature of each exported function
 //! (item 3) and the interface file `<mod id>.lumi` (item 7), written by the library's build and read by the compiler
 //! of a mod that `use`s it.

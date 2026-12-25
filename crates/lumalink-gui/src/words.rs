@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The window's language and the fonts for it. Its words are LumaLink's rows (`lumalink_core::text`) in the game's 14
 //! languages; the language is `LUMALINK_LANGUAGE` (a language's name in the game, or a system language code), else
 //! the system's, else UsEnglish, and the menu at the top changes it.

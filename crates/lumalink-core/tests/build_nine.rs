@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! One mod built by `lumalink build` for the seven platforms the game runs on, then all nine of luma-format 6,
 //! packed, and each library in the .luma read as its platform's loader will read it (check_luma_platforms.py: form,
 //! luma_mod exported, no import from the system, no executable stack, constructors out of .init_array, 16 KiB pages on

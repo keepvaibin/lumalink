@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod as published: a folder, or a `.zip`, `.7z` or `.rar` archive.
 
 use crate::say;

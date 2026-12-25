@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Part (g): what a game call needs, proved where it is (Nebula's docs/plan/M2-NEEDS-PROOF.md, N-2023). Each game
 //! function's row lists its needs (luma_functions.json `needs`: `scene`, scene objects, `MarioActor`, `UserFile`,
 //! `CometScheduler`); a call is refused (S0154) unless each is proved at its place:

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Service headers in the registry's one form read into LumaScript faces (docs/modding/language/language.md). The headers in
 //! tests/data/svc are copied from the SDK as they are (luma_services.h, luma_time.h,
 //! luma_system.h, luma_mods.h, luma_content.h, luma_content_fx.h).

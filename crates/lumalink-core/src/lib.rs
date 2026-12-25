@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaLink's engine. [`luma_file`] writes and reads `.luma` files (docs/modding/format/luma.md), each one checked by the
 //! game's own validator (`luma-validate`, the same library the game runs). [`inspect`] and [`game_store`] read the
 //! player's imported game. [`text`] holds LumaLink's own lines in the game's 14 languages. The readers of published mods ([`source`], [`layout`], [`riivolution`], [`texture_pack`],

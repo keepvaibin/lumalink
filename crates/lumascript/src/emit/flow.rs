@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Statements and control flow: blocks, bindings, assignment, `if`, `match`, `guard`, `while`, `for` over a range,
 //! `return`, `skip`, `log`; and patterns (docs/modding/language/language.md, section 4).
 //!

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.replay: poses and inputs recorded a world step at a time, tracks
 // written as bytes that read the same on every platform, puppets posed from a track, an input track played back
 // step for step, the game's random numbers seeded, and rewind of the player and chosen actors.

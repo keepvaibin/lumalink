@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The editor's questions about a mod already read ([`Analysis`]): what a name is (hover), where it is made (go to
 //! definition), where it is used (references, rename), the call being written (signature help), a module's outline and
 //! the names a search finds (workspace symbols). Every answer comes from the checker's reading, the scopes it made, the

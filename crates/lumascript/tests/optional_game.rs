@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `optional <game call>` (docs/modding/reference/lumascript/the-game-by-name.md): the function's kind 0 row carries
 //! LUMA_OPTIONAL when only `optional` calls use it, so the mod loads on a game without the function and the slot stays
 //! null. The call then runs nothing, its arguments included, and gives none (false for a function with no result);

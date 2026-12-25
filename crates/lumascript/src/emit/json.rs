@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! json: `json.Value` literals, `json.encode`, `json.decode<T>` as one generated reader per type
 //! (`lm_jd_<n>`, no interpretation of the data's shape at run time beyond lumart's reader), and json.Value's methods.
 //!

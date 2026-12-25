@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 """The game target in LumaLink's Setup payload, and the check that the payload holds none of the game.
 
     python installer/payload.py stage-target <sdk .zip or folder> <payload folder>

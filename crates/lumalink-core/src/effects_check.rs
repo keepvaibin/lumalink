@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The check of a mod's effects (docs/modding/content/effects.md, section 7) before it is packed or published: every layer's
 //! `assets/effects.json`, cooked as the game's start check cooks them (nebula-import's effects cook, layers in the
 //! order luma.json gives). With the player's game given, `like`, `replace` and texture names are its particles'; with

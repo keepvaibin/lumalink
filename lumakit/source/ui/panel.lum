@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.ui.panel: Nebula's own corner panels (ui 1.4): a rounded dark frame in a corner of the window, inside its safe
 // area and over the HUD, drawn by the game at the window's full resolution and hidden while Settings or the HOME menu
 // is open. A panel's rows are a title (with an accent value at its right), values, bars, thin lines, key hints (drawn

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The LumaLink window: every job the command line does, on what is dropped on it or opened. The mods, published
 //! mods and models dropped are tiles; a tile opens its own screen with its jobs and what came of the last, each finding
 //! with its file and line (`screen`). The game mods are checked against is the chosen target's (`lumalink_core::targets`):

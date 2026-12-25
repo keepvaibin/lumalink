@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The explorer: the player's game by kind (galaxies, tables, models, messages, sounds, files), and what a mod can call
 //! (LumaCore's services and LumaKit's modules), narrowed as a search is typed, each thing with the name a mod uses for
 //! it. Opened from a mod folder's screen, a table can be patched in

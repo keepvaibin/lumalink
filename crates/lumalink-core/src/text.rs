@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaLink's own lines in the game's 14 languages, compiled from `text/LumaLinkText.tsv` by build.rs. The language
 //! is chosen once, before any work ([`set_language`]); every line LumaLink says and every refusal it gives is made in
 //! it with [`say!`](crate::say). The validator's findings come in the same 14 from its own table.

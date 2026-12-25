@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! What a mod's writes to the Wii program mean to the native game. A Riivolution memory patch changes the program,
 //! which Nebula does not have, so it cannot be carried over byte for byte. A write to a place where the game keeps a
 //! setting is read from the instruction the mod wrote there, whatever value it gives it, and the package sets the

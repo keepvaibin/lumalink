@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The one style of LumaScript (`lumalink format` and the editor's formatting). It sets where each line
 //! starts and nothing inside a line: four spaces for each bracket open around the line, and four more for a line that
 //! goes on with the statement of the line before (after an operator, `and`, `or` or `not`). A line that starts

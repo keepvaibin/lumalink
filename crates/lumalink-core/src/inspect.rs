@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Looking inside the game and inside files: what a modder needs to know the names of.
 
 use crate::say;

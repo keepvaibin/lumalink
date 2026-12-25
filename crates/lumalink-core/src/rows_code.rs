@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A converted mod's rules of the game, set by its code: `source/converted_patches.lum`. The Wii mod wrote them into
 //! the game's tables in memory; the mod sets them again by name with the game service (`game` 1.0) from its start:
 //! the galaxies it adds, its progression rows, its comet schedules, and each layer's object swaps, comet time limits

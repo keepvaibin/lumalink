@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A converted mod's code patches that are the game's numbers: `source/main.lum`, which sets each with
 //! LumaCore's set_number while its layer's `when` holds, from the mod's start. The kernel puts every number back when
 //! the mod goes. The mod's code is built like any other (`lumalink build`).

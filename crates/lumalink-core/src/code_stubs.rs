@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The code patches LumaLink cannot turn into settings, written out for the modder: each with the game
 //! function it changes, the game's and the mod's instructions, and a LumaScript hook to start from, as comments in
 //! `source/code-patches.lum`. The game never reads `source/`.

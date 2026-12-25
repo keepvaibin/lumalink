@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
+
 """check_rows.py: proves the trip log's lines are properly written in all 14 game languages.
 
     python -X utf8 -I tools/check_rows.py        (from tests/reference-mods; exit code 0 when every check holds)

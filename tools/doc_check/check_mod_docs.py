@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 """Compile gate for the LumaScript samples in docs/modding (rows M-016, M-115, M-120, M-170, M-171, M-176,
 M-177 of the mods audit and N-2015 of the ledger).
 

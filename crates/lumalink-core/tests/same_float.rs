@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod's floating point gives the same bits on every platform, as the game's does (Nebula native/CMakeLists.txt,
 //! -ffp-contract=off, A-10): every multiply and add rounds once each, on every CPU. clang's default for C fuses a
 //! multiply and an add of one expression into one instruction where the CPU has one (every arm64), so a mod moving

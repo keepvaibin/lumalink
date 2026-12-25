@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `.lumas` modpacks (CONTRACT-M1-M2 6): finished mods packed as one file that Nebula installs as one row of the
 //! player's list, checked by the game's own pack check (`luma_validate::pack`) before it is written and again as
 //! written; and a player's mod profile (contract 7) exported as one.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.actor: new kinds of object in a few lines, and the helpers a
 // mod's own `class` uses for the usual parts of the game's enemies.
 // A kind is defined once by a mod (define, or its kit/actor/<name>.json) and is an object of the kit's class

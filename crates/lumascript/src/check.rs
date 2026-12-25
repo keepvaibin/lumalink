@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The checker. Part (b), here: each module's items,
 //! its `use`s, and its declarations (every written type resolved; structs, enums, classes, options, states). Part
 //! (c), `body`: every expression typed and every name resolved. Every error names its place; one mistake is said

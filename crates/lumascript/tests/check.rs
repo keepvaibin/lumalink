@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The checker's part (b): items, uses and declarations. One case per code, with its place, in the style of
 //! tests/parse.rs.
 

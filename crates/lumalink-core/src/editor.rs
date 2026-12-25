@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! What an editor asks of a mod's LumaScript, answered from the compiler's own reading and the game's
 //! self-description: each module's diagnostics, what a name stands for (hover), where it is made (go to definition),
 //! every place it is used (references, rename), what may be written at a place (completion), the call being written

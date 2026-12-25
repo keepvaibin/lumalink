@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The window's update banner. An installed LumaLink looks for a newer release when the window opens (at most once an
 //! hour, on a thread of its own; `lumalink_core::update`), and the settings menu checks when asked. A newer release
 //! shows a banner along the top: Update (the signed Setup is downloaded and checked, and installs once the window

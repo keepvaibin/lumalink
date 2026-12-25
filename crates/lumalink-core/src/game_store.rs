@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The player's imported game (`game.pak`, Nebula's asset store): what paths exist, for a mod that names a file by name
 //! alone, and which game it is. Only read; nothing of it goes into a package.
 

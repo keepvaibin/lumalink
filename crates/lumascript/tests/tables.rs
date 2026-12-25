@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game's tables by name (docs/modding/language/numbers.md: `set_table`, `table`) and the downcast `as_class<T>`
 //! (docs/modding/language/objects.md), against a small game: the C each writes, and each refusal by its code.
 

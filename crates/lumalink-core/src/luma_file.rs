@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! `.luma` files (docs/modding/format/luma.md): written from a mod folder, listed and opened, every one checked by the
 //! game's own validator (`luma-validate`) before it is written and again as written.
 //!

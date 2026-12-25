@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! A mod's class derived from a game class (docs/modding/language/language.md, section 5.5, docs/modding/language/classes.md): `define_class` at the mod's
 //! start with its overrides; its own fields in data the kernel keeps beside each object (`class_data`), first values
 //! written by `made` when the factory makes one; each `override fn` a wrap the kernel runs for the class's own objects

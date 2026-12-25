@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Part (g): what a game call needs, proved where it is (S0154, S0155; Nebula's docs/plan/M2-NEEDS-PROOF.md). Each
 //! proof form proves, each place that proves nothing is said with the needs and what would prove them, and the
 //! emitted C runs each new handler when its set holds.

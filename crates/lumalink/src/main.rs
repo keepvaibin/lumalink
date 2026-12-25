@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The command line: `new`, `check`, `pack`, `list`, `extract`, `explain`, `verify`, `run`, `convert`,
 //! `add`, `lsp`, `format`, `build`, `test`, `target` and `import`. Every command that reads the game reads the chosen
 //! target's (`lumalink_core::targets`): the installed Nebula's game files and self-description when it is one the
@@ -23,7 +25,7 @@ mod cli_text;
 /// The help of every command and argument is its `LumaLink.Help.*` row, in the chosen language (`cli_text`); the doc
 /// comments here are for the code.
 #[derive(Parser)]
-#[command(name = "lumalink", version, disable_help_subcommand = true)]
+#[command(name = "lumalink", version = concat!(env!("CARGO_PKG_VERSION"), "\nCopyright (C) 2026 keepvaibin, GPL-3.0-only"), disable_help_subcommand = true)]
 struct Cli {
     #[command(subcommand)]
     command: Command,

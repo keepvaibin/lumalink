@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.talk: lines and choices from an actor in the game's own balloon, dialogue trees of kit/talk,
 // a voice for a line. A line is the game's talk: a TalkMessageCtrl made on the speaker (MR::createTalkCtrlDirect)
 // whose message id is the kit's own ("LumaKit_Talk<n>"), its words given to the game's message lookup by the hook on

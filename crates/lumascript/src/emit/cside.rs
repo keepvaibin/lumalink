@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! C in the same mod (docs/modding/language/language.md, section 13, docs/modding/language/compiled-form.md, section 9): `use c "x.h"` includes the mod's own header in `lm.h` (so a
 //! declaration that disagrees with the script's is clang's error); `extern c fn` is a prototype and a direct call;
 //! `export c fn` is the script's function plus a C function of that name. `lum/lm_exports.h` is the mod's C's view of

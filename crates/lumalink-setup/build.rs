@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Packs the files the Setup installs into one archive it carries (`OUT_DIR/payload.zip`, each file Zstandard level
 //! 19, with its Unix permissions): the folder `LUMALINK_SETUP_PAYLOAD` names, laid out as installed
 //! (installer/build-setup.ps1 and installer/build-setup.sh make it). Links in it are left out: the Setup makes lld's

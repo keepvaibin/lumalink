@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.cutscene: scripted scenes of shots and lines, waited on, skippable.
 // A scene is a task: it takes the main camera (kit.camera take: the newest holds it), turns the player's
 // control off, shows the game's own letterbox (CinemaFrame, as the game's demos do), and runs its shots in order.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.net.kit: reliable ordered messages between up to 32 players over the net.local service's
 // datagrams (a star: the host relays), a clock shared with the host, and a small HTTP + WebSocket server for a page
 // (a phone as a controller), all built on svc.net.local and svc.time.

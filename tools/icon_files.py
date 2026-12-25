@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
 """icon_files.py: LumaLink's icon as files, for the README and web pages: assets/icon/lumalink.svg and
 assets/icon/lumalink-<size>.png (256, 512, 1024).
 

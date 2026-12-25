@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The look LumaLink's windows share: the rounded font with the system's for Korean and Chinese, light colours and
 //! rounded controls, and the icon.
 

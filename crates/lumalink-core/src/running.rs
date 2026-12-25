@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The jobs LumaLink's window runs, each named in a file of its own while it runs and held locked. A job the system
 //! ended with LumaLink (memory ran out, a fault no handler catches) leaves its file unlocked, and the next start finds
 //! it and says which job on which mod stopped, where the window would otherwise have closed with no word.

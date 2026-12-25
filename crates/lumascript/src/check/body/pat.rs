@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Patterns: what they bind and match, and whether a `match` covers every value (section 4: a missing
 //! case is an error naming it). Coverage is the usefulness algorithm over the arms' patterns (Maranget, "Warnings for
 //! pattern matching", 2007), giving the values no arm takes.

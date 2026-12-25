@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The icon (icon.rs draws it): `OUT_DIR/icon.rgba`, 256 x 256 RGBA for the window; `OUT_DIR/icon.png`, the same as a
 //! file, which the Linux release archive carries for the menu entry; and on Windows (MSVC) a resource file linked into
 //! lumalink-gui.exe: the icon Explorer, the taskbar and shortcuts show, and the program's details (version, name, publisher).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Game targets: the Nebula release a mod is made for. A target is that release's mod SDK (its `target.json`, its
 //! self-description folder `luma` with the SDK headers in `luma/sdk` and the mods that come with the game in
 //! `luma/mods`, and LumaKit's source in `lumakit`), and none of the game: no program, no game module, no shader. The

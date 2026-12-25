@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! LumaScript in Visual Studio Code, set up from the window: Setup installs the extension packed
 //! (`editors/lumascript.vsix` beside LumaLink's programs, made by installer/vsix.py from editors/vscode), and
 //! [`install`] hands it to VS Code's own command line (`code --install-extension`), the way VS Code installs any

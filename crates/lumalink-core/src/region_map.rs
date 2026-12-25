@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Where things are in other versions of the program, against the first release (RMGE01): each run of addresses and how far it lies from there. A patch written for another version reads as one for that release. Numbers only, from symbol tables.
 
 const RUNS_P: &[(u32, i32)] = &[

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Compiles LumaLink's own lines from `text/LumaLinkText.tsv` (id, then the game's 14 languages, the layout of
 //! Nebula's `localization/NebulaText.tsv`) into the library. The build fails when a row lacks a language (EuEnglish may
 //! be empty: it is then UsEnglish's), when an id is there twice, or when a language's placeholders differ from

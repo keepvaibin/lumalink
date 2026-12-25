@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The command line in the chosen language: the help of LumaLink and of every command (`LumaLink.Help.*` rows), and
 //! clap's headings and refusals (`LumaLink.Cli.*`). Option names and value names (`--game`, `<FILE>`) are what is
 //! typed, so they stay as they are.

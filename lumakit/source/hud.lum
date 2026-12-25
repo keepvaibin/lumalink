@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
+
 // kit.hud: text, counters, meters and timers in the screen's corners, and a popup, drawn by the game's own layout
 // drawer through svc.ui on LumaKit's layout LumaKitHud (layers/base: eight corners and a popup).
 // Elements in one corner stack in the order made; one more in a full corner is not shown and its handle is empty

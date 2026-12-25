@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! The game as the checker sees it (checker design, sections 2 and 3, revision
 //! 2): the function rows and the types file as the validator's one reader gives them, and the mapping of the game's C++
 //! type text to what crosses into LumaScript. Nothing here guesses: a text it cannot map says why, and the checker

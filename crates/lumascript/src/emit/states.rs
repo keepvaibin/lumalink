@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! State machines (docs/modding/language/language.md, section 11.2; docs/modding/language/compiled-form.md, section 7.4): one machine per object of a mod's class, kept in the
 //! class's data beside the object, run from the class's `control` (its override, or one the back end adds).
 //!

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 keepvaibin
+// SPDX-License-Identifier: GPL-3.0-only
 //! Files LumaLink writes whole or not at all: each is written under a temporary name beside where it goes, flushed to
 //! the disk, then moved over the old one. A run stopped midway leaves the old file whole; a write that fails leaves
 //! nothing of the new one.
