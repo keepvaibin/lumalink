@@ -795,6 +795,7 @@ impl Game {
 
     /// It has ended (or cannot be asked any more). A game that started itself again goes on in the process it handed
     /// over to (MODQA-041: a cook of the mods restarts it), so that one is followed: the game ends when it ends.
+    #[cfg_attr(not(windows), allow(clippy::never_loop))] // Only Windows hands a game over to another process.
     pub fn ended(&mut self) -> bool {
         loop {
             let gone = match &mut self.process {
