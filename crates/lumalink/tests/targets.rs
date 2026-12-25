@@ -131,6 +131,28 @@ fn an_import_changes_nothing_when_it_fails() {
     assert!(removed.out.contains("No game files are imported for Nebula 2.0"), "{}", removed.out);
 }
 
+/// A mod of loose files converted before the game is there: it waits for the game, how to give it is said as the
+/// command line gives it, and nothing is written. One with nothing for the game says that.
+#[test]
+fn a_mod_of_loose_files_asks_for_the_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let (loose, out) = (dir.path().join("loose"), dir.path().join("out"));
+    std::fs::create_dir(&loose).unwrap();
+    std::fs::write(loose.join("Kuribo.arc"), "made up").unwrap();
+    let args = ["convert", loose.to_str().unwrap(), out.to_str().unwrap()];
+    let waits = lumalink(dir.path(), &args);
+    assert_eq!(waits.code, 2, "{}{}", waits.out, waits.err);
+    for part in ["cannot be converted yet", "(Kuribo.arc)", "lumalink import <disc image>", "--game <game.pak>"] {
+        assert!(waits.err.contains(part), "{part}: {}", waits.err);
+    }
+    assert!(!waits.err.contains("can be used by the game") && !out.exists(), "{}", waits.err);
+
+    std::fs::rename(loose.join("Kuribo.arc"), loose.join("readme.txt")).unwrap();
+    let nothing = lumalink(dir.path(), &args);
+    assert_eq!(nothing.code, 2, "{}{}", nothing.out, nothing.err);
+    assert!(nothing.err.contains("can be used by the game") && !nothing.err.contains("--game"), "{}", nothing.err);
+}
+
 #[test]
 fn another_nebula_is_never_started() {
     let dir = tempfile::tempdir().unwrap();

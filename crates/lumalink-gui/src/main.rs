@@ -330,6 +330,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                     lines.push(Line::words(losses.to_string(), RED));
                     (lines, None)
                 }
+                Convert::NeedsGame(why) => (needs_game(&why), None),
                 Convert::Done { converted, report: r } => {
                     let mut lines: Vec<Line> = converted
                         .notes
@@ -358,6 +359,7 @@ fn run(job: Job, path: &Path, inputs: &Inputs, session: &Session, more: &dyn Fn(
                     lines.push(Line::words(say!("LumaLink.Window.Losses", switch = say!("LumaLink.Window.AcceptLosses")), RED));
                     (lines, None)
                 }
+                Convert::NeedsGame(why) => (needs_game(&why), None),
                 Convert::Done { converted, .. } => {
                     let mut lines: Vec<Line> = converted
                         .notes
@@ -481,6 +483,12 @@ fn character_folder(parent: &Path, stem: &str) -> PathBuf {
 
 fn mod_id(name: &str) -> String {
     id_from("character.", name)
+}
+
+/// A conversion that waits for the player's game: what it waits for, and where in the window the game is given. In
+/// amber, not red: nothing is wrong with the mod.
+fn needs_game(why: &lumalink_core::convert::NeedsGame) -> Vec<Line> {
+    vec![Line::words(why.to_string(), AMBER), Line::words(say!("LumaLink.Window.GiveGame"), AMBER)]
 }
 
 /// A mod folder's code built (`lumalink build`, every platform) with the target's names; its lines and whether it
@@ -1571,6 +1579,30 @@ mod tests {
         s.frame();
         assert!(kept().window_tiles.is_empty());
         assert_eq!(kept().window_language.as_deref(), Some("EuGerman"), "the language stays");
+    }
+
+    /// A mod of loose files converted before the disc is imported: both of the window's conversions say that they wait
+    /// for the player's game and where to give it, in amber, in every language, and write nothing (it said "nothing of
+    /// it can be used by the game", as of a mod that is refused).
+    #[test]
+    fn a_mod_of_loose_files_is_told_to_wait_for_the_game() {
+        let _words = in_language("UsEnglish");
+        let dir = tempfile::tempdir().unwrap();
+        let loose = dir.path().join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        std::fs::write(loose.join("Kuribo.arc"), b"made up").unwrap();
+        let session = Session::of(targets::Target::own(), None);
+        let (folder, luma) = (dir.path().join("made"), dir.path().join("made.luma"));
+        for language in luma_validate::LANGUAGES {
+            text::set_language(language);
+            for job in [Job::Convert { folder: folder.clone(), accept_losses: false }, Job::MakeLuma { luma: luma.clone(), accept_losses: true }] {
+                let (lines, made) = run(job, &loose, &Inputs::none(), &session, &|_| {}).unwrap();
+                let said: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+                assert_eq!(said, [say!("LumaLink.Convert.NeedsGame", path = loose.display(), files = "Kuribo.arc"), say!("LumaLink.Window.GiveGame")], "{language}");
+                assert!(screen::mark_of(&lines) == Some(Mark::Warn) && made.is_none() && !folder.exists() && !luma.exists(), "{language}");
+            }
+        }
+        text::set_language("UsEnglish");
     }
 
     /// A character mod's folder is beside its model whatever is there already: with `hero mod` to `hero mod 99` taken

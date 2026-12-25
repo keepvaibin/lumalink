@@ -1401,6 +1401,7 @@ fn convert(from: &Path, folder: &Path, game: Option<PathBuf>, name: Option<Strin
             println!("{losses}");
             Ok(ExitCode::from(1))
         }
+        jobs::Convert::NeedsGame(why) => bail!("{why}\n{}", say!("LumaLink.Convert.GiveGame")),
         jobs::Convert::Done { converted, report } => {
             for note in &converted.notes {
                 // A loss here was accepted (--accept-losses): it is left out, not an error (MODQA-019).

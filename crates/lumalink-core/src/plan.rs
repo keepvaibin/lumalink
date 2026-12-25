@@ -123,6 +123,9 @@ pub struct Plan {
     pub layers: Vec<Layer>,
     pub options: Vec<PlayerOption>,
     pub notes: Vec<Note>,
+    /// The mod's files that only the player's game can place, when none was given: each goes where the game has a file
+    /// of its name.
+    pub needs_game: Vec<String>,
     pub known_patches: Vec<String>,
     pub unknown_code: Vec<UnknownCode>,
     /// Codes the mod names that are popular ones with no native form yet: name and what it does (a LumaLink row).
@@ -559,19 +562,35 @@ impl Builder<'_> {
             self.plan.set(&f.disc, &host);
             return;
         }
-        // A bare name: every file of that name in the game.
-        match self.store {
-            Some(store) => {
-                let paths = store.named(&f.disc);
-                if paths.is_empty() {
-                    self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = f.disc));
-                }
-                for path in paths {
-                    self.plan.set(&path, &host);
-                }
-            }
-            None => self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFolder", name = f.disc)),
+        self.by_name(&f.disc, &host, say!("LumaLink.Plan.NoFolder", name = f.disc));
+    }
+
+    /// A file known by its name alone: it goes to every file of that name in the game. With no game given `waits` says
+    /// that it needs one, and the plan keeps its name (`Plan::needs_game`).
+    fn by_name(&mut self, name: &str, host: &Path, waits: String) {
+        let Some(store) = self.store else {
+            self.needs_game(name, waits);
+            return;
+        };
+        let paths = store.named(name);
+        if paths.is_empty() {
+            self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = name));
         }
+        for path in paths {
+            self.plan.set(&path, host);
+        }
+    }
+
+    /// No game was given to look for `name` in: `waits` is said, unless the file is of a kind no game has by itself.
+    fn needs_game(&mut self, name: &str, waits: String) {
+        if !layout::is_game_file(name) {
+            self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = name));
+            return;
+        }
+        if !self.plan.needs_game.iter().any(|n| n == name) {
+            self.plan.needs_game.push(name.to_string());
+        }
+        self.plan.note(Level::Lost, waits);
     }
 
     fn folder(&mut self, sd_root: &Path, patch_root: &Path, folder: &FolderPatch, disc: &str, external: &str) {
@@ -646,7 +665,10 @@ impl Builder<'_> {
             }
         };
         if paths.is_empty() {
-            self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = f.disc));
+            match self.store {
+                Some(_) => self.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = f.disc)),
+                None => self.needs_game(&f.disc, say!("LumaLink.Plan.NoFolder", name = f.disc)),
+            }
             return;
         }
         for path in paths {
@@ -972,6 +994,11 @@ impl Builder<'_> {
                 self.plan.notes.push(note.clone());
             }
         }
+        for name in &part.needs_game {
+            if !self.plan.needs_game.contains(name) {
+                self.plan.needs_game.push(name.clone());
+            }
+        }
         for what in &part.known_patches {
             if !self.plan.known_patches.contains(what) {
                 self.plan.known_patches.push(what.clone());
@@ -1187,7 +1214,8 @@ impl Builder<'_> {
             return;
         };
         let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
-        entries.sort_by_key(|e| e.file_name());
+        // Files before folders: a file beside the disc's folders gives way to one of its name inside them.
+        entries.sort_by_key(|e| (e.file_type().is_ok_and(|t| t.is_dir()), e.file_name()));
         let whole = FolderPatch { resize: true, create: true, recursive: true, ..Default::default() };
         for entry in entries {
             let name = entry.file_name().to_string_lossy().to_string();
@@ -1200,6 +1228,9 @@ impl Builder<'_> {
                 if !top_level || layout::is_disc_folder(&name) {
                     self.folder(root, root, &whole, &format!("/{name}"), &format!("/{name}"));
                 }
+            } else if layout::is_game_file(&name) {
+                // The disc has its files in its folders, none beside them: this is a loose file.
+                self.by_name(&name, &entry.path(), say!("LumaLink.Plan.LooseFile", name = name));
             } else if !layout::is_note(&entry.path()) {
                 self.file(root, root, &FilePatch { disc: format!("/{name}"), external: format!("/{name}"), resize: true, create: true, ..Default::default() });
             }
@@ -1250,18 +1281,7 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
         }
         for file in &layout.loose {
             let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            match store {
-                Some(s) => {
-                    let paths = s.named(&name);
-                    if paths.is_empty() {
-                        builder.plan.note(Level::Lost, say!("LumaLink.Plan.NoFileNamed", name = name));
-                    }
-                    for path in paths {
-                        builder.plan.set(&path, file);
-                    }
-                }
-                None => builder.plan.note(Level::Lost, say!("LumaLink.Plan.LooseFile", name = name)),
-            }
+            builder.by_name(&name, file, say!("LumaLink.Plan.LooseFile", name = name));
         }
         if builder.plan.for_another_game.is_none() {
             // A code list (.gct) names none of its codes; Dolphin's game settings beside it name the same codes.
@@ -1426,7 +1446,7 @@ pub fn build(layout: &Layout, game_id: &str, store: Option<&GameStore>) -> Resul
     if let Ok(original) = crate::source::original_files() {
         builder.plan.leave_out_empty_as_in_game(&|path| original.get(path).is_some_and(|(size, _)| *size == 0));
     }
-    if builder.plan.file_count() == 0 && builder.plan.native_patches.is_empty() && builder.plan.player_constants.is_empty() && builder.plan.object_changes.is_empty() && builder.plan.comet_limits.is_empty() && builder.plan.event_flags.is_empty() && layout.pack.as_ref().is_none_or(|p| p.textures == 0) && builder.plan.unknown_code.is_empty() && builder.plan.named_codes.is_empty() && !builder.plan.blocked() {
+    if builder.plan.file_count() == 0 && builder.plan.native_patches.is_empty() && builder.plan.player_constants.is_empty() && builder.plan.object_changes.is_empty() && builder.plan.comet_limits.is_empty() && builder.plan.event_flags.is_empty() && layout.pack.as_ref().is_none_or(|p| p.textures == 0) && builder.plan.unknown_code.is_empty() && builder.plan.named_codes.is_empty() && builder.plan.needs_game.is_empty() && !builder.plan.blocked() {
         let other = layout.pack.as_ref().and_then(|p| p.other_games.keys().next().cloned());
         match other {
             Some(game) if is_galaxy_2(&game) => builder.plan.note(Level::Blocked, say!("LumaLink.Plan.TexturesGalaxy2")),
@@ -1784,6 +1804,65 @@ mod tests {
         write(dir.path(), "preview.png", "note");
         let plan = build(&Layout::of(dir.path()), "RMGE01", None).unwrap();
         assert_eq!(plan.files.len(), 1);
+    }
+
+    /// A loose file goes to the game's file of its name, alone or beside the disc's folders, and gives way to one of
+    /// its name inside them; with no game it waits for one. A file of a kind no game has by itself never waits.
+    #[test]
+    fn a_loose_file_goes_where_the_game_has_its_name() {
+        let discs = |plan: &Plan| plan.files.values().map(|f| f.disc.clone()).collect::<Vec<_>>();
+        let lost = |plan: &Plan| plan.notes.iter().filter(|n| n.level == Level::Lost).map(|n| n.text.clone()).collect::<Vec<_>>();
+        let (waits, no_file) = (say!("LumaLink.Plan.LooseFile", name = "Kuribo.arc"), say!("LumaLink.Plan.NoFileNamed", name = "song.mp3"));
+        let store = store();
+        let alone = tempfile::tempdir().unwrap();
+        write(alone.path(), "Kuribo.arc", "loose");
+        write(alone.path(), "song.mp3", "x");
+        write(alone.path(), "readme.txt", "note");
+        let plan = build(&Layout::of(alone.path()), "RMGE01", None).unwrap();
+        assert!(plan.files.is_empty() && !plan.blocked(), "{:?}", plan.notes);
+        assert_eq!((plan.needs_game.as_slice(), lost(&plan)), (&["Kuribo.arc".to_string()][..], vec![waits.clone(), no_file.clone()]));
+        let plan = build(&Layout::of(alone.path()), "RMGE01", Some(&store)).unwrap();
+        assert_eq!((discs(&plan), plan.needs_game.len(), lost(&plan)), (vec!["/ObjectData/Kuribo.arc".to_string()], 0, vec![no_file]));
+
+        // Beside the disc's folders, the mod's own top folder over them.
+        let beside = tempfile::tempdir().unwrap();
+        write(beside.path(), "Mod/ObjectData/A.arc", "x");
+        write(beside.path(), "Mod/Kuribo.arc", "loose");
+        let plan = build(&Layout::of(beside.path()), "RMGE01", None).unwrap();
+        assert_eq!((discs(&plan), plan.needs_game.as_slice(), lost(&plan)), (vec!["/ObjectData/A.arc".to_string()], &["Kuribo.arc".to_string()][..], vec![waits]));
+        let plan = build(&Layout::of(beside.path()), "RMGE01", Some(&store)).unwrap();
+        assert_eq!((discs(&plan), plan.needs_game.len(), lost(&plan).len()), (vec!["/ObjectData/A.arc".to_string(), "/ObjectData/Kuribo.arc".to_string()], 0, 0));
+
+        // The same name in its folder: that one is the game's, whichever of the two comes first by name.
+        let store = GameStore::from_paths("RMGE01", &["ObjectData", "ObjectData/Kuribo.arc", "ObjectData/Peach.arc"]);
+        let both = tempfile::tempdir().unwrap();
+        for name in ["Kuribo.arc", "Peach.arc"] {
+            write(both.path(), name, "loose");
+            write(both.path(), &format!("ObjectData/{name}"), "placed");
+        }
+        let plan = build(&Layout::of(both.path()), "RMGE01", Some(&store)).unwrap();
+        assert_eq!(discs(&plan), ["/ObjectData/Kuribo.arc", "/ObjectData/Peach.arc"]);
+        assert!(plan.files.values().all(|f| fs::read_to_string(&f.host).unwrap() == "placed"), "{:?}", plan.files);
+    }
+
+    /// A Riivolution patch may name a disc file without its folder, whole or a part of it: with no game given it waits
+    /// for one as a loose file does, once however many choices name it. Before, a part was said to have no file of its
+    /// name in the game, with no game to look in.
+    #[test]
+    fn a_patchs_file_named_without_its_folder_waits_for_the_game() {
+        for how in ["", r#" offset="4" resize="false""#] {
+            let dir = tempfile::tempdir().unwrap();
+            let xml = format!(
+                r#"<wiidisc version="1"><id game="RMG"/><options><section name="M"><option name="Look"><choice name="A"><patch id="p"/></choice><choice name="B"><patch id="p"/></choice></option></section></options>
+                <patch id="p"><file disc="Kuribo.arc" external="/M/k.arc"{how}/></patch></wiidisc>"#
+            );
+            write(dir.path(), "riivolution/m.xml", &xml);
+            write(dir.path(), "M/k.arc", "x");
+            let plan = build(&Layout::of(dir.path()), "RMGE01", None).unwrap();
+            assert_eq!(plan.needs_game, ["Kuribo.arc"], "{how}: {:?}", plan.notes);
+            assert!(plan.notes.iter().any(|n| n.level == Level::Lost && n.text == say!("LumaLink.Plan.NoFolder", name = "Kuribo.arc")), "{how}: {:?}", plan.notes);
+            assert!(!plan.blocked() && !plan.notes.iter().any(|n| n.text == say!("LumaLink.Plan.NoFileNamed", name = "Kuribo.arc")), "{how}: {:?}", plan.notes);
+        }
     }
 
     #[test]

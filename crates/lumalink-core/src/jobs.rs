@@ -1136,6 +1136,8 @@ pub enum Convert {
     Done { converted: crate::convert::Converted, report: Box<Report> },
     /// Files the game cannot use, each with why: nothing written until the maker accepts leaving them out.
     Losses(crate::convert::Losses),
+    /// Files only the player's game can place, and none was given: nothing written until it is.
+    NeedsGame(crate::convert::NeedsGame),
 }
 
 /// The mod at `from` as the mod folder `folder` in the one form, each file cooked as the game cooks it, then
@@ -1144,7 +1146,12 @@ pub fn convert(from: &Path, folder: &Path, given: &crate::convert::Given, check:
     let store = check.game.as_deref().map(crate::game_store::GameStore::open).transpose()?;
     let converted = match crate::convert::convert(from, folder, store.as_ref(), given) {
         Ok(done) => done,
-        Err(error) => return Ok(Convert::Losses(error.downcast::<crate::convert::Losses>()?)),
+        Err(error) => {
+            return match error.downcast::<crate::convert::Losses>() {
+                Ok(losses) => Ok(Convert::Losses(losses)),
+                Err(error) => Ok(Convert::NeedsGame(error.downcast::<crate::convert::NeedsGame>()?)),
+            }
+        }
     };
     let report = validate(folder, check)?;
     Ok(Convert::Done { converted, report: Box::new(report) })

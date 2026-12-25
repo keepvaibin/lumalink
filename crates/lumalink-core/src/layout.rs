@@ -34,6 +34,15 @@ pub fn is_note(path: &Path) -> bool {
         .is_some_and(|e| NOTE_EXTENSIONS.contains(&e.as_str()))
 }
 
+/// The kinds of file the disc keeps by themselves, outside its archives (the console's own aside): archives, music,
+/// sounds and movies. A file of any other kind without its folder is no file of the game's, whatever its name.
+const GAME_FILE_EXTENSIONS: &[&str] = &["arc", "szs", "ast", "aw", "thp"];
+
+/// Whether a file of this name may be one the game keeps by itself: worth looking for in the player's game.
+pub fn is_game_file(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|e| GAME_FILE_EXTENSIONS.iter().any(|kind| e.eq_ignore_ascii_case(kind)))
+}
+
 fn child_any_case(dir: &Path, name: &str) -> Option<PathBuf> {
     fs::read_dir(dir)
         .ok()?

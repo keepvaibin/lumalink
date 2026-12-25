@@ -74,6 +74,33 @@ impl std::fmt::Display for Losses {
 
 impl std::error::Error for Losses {}
 
+/// A conversion that has nothing to write until the player's game is there: the mod's files stand without their
+/// folders, and only the game says where files of their names go. The mod is not refused. Who shows it says how the
+/// game is given there (the window's Settings, or `lumalink import` and `--game`).
+#[derive(Debug)]
+pub struct NeedsGame(pub String);
+
+/// The names of a list said in one line; the rest is "...".
+const NAMES_SAID: usize = 5;
+
+impl NeedsGame {
+    fn of(input: &Path, files: &[String]) -> Self {
+        let mut names = files.iter().take(NAMES_SAID).cloned().collect::<Vec<_>>().join(", ");
+        if files.len() > NAMES_SAID {
+            names.push_str(", ...");
+        }
+        NeedsGame(say!("LumaLink.Convert.NeedsGame", path = input.display(), files = names))
+    }
+}
+
+impl std::fmt::Display for NeedsGame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NeedsGame {}
+
 /// The form's key (manifest key_ok: 1 to 64 of a-z, 0-9, '-', '.', '_', starting with a letter) for a name of the
 /// previous engine's (an option's or a choice's id, a layer's name).
 pub fn key_of(raw: &str) -> String {
@@ -797,12 +824,17 @@ pub fn write(input: &Path, layout: &Layout, plan: &Plan, store: Option<&GameStor
         if let Some(other) = other {
             bail!(say!("LumaLink.Convert.OtherGame", path = input.display(), game = other));
         }
+        // Files that only wait for the player's game are no files the game cannot use.
+        let waits = (!plan.needs_game.is_empty()).then(|| NeedsGame::of(input, &plan.needs_game));
         // Every file was left out: each is said with what left it out (a layer the cook could not write, say), not
         // only that nothing remains.
-        let mut said = say!("LumaLink.Convert.Nothing", path = input.display());
+        let mut said = waits.as_ref().map_or_else(|| say!("LumaLink.Convert.Nothing", path = input.display()), |w| w.0.clone());
         for (path, why) in &out.left_out {
             said.push_str("\n  ");
             said.push_str(&say!("LumaLink.Convert.LeftOut", path = path, why = why));
+        }
+        if waits.is_some() {
+            return Err(NeedsGame(said).into());
         }
         bail!(said);
     }
@@ -1110,6 +1142,70 @@ mod tests {
         // N-4069: the folders above it that were made for it are taken away again.
         assert!(convert(&source, &dir.path().join("x/y/none"), None, &given).is_err());
         assert!(!dir.path().join("x").exists());
+    }
+
+    /// An archive of loose files with no game given is not refused: the conversion waits for the player's game and names
+    /// the files. Said only of files a game may have by themselves: an archive with none, and one whose files the game
+    /// given has none of, still have nothing the game can use.
+    #[test]
+    fn loose_files_wait_for_the_game_and_are_not_refused() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let archive = |name: &str, files: &[&str]| {
+            let path = dir.path().join(name);
+            let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            for file in files {
+                zip.start_file(*file, zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(b"made up").unwrap();
+            }
+            zip.finish().unwrap();
+            path
+        };
+        let given = Given { authors: vec!["Someone".into()], accept_losses: true, ..Given::default() };
+        let out = dir.path().join("out");
+        // Its archives alone at the top, in a folder of the mod's own, or in `files` without the disc's folders.
+        for (name, files, said) in [
+            ("top.zip", &["Kuribo.arc", "Peach.arc", "readme.txt"][..], "Kuribo.arc, Peach.arc"),
+            ("own.zip", &["My Mod/Kuribo.arc", "My Mod/preview.png"], "Kuribo.arc"),
+            ("files.zip", &["files/Kuribo.arc"], "Kuribo.arc"),
+            ("many.zip", &["a.arc", "b.szs", "c.ast", "d.aw", "e.thp", "f.arc", "g.arc"], "a.arc, b.szs, c.ast, d.aw, e.thp, ..."),
+        ] {
+            let mod_file = archive(name, files);
+            let error = convert(&mod_file, &out, None, &given).unwrap_err();
+            let needs = error.downcast_ref::<NeedsGame>().unwrap_or_else(|| panic!("{name}: {error:#}"));
+            assert_eq!(needs.to_string(), say!("LumaLink.Convert.NeedsGame", path = mod_file.display(), files = said), "{name}");
+            assert!(!out.exists());
+        }
+        // Nothing of use at all, with no game either: the mod has nothing for any game.
+        let nothing = archive("nothing.zip", &["readme.txt", "preview.png", "song.mp3"]);
+        let error = convert(&nothing, &out, None, &given).unwrap_err();
+        assert!(error.downcast_ref::<NeedsGame>().is_none(), "{error:#}");
+        assert_eq!(error.to_string(), say!("LumaLink.Convert.Nothing", path = nothing.display()));
+        // The game given, with no file of these names: nothing of the mod can be used.
+        let source = dir.path().join("Strange");
+        put(&source, "NotInTheGame.arc", b"made up");
+        let game = GameStore::from_paths("RMGE01", &["ObjectData", "ObjectData/Kuribo.arc"]);
+        let layout = Layout::of(&source);
+        let plan = crate::plan::build(&layout, "RMGE01", Some(&game)).unwrap();
+        let error = made_from(&source, &out, &layout, &plan, None, &given).map(|_| ()).unwrap_err();
+        assert!(error.downcast_ref::<NeedsGame>().is_none(), "{error:#}");
+        assert_eq!(error.to_string(), say!("LumaLink.Convert.Nothing", path = source.display()));
+    }
+
+    /// Loose files beside properly placed ones, with no game given: the placed ones are converted, and each loose one is
+    /// named with what it waits for; it is never written beside the disc's folders, where the game reads nothing.
+    #[test]
+    fn loose_files_beside_placed_ones_are_named_and_the_rest_converts() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("Mixed");
+        put(&source, "StageData/note.txt.bin", b"hello");
+        put(&source, "Kuribo.arc", b"made up");
+        let given = Given { authors: vec!["Someone".into()], accept_losses: true, ..Given::default() };
+        let out = dir.path().join("out");
+        let done = convert(&source, &out, None, &given).unwrap();
+        assert!(done.notes.iter().any(|n| n.level == Level::Lost && n.text == say!("LumaLink.Plan.LooseFile", name = "Kuribo.arc")), "{:?}", done.notes);
+        assert!(out.join("layers/base/files/StageData/note.txt.bin").is_file());
+        assert!(!out.join("layers/base/files/Kuribo.arc").exists());
     }
 
     /// N-4069: a mod is converted into a folder whose parent is not there yet, as `new` makes one. Before, the staging
