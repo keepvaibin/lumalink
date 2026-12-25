@@ -1,7 +1,8 @@
 // kit.ui.panel: Nebula's own corner panels (ui 1.4): a rounded dark frame in a corner of the window, inside its safe
 // area and over the HUD, drawn by the game at the window's full resolution and hidden while Settings or the HOME menu
 // is open. A panel's rows are a title (with an accent value at its right), values, bars, thin lines, key hints (drawn
-// as keycaps on a keyboard, as the pad's buttons on a pad) and plain lines; it sizes itself to them.
+// as keycaps on a keyboard, as the pad's buttons on a pad) and plain lines. Its height follows them; its
+// width never changes.
 //
 // Each corner shows one panel at a time: the newest one shown there. When it is hidden, closed or its mod stops, the
 // one before it shows again. A mod that wants its own frame beside the others' opens it with svc.ui itself
