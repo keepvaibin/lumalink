@@ -76,7 +76,9 @@ installed some other way (a package manager, a copy of the programs) is told abo
 | `lumalink check <folder or .luma>` | Lists every problem with its code, file and line; `--json` for tools |
 | `lumalink build <folder>` | Builds the mod's LumaScript and C for every platform |
 | `lumalink pack <folder>` | Writes the `.luma` once every rule passes and none is left unchecked |
+| `lumalink pack-modpack <folder>` | Writes a modpack folder (`pack.json` and its mods) as a `.lumas` |
 | `lumalink run <folder or .luma>` | Imports the mod into the installed game and starts it |
+| `lumalink install <mod or modpack>` | Imports it into the installed game without starting it |
 | `lumalink test <folder>` | Builds the mod and runs its test blocks and each `tests/**/test.json` in the game, hidden and silent |
 | `lumalink convert <mod> <folder>` | Converts a Riivolution pack, disc-layout folder, loose files, texture pack or Gecko list to a mod folder |
 | `lumalink format <paths>` | Formats `.lum` files; `--check` writes nothing |
@@ -89,6 +91,7 @@ installed some other way (a package manager, a copy of the programs) is told abo
 | `lumalink lsp` | The editor server (Language Server Protocol over stdin and stdout) |
 | `lumalink services` | Every service function of the game's SDK and whether scripts reach it |
 | `lumalink target [list \| use \| add]` | Lists the game targets (the Nebula releases a mod is made for), chooses one, or adds a release's mod SDK |
+| `lumalink profile [list \| export]` | Lists your mod profiles in Nebula, or exports one as a `.lumas` |
 | `lumalink import <disc image>` | Prepares the target's game files from your own disc, as Nebula's Setup does |
 | `lumalink update` | Installs a newer LumaLink; `--check` only says whether there is one |
 

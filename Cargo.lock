@@ -2222,7 +2222,7 @@ dependencies = [
 
 [[package]]
 name = "lumalink"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "lumalink-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "lumalink-gui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "lumalink-setup"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2299,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "lumascript"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "luma-validate",
 ]
