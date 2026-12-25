@@ -252,7 +252,15 @@ fn install(args: &Args) -> ExitCode {
 
 fn uninstall(args: &Args) -> ExitCode {
     let found = install::installed();
-    // On Windows, from the install's folder: a copy in the temporary folder does it, which can remove this one.
+    // On Windows, from the install's folder: a copy in the temporary folder does it, which can remove this one. This
+    // one ends before the copy starts its work, so what a silent run would refuse is said, and ends with 1, here.
+    #[cfg(windows)]
+    if let (Some(found), true, false) = (&found, args.silent, args.copy) {
+        if let Err(why) = install::removable(found) {
+            attach_console();
+            return finished(Err(why));
+        }
+    }
     #[cfg(windows)]
     if let (Some(found), false) = (&found, args.copy) {
         let me = std::env::current_exe().unwrap_or_default();

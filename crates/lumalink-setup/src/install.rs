@@ -128,18 +128,7 @@ pub fn install(choices: &Choices, progress: &dyn Progress) -> Result<()> {
         bail!(say!("LumaLink.Setup.Empty", setup = update::package_name(VERSION)));
     }
     std::fs::create_dir_all(folder).map_err(|e| anyhow::anyhow!(say!("LumaLink.Setup.CannotWrite", folder = folder.display(), why = e)))?;
-    // A running LumaLink (a window, `lumalink lsp` in an editor, a build's clang) holds its files. It is waited for a
-    // moment (an update starts while the window it replaces closes), then named, as Uninstall names it.
-    let start = std::time::Instant::now();
-    loop {
-        match system::in_use(own_files(folder)).first() {
-            None => break,
-            Some(first) if start.elapsed() >= HELD_FOR => {
-                bail!(say!("LumaLink.Setup.InUse", file = first.display(), why = say!("LumaLink.Setup.Running")))
-            }
-            Some(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
-        }
-    }
+    until_free(folder, HELD_FOR)?;
     remove_set_aside(folder);
     let whole: u64 = (0..archive.len()).filter_map(|i| archive.by_index_raw(i).ok().map(|e| e.size())).sum();
     let mut done = 0u64;
@@ -376,20 +365,33 @@ fn inside(line: &str) -> bool {
     !line.is_empty() && Path::new(line).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
-/// The files of `found` that a running program holds (a LumaLink window, `lumalink lsp` in an editor, a build). Only
-/// Windows keeps a running program's file from being removed.
-pub fn in_use(found: &Found) -> Vec<PathBuf> {
-    system::in_use(own_files(&found.folder))
+/// Waits until no program holds LumaLink's programs in `folder`, for up to `limit`, then names the first one held. A
+/// running LumaLink (a window, `lumalink lsp` in an editor, a build's clang) holds its files; so does the antivirus
+/// scan, for a moment, right after a build has run them, and the window an update replaces while it closes. Only
+/// Windows keeps a running program's file from being replaced or removed.
+fn until_free(folder: &Path, limit: std::time::Duration) -> Result<()> {
+    let start = std::time::Instant::now();
+    loop {
+        match system::in_use(own_files(folder)).first() {
+            None => return Ok(()),
+            Some(first) if start.elapsed() >= limit => {
+                bail!(say!("LumaLink.Setup.InUse", file = first.display(), why = say!("LumaLink.Setup.Running")))
+            }
+            Some(_) => std::thread::sleep(std::time::Duration::from_millis(250)),
+        }
+    }
+}
+
+/// Whether `found` can be removed now: an error names the program that is in use ([`until_free`]).
+pub fn removable(found: &Found) -> Result<()> {
+    until_free(&found.folder, HELD_FOR)
 }
 
 /// Removes LumaLink: its files (and its folder when nothing else is in it), its records in the system, its added
 /// targets and imported game files (`targets::remove_own`), and its own files in its data folder
 /// (`update::remove_own_data`); a folder goes only when nothing else is in it.
 pub fn uninstall(found: &Found) -> Result<()> {
-    let busy = in_use(found);
-    if let Some(first) = busy.first() {
-        bail!(say!("LumaLink.Setup.InUse", file = first.display(), why = say!("LumaLink.Setup.Running")));
-    }
+    removable(found)?;
     system::unregister(found)?;
     let me = std::env::current_exe().unwrap_or_default();
     let own = own_files(&found.folder);
@@ -1435,6 +1437,33 @@ mod tests {
         // The old file was moved aside on the way; the next Setup removes it.
         remove_set_aside(dir.path());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// An uninstall right after a build: the antivirus scan still holds the build's linker for a moment. It is waited
+    /// for, and only a program that stays in use is named.
+    #[cfg(windows)]
+    #[test]
+    fn a_program_held_for_a_moment_is_not_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let linker = dir.path().join("ld.lld.exe");
+        std::fs::write(&linker, "linker").unwrap();
+        std::fs::write(dir.path().join(MANIFEST), "ld.lld.exe\n").unwrap();
+        let hold = || std::fs::OpenOptions::new().read(true).share_mode(0).open(&linker).unwrap();
+
+        let held = hold();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        removable(&Found { folder: dir.path().to_path_buf(), version: String::new() }).unwrap();
+        release.join().unwrap();
+
+        let held = hold();
+        let refused = until_free(dir.path(), Duration::from_millis(300)).unwrap_err().to_string();
+        assert!(refused.contains("ld.lld.exe"), "{refused}");
+        drop(held);
     }
 
     /// A new file that never frees leaves the old one in its place.
