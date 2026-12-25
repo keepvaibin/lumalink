@@ -178,6 +178,31 @@ fn switch(ui: &mut egui::Ui, on: &mut bool, words: &str) -> egui::Response {
     response
 }
 
+/// The disc import's line with Cancel after it, laid out as one block no wider than the two are, so a centred layout
+/// has them in its middle (a wrapped row takes the whole width and starts at its left edge). Cancel stands under the
+/// line where `width` does not hold both. Pressed, it stays, greyed, until the import has stopped. True when pressed.
+fn import_row(ui: &mut egui::Ui, width: f32, import: &DiscImport) -> bool {
+    let Some(line) = import.progress() else { return false };
+    let line = RichText::new(line).size(14.0).color(SOFT);
+    let cancel = RichText::new(say!("LumaLink.Window.Cancel"));
+    let size_of = |text: &RichText, style: egui::TextStyle| egui::WidgetText::from(text.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, style).size();
+    let words = size_of(&line, egui::TextStyle::Body);
+    let button = (size_of(&cancel, egui::TextStyle::Button) + 2.0 * ui.spacing().button_padding).max(vec2(0.0, ui.spacing().interact_size.y));
+    let between = vec2(10.0, 6.0);
+    let beside = (words.x + between.x + button.x).ceil();
+    let (size, layout) = if beside <= width {
+        (vec2(beside, words.y.max(button.y)), egui::Layout::left_to_right(Align::Center))
+    } else {
+        (vec2(words.x.max(button.x).ceil().min(width), 0.0), egui::Layout::top_down(Align::Center))
+    };
+    ui.allocate_ui_with_layout(size, layout, |ui| {
+        ui.spacing_mut().item_spacing = between;
+        ui.add(Label::new(line).wrap());
+        ui.add_enabled(!import.cancelling(), egui::Button::new(cancel)).clicked()
+    })
+    .inner
+}
+
 /// What was done to a tile.
 enum TileAction {
     Open(u64),
@@ -253,13 +278,11 @@ impl App {
         egui::Area::new(Id::new("running")).order(Order::Foreground).anchor(Align2::CENTER_TOP, vec2(0.0, top)).show(ctx, |ui| {
             chrome::card().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
                 ui.set_max_width((ctx.screen_rect().width() - 48.0).min(520.0));
-                if let Some(progress) = self.import.progress() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(progress).size(14.0).color(SOFT));
-                        if !self.import.cancelling() && ui.button(say!("LumaLink.Window.Cancel")).clicked() {
-                            self.import.cancel();
-                        }
-                    });
+                if self.import.working() {
+                    let width = ui.available_width();
+                    if import_row(ui, width, &self.import) {
+                        self.import.cancel();
+                    }
                     if self.close_held {
                         ui.add(Label::new(RichText::new(say!("LumaLink.Window.CloseWhileImporting")).size(14.0).color(AMBER)).wrap());
                     }
@@ -852,16 +875,12 @@ impl App {
         if chrome::row(ui, size, Id::new("import"), &say!("LumaLink.Window.ImportDisc"), None, End::Nothing, free).clicked() && free {
             self.import_disc();
         }
-        if let Some(progress) = self.import.progress() {
-            // The progress, and Cancel beside it.
+        if importing {
+            // The progress and Cancel, as wide as a note and in the middle as one.
             ui.add_space(gap / 2.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.set_max_width(size.x - 56.0);
-                ui.label(RichText::new(progress).size(14.0).color(SOFT));
-                if !self.import.cancelling() && ui.button(say!("LumaLink.Window.Cancel")).clicked() {
-                    self.import.cancel();
-                }
-            });
+            if import_row(ui, size.x - 56.0, &self.import) {
+                self.import.cancel();
+            }
             if self.close_held {
                 note(ui, say!("LumaLink.Window.CloseWhileImporting"), AMBER);
             }

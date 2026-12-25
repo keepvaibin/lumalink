@@ -743,9 +743,12 @@ impl DiscImport {
         matches!(self, DiscImport::Working(_, _, cancel) if cancel.load(Ordering::Relaxed))
     }
 
-    /// The progress line while it runs.
+    /// The progress line while it runs; once Cancel is pressed, that it is stopping.
     fn progress(&self) -> Option<String> {
         let DiscImport::Working(_, (done, whole), _) = self else { return None };
+        if self.cancelling() {
+            return Some(say!("LumaLink.Import.Stopping"));
+        }
         let percent = if *whole == 0 { 0 } else { done * 100 / whole };
         Some(say!("LumaLink.Import.Progress", percent = percent))
     }
@@ -1187,6 +1190,88 @@ mod tests {
         s.close = true;
         s.frame();
         assert!(!s.commands.contains(&egui::ViewportCommand::CancelClose), "{:?}", s.commands);
+    }
+
+    /// The import's line and Cancel stand in the middle, under Import your disc in Settings and in the card on Home, in
+    /// every language and down to the smallest windows, side by side or one under the other. Once Cancel is pressed the
+    /// line says that the import is stopping and Cancel stays, greyed, whatever progress still comes, until the import
+    /// has stopped (the row stood at the window's left edge, and the last percentage alone stayed: it looked frozen).
+    #[test]
+    fn the_import_row_is_in_the_middle_and_says_when_it_is_stopping() {
+        let _words = in_language("UsEnglish");
+        /// `line` and Cancel, checked against the middle `at` and the room from `left` to `right`; whether they are
+        /// side by side.
+        fn row(s: &Screen, line: &str, at: f32, (left, right): (f32, f32), told: &str) -> bool {
+            let words = s.place_of(Role::Label, line);
+            let cancel = s.place_of(Role::Button, &say!("LumaLink.Window.Cancel"));
+            let both = words.union(cancel);
+            assert!((both.center().x - at).abs() <= 1.0, "{told}: the row {both:?} is not in the middle, {at}");
+            assert!(both.left() >= left - 0.5 && both.right() <= right + 0.5, "{told}: the row {both:?} is not between {left} and {right}");
+            if words.right() <= cancel.left() {
+                assert!((words.center().y - cancel.center().y).abs() <= 1.0, "{told}: {words:?} and {cancel:?} are not level");
+                return true;
+            }
+            assert!(words.bottom() <= cancel.top(), "{told}: {words:?} is over {cancel:?}");
+            for one in [words, cancel] {
+                assert!((one.center().x - at).abs() <= 1.0, "{told}: {one:?} is not in the middle, {at}");
+            }
+            false
+        }
+        let (mut beside, mut under) = (0, 0);
+        let mut count = |side_by_side: bool| if side_by_side { beside += 1 } else { under += 1 };
+        for ((width, height), language) in [(1024.0, 700.0), (640.0, 560.0), (480.0, 420.0), (384.0, 336.0)].into_iter().flat_map(|size| luma_validate::LANGUAGES.map(move |l| (size, l))) {
+            text::set_language(language);
+            let mut s = Screen::sized(App::with(Session::of(targets::Target::own(), None), std::iter::empty()), width, height);
+            for view in [View::Settings, View::Home] {
+                // An import that has heard Cancel and is still at the file it was on.
+                let (sender, news) = channel();
+                sender.send(ImportNews::Progress(4, 100)).unwrap();
+                s.app.import = DiscImport::Working(news, (0, 0), Arc::new(AtomicBool::new(false)));
+                s.app.view = view;
+                let told = format!("{language} {width} x {height}, {}", if view == View::Home { "Home" } else { "Settings" });
+                // Where the row has to be: under Import your disc, else in the middle of the window.
+                let place = |s: &Screen| {
+                    if view == View::Home {
+                        return (width / 2.0, (0.0, width));
+                    }
+                    let import = s.place_of(Role::Button, &say!("LumaLink.Window.ImportDisc"));
+                    let next = s.place_of(Role::Button, &say!("LumaLink.Window.AddTarget"));
+                    let cancel = s.place_of(Role::Button, &say!("LumaLink.Window.Cancel"));
+                    assert!(import.bottom() <= cancel.top() && cancel.bottom() <= next.top(), "{told}: Cancel {cancel:?} is not between {import:?} and {next:?}");
+                    (import.center().x, (import.left(), import.right()))
+                };
+                for _ in 0..3 {
+                    s.frame();
+                }
+                let cancel = say!("LumaLink.Window.Cancel");
+                let progress = |percent: u32| say!("LumaLink.Import.Progress", percent = percent);
+                let (at, room) = place(&s);
+                count(row(&s, &progress(4), at, room, &told));
+                assert!(s.enabled(&cancel), "{told}");
+                s.press(Role::Button, Some(&cancel));
+                assert!(s.app.import.cancelling(), "{told}: Cancel is heard");
+                sender.send(ImportNews::Progress(5, 100)).unwrap();
+                for _ in 0..3 {
+                    s.frame();
+                }
+                let (at, room) = place(&s);
+                count(row(&s, &say!("LumaLink.Import.Stopping"), at, room, &format!("{told}, stopping")));
+                assert!(!s.enabled(&cancel), "{told}: Cancel is greyed");
+                assert!(!s.shows(&progress(4)) && !s.shows(&progress(5)), "{told}: {:?}", s.words());
+                // Stopped: said in Settings, in the middle too, and Cancel is gone.
+                let stopped = say!("LumaLink.Import.Stopped");
+                sender.send(ImportNews::Done(Err(stopped.clone()))).unwrap();
+                s.frame();
+                s.frame();
+                assert!(!s.app.import.working() && s.bounds(&cancel).is_empty() && !s.shows(&say!("LumaLink.Import.Stopping")), "{told}: {:?}", s.words());
+                if view == View::Settings {
+                    let said = s.place_of(Role::Label, &stopped);
+                    assert!((said.center().x - at).abs() <= 1.0, "{told}: {said:?} is not in the middle, {at}");
+                }
+            }
+        }
+        text::set_language("UsEnglish");
+        assert!(beside > 0 && under > 0, "both shapes of the row are tried: {beside} side by side, {under} one under the other");
     }
 
     /// A job's answer is heard on whatever screen is shown: the import's end on Home, without Settings opened.
