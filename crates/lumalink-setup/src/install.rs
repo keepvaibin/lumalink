@@ -128,7 +128,7 @@ pub fn install(choices: &Choices, progress: &dyn Progress) -> Result<()> {
         bail!(say!("LumaLink.Setup.Empty", setup = update::package_name(VERSION)));
     }
     std::fs::create_dir_all(folder).map_err(|e| anyhow::anyhow!(say!("LumaLink.Setup.CannotWrite", folder = folder.display(), why = e)))?;
-    until_free(folder, HELD_FOR)?;
+    until_free(folder, Need::Move, HELD_FOR)?;
     remove_set_aside(folder);
     let whole: u64 = (0..archive.len()).filter_map(|i| archive.by_index_raw(i).ok().map(|e| e.size())).sum();
     let mut done = 0u64;
@@ -345,6 +345,13 @@ fn present(path: &Path) -> bool {
 /// The files an install wrote in `folder` (its list; for an install without one, LumaLink's own names), the files
 /// moved aside, and the list itself. Nothing else in the folder is LumaLink's.
 fn own_files(folder: &Path) -> Vec<PathBuf> {
+    let mut out = listed_files(folder);
+    out.retain(|f| present(f) && !f.is_dir());
+    out
+}
+
+/// [`own_files`] with those that are gone already: an uninstall that stopped has left their empty folders.
+fn listed_files(folder: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = match std::fs::read_to_string(folder.join(MANIFEST)) {
         Ok(list) => list.lines().filter(|l| inside(l)).map(|l| folder.join(l)).collect(),
         Err(_) => [CLI, GUI, SETUP_NAME, "LICENSE", "NOTICE", "README.md"]
@@ -355,7 +362,6 @@ fn own_files(folder: &Path) -> Vec<PathBuf> {
     };
     out.extend(files_under(folder).into_iter().filter(|f| f.to_string_lossy().ends_with(ASIDE)));
     out.push(folder.join(MANIFEST));
-    out.retain(|f| present(f) && !f.is_dir());
     out
 }
 
@@ -365,14 +371,23 @@ fn inside(line: &str) -> bool {
     !line.is_empty() && Path::new(line).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
-/// Waits until no program holds LumaLink's programs in `folder`, for up to `limit`, then names the first one held. A
-/// running LumaLink (a window, `lumalink lsp` in an editor, a build's clang) holds its files; so does the antivirus
-/// scan, for a moment, right after a build has run them, and the window an update replaces while it closes. Only
-/// Windows keeps a running program's file from being replaced or removed.
-fn until_free(folder: &Path, limit: std::time::Duration) -> Result<()> {
+/// What is about to be done with LumaLink's programs, and so what must be free first (asked on Windows alone).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Need {
+    /// An install moves the old files aside ([`put`]). Windows lets a running program's file be moved, so an update
+    /// goes on while an editor runs `lumalink lsp`; a file another program has open may not be moved.
+    Move,
+    /// An uninstall removes them, and a running program's file cannot be removed.
+    Remove,
+}
+
+/// Waits until LumaLink's programs in `folder` are free for `need`, for up to `limit`, then names the first one that is
+/// not. The antivirus scan holds a file for a moment right after a build has run it, and the window an update replaces
+/// is still closing; a LumaLink window, `lumalink lsp` in an editor and a build's clang run for longer.
+fn until_free(folder: &Path, need: Need, limit: std::time::Duration) -> Result<()> {
     let start = std::time::Instant::now();
     loop {
-        match system::in_use(own_files(folder)).first() {
+        match system::in_use(own_files(folder), need).first() {
             None => return Ok(()),
             Some(first) if start.elapsed() >= limit => {
                 bail!(say!("LumaLink.Setup.InUse", file = first.display(), why = say!("LumaLink.Setup.Running")))
@@ -382,9 +397,18 @@ fn until_free(folder: &Path, limit: std::time::Duration) -> Result<()> {
     }
 }
 
+/// The install's own files in `folder` in the order an uninstall removes them: the command line program, the Setup and
+/// the list of files last (the system's record goes after them all). An uninstall that stops at a file has then left
+/// what the next one needs.
+fn removal_order(folder: &Path, mut own: Vec<PathBuf>) -> Vec<PathBuf> {
+    let last = [CLI, SETUP_NAME, MANIFEST].map(|name| folder.join(name));
+    own.sort_by_key(|f| last.iter().position(|l| l == f).map_or(0, |place| place + 1));
+    own
+}
+
 /// Whether `found` can be removed now: an error names the program that is in use ([`until_free`]).
 pub fn removable(found: &Found) -> Result<()> {
-    until_free(&found.folder, HELD_FOR)
+    until_free(&found.folder, Need::Remove, HELD_FOR)
 }
 
 /// Removes LumaLink: its files (and its folder when nothing else is in it), its records in the system, its added
@@ -393,17 +417,7 @@ pub fn removable(found: &Found) -> Result<()> {
 pub fn uninstall(found: &Found) -> Result<()> {
     removable(found)?;
     system::unregister(found)?;
-    let me = std::env::current_exe().unwrap_or_default();
-    let own = own_files(&found.folder);
-    for file in &own {
-        // On Windows this Setup's own file goes once it has ended (main: the copy in the temporary folder).
-        if cfg!(windows) && same_file(file, &me) {
-            continue;
-        }
-        patiently(|| std::fs::remove_file(file)).map_err(|e| anyhow::anyhow!(say!("LumaLink.Setup.InUse", file = file.display(), why = e)))?;
-    }
-    remove_own_empty_folders(&found.folder, &own);
-    let _ = std::fs::remove_dir(&found.folder);
+    remove_files(&found.folder)?;
     // On Windows and Apple's systems the targets are in the data folder, so they go first.
     if let Some(targets) = lumalink_core::targets::targets_folder() {
         lumalink_core::targets::remove_own(&targets);
@@ -412,6 +426,23 @@ pub fn uninstall(found: &Found) -> Result<()> {
         update::remove_own_data(&data);
     }
     system::forget();
+    Ok(())
+}
+
+/// Removes LumaLink's files from `folder` and the folders that leaves empty, `folder` too. When a file cannot be
+/// removed it stops there, and can be run again ([`removal_order`]).
+fn remove_files(folder: &Path) -> Result<()> {
+    let me = std::env::current_exe().unwrap_or_default();
+    let listed = listed_files(folder);
+    for file in removal_order(folder, own_files(folder)) {
+        // On Windows this Setup's own file goes once it has ended (main: the copy in the temporary folder).
+        if cfg!(windows) && same_file(&file, &me) {
+            continue;
+        }
+        patiently(|| std::fs::remove_file(&file)).map_err(|e| anyhow::anyhow!(say!("LumaLink.Setup.InUse", file = file.display(), why = e)))?;
+    }
+    remove_own_empty_folders(folder, &listed);
+    let _ = std::fs::remove_dir(folder);
     Ok(())
 }
 
@@ -542,16 +573,22 @@ pub mod system {
         let _ = hkcu().delete_subkey_all(UNINSTALL_KEY);
     }
 
-    /// Of `files`, the programs another process is running (a running program's file opens for no one else: share
-    /// mode 0 fails).
-    pub fn in_use(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    /// Of `files`, the programs (those moved aside too) that are not free for `need`.
+    ///
+    /// A file another program has open refuses to be opened alone (share mode 0). A running program's file does not:
+    /// Windows closes it once the program is loaded, and refuses only to open it for writing (32, 33) while it runs.
+    /// Any other refusal to write (5: a read-only file, no rights) says nothing about that.
+    pub(super) fn in_use(files: Vec<PathBuf>, need: Need) -> Vec<PathBuf> {
         use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_ALL: u32 = 7;
         let me = std::env::current_exe().unwrap_or_default();
+        let open = |f: &Path| std::fs::OpenOptions::new().read(true).share_mode(0).open(f).is_err();
+        let runs = |f: &Path| std::fs::OpenOptions::new().write(true).share_mode(SHARE_ALL).open(f).is_err_and(|e| matches!(e.raw_os_error(), Some(32 | 33)));
         files
             .into_iter()
-            .filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("dll")))
+            .filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("dll")) || (need == Need::Remove && f.to_string_lossy().ends_with(ASIDE)))
             .filter(|f| !same_file(f, &me))
-            .filter(|f| std::fs::OpenOptions::new().read(true).share_mode(0).open(f).is_err() && f.exists())
+            .filter(|f| (open(f) || (need == Need::Remove && runs(f))) && f.exists())
             .collect()
     }
 
@@ -841,7 +878,7 @@ pub mod system {
     }
 
     /// A running program's file can be replaced and removed here.
-    pub fn in_use(_files: Vec<PathBuf>) -> Vec<PathBuf> {
+    pub(super) fn in_use(_files: Vec<PathBuf>, _need: Need) -> Vec<PathBuf> {
         Vec::new()
     }
 
@@ -1461,9 +1498,86 @@ mod tests {
         release.join().unwrap();
 
         let held = hold();
-        let refused = until_free(dir.path(), Duration::from_millis(300)).unwrap_err().to_string();
+        let refused = until_free(dir.path(), Need::Remove, Duration::from_millis(300)).unwrap_err().to_string();
         assert!(refused.contains("ld.lld.exe"), "{refused}");
         drop(held);
+    }
+
+    /// `lumalink lsp` in an editor while LumaLink is removed or updated, with a program that really runs (a copy of
+    /// Windows' `sort`, which reads until its input ends): the uninstall is refused until it ends, also once an update
+    /// has moved its file aside; the update itself goes on.
+    #[cfg(windows)]
+    #[test]
+    fn a_running_program_stops_an_uninstall_and_not_an_update() {
+        use std::process::{Child, Command, Stdio};
+        struct Ends(Child);
+        impl Drop for Ends {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(CLI);
+        std::fs::copy(Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("sort.exe"), &program).unwrap();
+        std::fs::write(dir.path().join(MANIFEST), format!("{CLI}\n")).unwrap();
+        let found = Found { folder: dir.path().to_path_buf(), version: String::new() };
+        let refused = || until_free(dir.path(), Need::Remove, std::time::Duration::from_millis(300)).map_err(|e| e.to_string());
+        removable(&found).unwrap();
+
+        let mut running = Ends(Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        assert!(running.0.try_wait().unwrap().is_none(), "the program runs");
+        let why = refused().unwrap_err();
+        assert!(why.contains(CLI), "{why}");
+
+        // An update: the running program's file is moved aside and the new one takes its place.
+        until_free(dir.path(), Need::Move, HELD_FOR).unwrap();
+        let new = dir.path().join("lumalink.exe.new");
+        std::fs::write(&new, "new").unwrap();
+        put(&new, &program).unwrap();
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), "new");
+        assert!(running.0.try_wait().unwrap().is_none(), "the program still runs");
+        let why = refused().unwrap_err();
+        assert!(why.contains(ASIDE), "{why}");
+
+        drop(running);
+        removable(&found).unwrap();
+    }
+
+    /// A program that starts while LumaLink is removed stops the uninstall at its file. What is needed to run it again is
+    /// still there then, and the next one leaves nothing, the folders the first one emptied too.
+    #[cfg(windows)]
+    #[test]
+    fn a_stopped_uninstall_is_finished_by_the_next() {
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("LumaLink");
+        for f in ["LICENSE", "lumakit/source/net/a.lum", "toolchain/bin/clang.exe", SETUP_NAME] {
+            std::fs::create_dir_all(folder.join(f).parent().unwrap()).unwrap();
+            std::fs::write(folder.join(f), f).unwrap();
+        }
+        std::fs::copy(Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32").join("sort.exe"), folder.join(CLI)).unwrap();
+        std::fs::write(folder.join(MANIFEST), format!("LICENSE\n{SETUP_NAME}\n{CLI}\nlumakit/source/net/a.lum\ntoolchain/bin/clang.exe\n")).unwrap();
+        let mut running = Command::new(folder.join(CLI)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let stopped = remove_files(&folder);
+        let left: Vec<bool> = [CLI, SETUP_NAME, MANIFEST].iter().map(|f| folder.join(f).is_file()).collect();
+        let _ = running.kill();
+        let _ = running.wait();
+        assert!(stopped.unwrap_err().to_string().contains(CLI));
+        assert_eq!(left, [true; 3], "the program, the Setup and the list");
+        remove_files(&folder).unwrap();
+        assert!(!folder.exists(), "left: {:?}", files_under(&folder));
+    }
+
+    /// An uninstall that stops at a file leaves the program, the Setup and the list for the next one.
+    #[test]
+    fn the_setup_and_its_list_are_removed_last() {
+        let folder = Path::new("LumaLink");
+        let own = ["LICENSE", SETUP_NAME, MANIFEST, GUI, CLI, "targets/mine/tools/deep/x", "toolchain/bin/clang"].map(|f| folder.join(f)).to_vec();
+        let nested = folder.join("targets").join(CLI);
+        let order = removal_order(folder, own.into_iter().chain([nested.clone()]).collect());
+        assert_eq!(order[order.len() - 3..], [folder.join(CLI), folder.join(SETUP_NAME), folder.join(MANIFEST)]);
+        assert_eq!(order[..5], [folder.join("LICENSE"), folder.join(GUI), folder.join("targets/mine/tools/deep/x"), folder.join("toolchain/bin/clang"), nested]);
     }
 
     /// A new file that never frees leaves the old one in its place.
