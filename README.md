@@ -16,6 +16,8 @@ checks and packs mods with no Nebula installed, and finds an installed Nebula by
 **Windows.** Download `LumaLink-Setup.exe` (`LumaLink-Setup-windows-arm64.exe` on Windows on ARM) from the
 [latest release](https://github.com/keepvaibin/lumalink/releases/latest) and run it.
 
+Setup has no paid certificate. If Windows SmartScreen shows a warning, choose **More info**, then **Run anyway**. Windows 11 **Smart App Control** is a different thing: where it is on, Windows does not start Setup, and there is no **Run anyway** button. You can turn it off in **Windows Security** > **App & browser control** > **Smart App Control settings**. On an up-to-date Windows 11 you can turn it on again in the same place (an older version needs a reset of Windows for that), but it then blocks LumaLink too.
+
 **Linux** (x86-64 or ARM64, glibc 2.35 or later) **and macOS** (Apple silicon or Intel). In a terminal:
 
 ```sh
