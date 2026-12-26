@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
+name: LLVM
+
+# The pinned LLVM for the systems LLVM publishes no archive for, built and kept in main's cache. Run it by hand on main
+# before a release: the release's Setup for Intel Macs then takes minutes, not hours. GitHub drops a cache that nothing
+# read for seven days.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    strategy:
+      matrix:
+        os: [macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The pinned LLVM's version
+        id: llvm
+        shell: bash
+        run: |
+          echo "version=$(sed -n 's/^pub const LLVM: &str = "\([0-9.]*\)";/\1/p' crates/lumalink-core/src/build.rs)" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/llvm-source
+        with:
+          version: ${{ steps.llvm.outputs.version }}
+          os: ${{ matrix.os }}

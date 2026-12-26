@@ -104,26 +104,10 @@ jobs:
           echo "version=$(sed -n 's/^pub const LLVM: &str = "\([0-9.]*\)";/\1/p' crates/lumalink-core/src/build.rs)" >> "$GITHUB_OUTPUT"
       - name: The pinned LLVM built from source, cached
         if: matrix.llvm == 'source'
-        uses: actions/cache@v4
+        uses: ./.github/actions/llvm-source
         with:
-          path: ${{ runner.temp }}/llvm
-          key: llvm-${{ steps.llvm.outputs.version }}-${{ matrix.os }}-clang-lld-x86-aarch64
-      - name: The pinned LLVM built from source
-        if: matrix.llvm == 'source'
-        shell: bash
-        run: |
-          llvm=${{ steps.llvm.outputs.version }}
-          if [ -x "$RUNNER_TEMP/llvm/bin/clang" ]; then exit 0; fi
-          brew install ninja
-          curl -fsSL -o "$RUNNER_TEMP/src.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$llvm/llvm-project-$llvm.src.tar.xz"
-          mkdir "$RUNNER_TEMP/src"
-          tar -xJf "$RUNNER_TEMP/src.tar.xz" -C "$RUNNER_TEMP/src" --strip-components=1
-          cmake -S "$RUNNER_TEMP/src/llvm" -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD="X86;AArch64" -DLLVM_INCLUDE_TESTS=OFF \
-            -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/llvm"
-          cmake --build "$RUNNER_TEMP/build" --target install-clang install-clang-resource-headers install-lld
-          "$RUNNER_TEMP/llvm/bin/clang" --version
+          version: ${{ steps.llvm.outputs.version }}
+          os: ${{ matrix.os }}
       - name: The pinned LLVM
         if: matrix.llvm != 'source'
         shell: bash

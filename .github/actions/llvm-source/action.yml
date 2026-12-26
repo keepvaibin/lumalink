@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 keepvaibin
+# SPDX-License-Identifier: GPL-3.0-only
+name: The pinned LLVM built from source
+description: >-
+  clang and lld in $RUNNER_TEMP/llvm for a system LLVM publishes no archive for (Intel Macs). The build takes over two
+  hours and is kept in the cache: the Release workflow makes a Setup with it, and the LLVM workflow makes it beforehand
+  (a tag's run reads main's cache).
+inputs:
+  version:
+    description: The pinned LLVM's version (LLVM in crates/lumalink-core/src/build.rs)
+    required: true
+  os:
+    description: The runner it is built on and for
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: The cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/llvm
+        key: llvm-${{ inputs.version }}-${{ inputs.os }}-clang-lld-x86-aarch64
+    - name: The build
+      shell: bash
+      run: |
+        llvm=${{ inputs.version }}
+        if [ -x "$RUNNER_TEMP/llvm/bin/clang" ]; then exit 0; fi
+        brew install ninja
+        curl -fsSL -o "$RUNNER_TEMP/src.tar.xz" "https://github.com/llvm/llvm-project/releases/download/llvmorg-$llvm/llvm-project-$llvm.src.tar.xz"
+        mkdir "$RUNNER_TEMP/src"
+        tar -xJf "$RUNNER_TEMP/src.tar.xz" -C "$RUNNER_TEMP/src" --strip-components=1
+        cmake -S "$RUNNER_TEMP/src/llvm" -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD="X86;AArch64" -DLLVM_INCLUDE_TESTS=OFF \
+          -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+          -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/llvm"
+        cmake --build "$RUNNER_TEMP/build" --target install-clang install-clang-resource-headers install-lld
+        "$RUNNER_TEMP/llvm/bin/clang" --version
