@@ -4,6 +4,9 @@
 //! proof form proves, each place that proves nothing is said with the needs and what would prove them, and the
 //! emitted C runs each new handler when its set holds.
 
+#[path = "common/times.rs"]
+mod times;
+
 use luma_validate::names::{FunctionFacts, Types};
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::diag::{code, Arg};
@@ -293,13 +296,12 @@ fn needs_timed(text: &str) -> (std::time::Duration, Vec<Said>) {
 /// which is each need once a scope, not each proof made (N-4031: every call kept every proof before it).
 #[test]
 fn many_proofs_stay_linear() {
-    let mut took = Vec::new();
-    for n in [2_000usize, 8_000] {
+    let took = times::in_turn([2_000usize, 8_000], |n| {
         let text = format!("on frame {{\n{}{}}}\n", "    MR::makeOdd()\n".repeat(n), "    log MR::getOdd()\n".repeat(n));
         let (t, said) = needs_timed(&text);
         assert_eq!(said, vec![]);
-        took.push(t);
-    }
+        t
+    });
     eprintln!("2000: {:?}, 8000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
     // A later proof in the same scope stands where the earlier one was taken back by a wait.
@@ -310,8 +312,7 @@ fn many_proofs_stay_linear() {
 /// caller in time that grows with the chain (N-4031: one pass over every call for each function in the chain).
 #[test]
 fn a_chain_of_functions_stays_linear() {
-    let mut took = Vec::new();
-    for n in [1_000usize, 4_000] {
+    let took = times::in_turn([1_000usize, 4_000], |n| {
         let mut text = String::new();
         for i in 0..n - 1 {
             text.push_str(&format!("fn f{i}() {{\n    f{}()\n}}\n", i + 1));
@@ -320,8 +321,8 @@ fn a_chain_of_functions_stays_linear() {
         let (t, said) = needs_timed(&text);
         let line = 3 * (n as u32 - 1) + 5;
         assert_eq!(said, vec![refused(line, "f0", "scene", "Stage")]);
-        took.push(t);
-    }
+        t
+    });
     eprintln!("1000: {:?}, 4000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
 }
@@ -331,14 +332,13 @@ fn a_chain_of_functions_stays_linear() {
 /// a square of the waits).
 #[test]
 fn many_waits_after_a_proof_stay_linear() {
-    let mut took = Vec::new();
-    for n in [1_000usize, 4_000] {
+    let took = times::in_turn([1_000usize, 4_000], |n| {
         let calls = format!("{}    if can(MR::useScene) {{\n        MR::useScene()\n    }}\n", "    wait 1 frames\n".repeat(8));
         let text = format!("on stage ready {{\n{}}}\n", calls.repeat(n));
         let (t, said) = needs_timed(&text);
         assert_eq!(said, vec![]);
-        took.push(t);
-    }
+        t
+    });
     eprintln!("1000: {:?}, 4000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
 }
@@ -347,14 +347,13 @@ fn many_waits_after_a_proof_stay_linear() {
 /// once, not once for each arm before (N-4048: arm k copied the k proofs before it).
 #[test]
 fn many_arms_that_prove_stay_linear() {
-    let mut took = Vec::new();
-    for n in [2_000usize, 8_000] {
+    let took = times::in_turn([2_000usize, 8_000], |n| {
         let arms = "    } else if not can(MR::useScene) {\n        log 1\n".repeat(n);
         let text = format!("on frame {{\n    if not can(MR::useScene) {{\n        log 0\n{arms}    }} else {{\n        MR::useScene()\n    }}\n}}\n");
         let (t, said) = needs_timed(&text);
         assert_eq!(said, vec![]);
-        took.push(t);
-    }
+        t
+    });
     eprintln!("2000: {:?}, 8000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
 }
@@ -389,17 +388,17 @@ fn game_with_overrides(n: usize, filler: usize) -> Game {
 /// overrides, not with their product (N-4033: the game's every row was read again for each override found).
 #[test]
 fn every_override_of_stays_linear() {
-    let mut took = Vec::new();
-    for (n, filler) in [(500usize, 5_000usize), (2_000, 20_000)] {
+    let took = times::in_turn([(500usize, 5_000usize), (2_000, 20_000)], |(n, filler)| {
         let game = game_with_overrides(n, filler);
         let (module, diags) = lumascript::parse_module("hook before every override of LiveActor::control() { }\n");
         assert!(diags.is_empty(), "{diags:?}");
         let start = std::time::Instant::now();
         let checked = lumascript::on_compiler_stack(|| check::check(&[Source { path: "main".into(), module }, check::std_source()], &[], ModFacts::of_game(&game))).unwrap();
-        took.push(start.elapsed());
+        let t = start.elapsed();
         let found: Vec<usize> = checked.hooks.values().map(|h| h.overrides.len()).collect();
         assert_eq!(found, [n]);
-    }
+        t
+    });
     eprintln!("500 of 5500: {:?}, 2000 of 22000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
 }

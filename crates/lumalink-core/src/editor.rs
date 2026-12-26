@@ -651,6 +651,22 @@ mod tests {
         (dir, a)
     }
 
+    /// The two sizes' fastest times in seconds, the sizes in turn in each round: load on the machine (the other tests
+    /// beside this one, a busy CI runner) falls on both, not on the larger alone. One round is enough when it is in
+    /// step; otherwise up to five are taken, so a slow spell passes and a time that truly grows too fast stays.
+    fn in_turn(sizes: [usize; 2], mut time: impl FnMut(usize) -> f64) -> [f64; 2] {
+        let mut took = [f64::MAX; 2];
+        for _ in 0..5 {
+            for (k, n) in sizes.into_iter().enumerate() {
+                took[k] = took[k].min(time(n));
+            }
+            if took[1] < took[0] * 8.0 {
+                break;
+            }
+        }
+        took
+    }
+
     /// N-4063: a module read by the editor, and every place of a name in it, cost time in step with its size: each
     /// name's length is found on its own line, not by reading the module from its start for every name, and each
     /// place of a name is held to its definition alone, not to every place before it. Two sizes four times apart; the
@@ -665,28 +681,25 @@ mod tests {
             text.push_str("    return total\n}\n");
             text
         };
-        let took: Vec<f64> = [5_000, 20_000]
-            .iter()
-            .map(|&n| {
-                let text = module(n);
-                let start = std::time::Instant::now();
-                let (_d, a) = analysis(&text);
-                // Every place of `total` (its `var`, three on each line, the `return`), as rename and references give them.
-                let game = GameView::default();
-                let target = a.at(0, Pos { line: 3, col: 5 }).expect("total");
-                let places = a.references(&target, &game);
-                let seconds = start.elapsed().as_secs_f64();
-                assert!(a.diags[0].is_empty(), "{:?}", &a.diags[0][..1]);
-                assert_eq!(places.len(), 3 * n + 2);
-                seconds
-            })
-            .collect();
+        let took = in_turn([5_000, 20_000], |n| {
+            let text = module(n);
+            let start = std::time::Instant::now();
+            let (_d, a) = analysis(&text);
+            // Every place of `total` (its `var`, three on each line, the `return`), as rename and references give them.
+            let game = GameView::default();
+            let target = a.at(0, Pos { line: 3, col: 5 }).expect("total");
+            let places = a.references(&target, &game);
+            let seconds = start.elapsed().as_secs_f64();
+            assert!(a.diags[0].is_empty(), "{:?}", &a.diags[0][..1]);
+            assert_eq!(places.len(), 3 * n + 2);
+            seconds
+        });
         assert!(took[1] < took[0] * 8.0, "{took:?}");
     }
 
     /// N-4067: completion in a long module costs time in step with its size, and offers the locals in reach alone:
     /// each local's scope is found in one pass, not by holding it to every scope. Two sizes four times apart; the
-    /// larger may take at most eight times the time (it took twenty before: 0.5 and 10 seconds), each size's best of three.
+    /// larger may take at most eight times the time (it took twenty before: 0.5 and 10 seconds).
     #[test]
     fn completion_in_a_long_module_takes_time_in_step_with_its_size() {
         let module = |fns: usize| {
@@ -698,23 +711,17 @@ mod tests {
             text
         };
         let game = GameView::default();
-        let took: Vec<f64> = [1_000usize, 4_000]
-            .iter()
-            .map(|&n| {
-                let (_d, a) = analysis(&module(n));
-                // The best of three: one run on a machine busy with other work can take several times its time.
-                let mut best = f64::MAX;
-                for _ in 0..3 {
-                    let start = std::time::Instant::now();
-                    let items = a.complete(0, Pos { line: 6 * n as u32 + 6, col: 5 }, &game).items;
-                    best = best.min(start.elapsed().as_secs_f64());
-                    let has = |name: &str| items.iter().any(|c| c.label == name);
-                    assert!(has("outer") && has("f0") && has("last"), "{n}");
-                    assert!(!has("inner") && !has("a0") && !has("b0"), "{n}: a local out of reach is offered");
-                }
-                best
-            })
-            .collect();
+        let read = [1_000usize, 4_000].map(|n| (n, analysis(&module(n))));
+        let took = in_turn([0, 1], |k| {
+            let (n, (_d, a)) = &read[k];
+            let start = std::time::Instant::now();
+            let items = a.complete(0, Pos { line: 6 * *n as u32 + 6, col: 5 }, &game).items;
+            let seconds = start.elapsed().as_secs_f64();
+            let has = |name: &str| items.iter().any(|c| c.label == name);
+            assert!(has("outer") && has("f0") && has("last"), "{n}");
+            assert!(!has("inner") && !has("a0") && !has("b0"), "{n}: a local out of reach is offered");
+            seconds
+        });
         assert!(took[1] < took[0] * 8.0, "{took:?}");
     }
 

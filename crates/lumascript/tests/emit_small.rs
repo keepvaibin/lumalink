@@ -5,6 +5,8 @@
 //!. Each case reads the generated C; the game runs prove the rest.
 
 mod common;
+#[path = "common/times.rs"]
+mod times;
 
 use luma_validate::names::{signature_params, FunctionFacts, Types};
 use lumascript::check::{self, ModFacts, Source};
@@ -3058,23 +3060,13 @@ fn chain_built(src: &str) -> Result<usize, Vec<(u16, u32)>> {
 /// of C in 4 seconds).
 #[test]
 fn structs_held_twice_compare_by_one_function() {
-    let mut took = Vec::new();
-    let mut size = Vec::new();
-    // The fastest of three builds at each depth: one build's time is also whatever else the machine was doing then
-    // (the whole workspace's tests run beside this one).
-    for n in [5usize, 20] {
-        let src = struct_chain(n, true);
-        let mut fastest = std::time::Duration::MAX;
-        for _ in 0..3 {
-            let start = std::time::Instant::now();
-            let built = chain_built(&src).unwrap();
-            fastest = fastest.min(start.elapsed());
-            if size.len() < took.len() + 1 {
-                size.push(built);
-            }
-        }
-        took.push(fastest);
-    }
+    let sources = [5usize, 20].map(|n| struct_chain(n, true));
+    let mut size = [0; 2];
+    let took = times::in_turn([0usize, 1], |k| {
+        let start = std::time::Instant::now();
+        size[k] = chain_built(&sources[k]).unwrap();
+        start.elapsed()
+    });
     eprintln!("5: {:?} {} bytes, 20: {:?} {} bytes", took[0], size[0], took[1], size[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
     assert!(size[1] < size[0] * 2, "{size:?}");

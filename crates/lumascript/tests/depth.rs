@@ -4,6 +4,9 @@
 //! (a debug build under `cargo test`), refused one past it with S0022, and refused, never a crash, at 100 000; called
 //! from a thread of 1 MB, as a Windows main thread has.
 
+#[path = "common/times.rs"]
+mod times;
+
 use lumascript::diag::code;
 use lumascript::{parse_module, Diagnostic, MAX_DEPTH};
 
@@ -185,8 +188,7 @@ fn check_timed(src: &str) -> (std::time::Duration, Vec<Diagnostic>) {
 /// body that holds it: N-4030).
 #[test]
 fn bodies_stay_linear() {
-    let mut took = Vec::new();
-    for n in [1_000usize, 4_000] {
+    let took = times::in_turn([1_000usize, 4_000], |n| {
         let mut src = String::from("var c = true\n\ntask waits() {\n");
         for _ in 0..n {
             src.push_str("    if c {\n        wait 1 frames\n    } else {\n        wait 2 frames\n    }\n");
@@ -201,8 +203,8 @@ fn bodies_stay_linear() {
         src.push_str("}\n\non start {\n    waits()\n    reads()\n}\n");
         let (t, said) = check_timed(&src);
         assert!(said.is_empty(), "{said:?}");
-        took.push(t);
-    }
+        t
+    });
     eprintln!("1000: {:?}, 4000: {:?}", took[0], took[1]);
     // Four times the body: linear is about four times the time; a square, sixteen; a cube, sixty-four.
     assert!(took[1] < took[0] * 8, "{took:?}");
@@ -212,13 +214,12 @@ fn bodies_stay_linear() {
 /// (N-4047: each copied the rest of the text).
 #[test]
 fn many_escapes_stay_linear() {
-    let mut took = Vec::new();
-    for n in [5_000usize, 20_000] {
+    let took = times::in_turn([5_000usize, 20_000], |n| {
         let src = format!("let x = \"{}\"\non start {{\n    log x\n}}\n", "\\u{41}\\u{1F600}".repeat(n));
         let (t, said) = check_timed(&src);
         assert!(said.is_empty(), "{said:?}");
-        took.push(t);
-    }
+        t
+    });
     eprintln!("5000: {:?}, 20000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
     // A wrong one is still said as written.
@@ -238,8 +239,7 @@ fn a_long_list_of_waits_is_let_go_of() {
 /// compiler's stack (N-4032: each was found inside the walk of the one before).
 #[test]
 fn a_long_chain_of_module_values_is_checked() {
-    let mut took = Vec::new();
-    for (n, wrap) in [(25_000usize, 0usize), (100_000, 0), (2_000, 500)] {
+    let took = times::in_turn([(25_000usize, 0usize), (100_000, 0), (2_000, 500)], |(n, wrap)| {
         let mut src = String::new();
         for i in 0..n {
             src.push_str(&format!("let a{i} = {}a{}{}
@@ -252,8 +252,8 @@ on start {{
 "));
         let (t, said) = check_timed(&src);
         assert!(said.is_empty(), "{n}: {:?}", &said[..said.len().min(3)]);
-        took.push(t);
-    }
+        t
+    });
     eprintln!("25000: {:?}, 100000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
     // A cycle met on the work list (b and c, found while a is) is said once, at the read that closes it, as the
@@ -375,8 +375,7 @@ fn wide_items(n: usize) -> String {
 fn wide_items_check_and_build_in_linear_time() {
     use lumascript::check::{check, ModFacts, Source};
     let game = lumascript::game::Game::new(Default::default(), None);
-    let mut took = Vec::new();
-    for n in [2_000usize, 8_000] {
+    let took = times::in_turn([2_000usize, 8_000], |n| {
         let (module, parsed) = parse_module(&wide_items(n));
         assert!(parsed.is_empty(), "{:?}", &parsed[..parsed.len().min(3)]);
         let sources = [Source { path: "main".into(), module }, lumascript::check::std_source()];
@@ -389,9 +388,10 @@ fn wide_items_check_and_build_in_linear_time() {
             lumascript::emit::emit("wide", &sources, &checked, &game).map(|_| ()).map_err(|d| format!("{:?}", &d[..d.len().min(3)]))
         })
         .unwrap();
-        took.push(start.elapsed());
+        let t = start.elapsed();
         built.unwrap();
-    }
+        t
+    });
     eprintln!("2000: {:?}, 8000: {:?}", took[0], took[1]);
     // Four times the items: linear is about four times the time; a square, sixteen.
     assert!(took[1] < took[0] * 8, "{took:?}");
@@ -417,8 +417,7 @@ fn large_module(n: usize) -> String {
 fn a_large_module_checks_and_builds_in_linear_time() {
     use lumascript::check::{check, ModFacts, Source};
     let game = lumascript::game::Game::new(Default::default(), None);
-    let mut took = Vec::new();
-    for n in [2_000usize, 8_000] {
+    let took = times::in_turn([2_000usize, 8_000], |n| {
         let (module, parsed) = parse_module(&large_module(n));
         assert!(parsed.is_empty(), "{parsed:?}");
         let sources = [Source { path: "main".into(), module }, lumascript::check::std_source()];
@@ -429,9 +428,10 @@ fn a_large_module_checks_and_builds_in_linear_time() {
             lumascript::emit::emit("large", &sources, &checked, &game).is_ok()
         })
         .unwrap();
-        took.push(start.elapsed());
+        let t = start.elapsed();
         assert!(built);
-    }
+        t
+    });
     eprintln!("2000: {:?}, 8000: {:?}", took[0], took[1]);
     // Four times the module: linear is about four times the time; a square, sixteen.
     assert!(took[1] < took[0] * 8, "{took:?}");

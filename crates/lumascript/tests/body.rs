@@ -3,6 +3,9 @@
 //! The checker's part (c): bodies. One case per code 47 to 99 with its place, against a small game, and a sweep of the
 //! language's programs against a kernel build's real rows and types (ignored: it needs the build).
 
+#[path = "common/times.rs"]
+mod times;
+
 use luma_validate::names::{signature_params, FunctionFacts, Names, Types};
 use lumascript::check::{self, ModFacts, Source};
 use lumascript::diag::{code, Arg};
@@ -1150,8 +1153,7 @@ on frame {
 fn make_by_a_class_name_stays_linear() {
     let mut game = small_game();
     game.factory = Some(vec![("Plain".into(), Some("LiveActor".into()))]);
-    let mut took = Vec::new();
-    for n in [2_000usize, 8_000] {
+    let took = times::in_turn([2_000usize, 8_000], |n| {
         let mut text = String::new();
         for i in 0..n {
             text.push_str(&format!("class C{i} : LiveActor made by Plain {{\n}}\n"));
@@ -1164,9 +1166,10 @@ fn make_by_a_class_name_stays_linear() {
         text.push_str("}\n");
         let start = std::time::Instant::now();
         let said: Said = full_in(&game, &text).into_iter().filter(|d| d.0 != code::NOT_DESCRIBED).collect();
-        took.push(start.elapsed());
+        let t = start.elapsed();
         assert_eq!(said, vec![]);
-    }
+        t
+    });
     eprintln!("2000: {:?}, 8000: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
 }
@@ -1175,8 +1178,7 @@ fn make_by_a_class_name_stays_linear() {
 /// per way down to it (N-4049: both walks looked into a struct again on each path to it, 2 to the depth times).
 #[test]
 fn structs_held_twice_are_judged_once() {
-    let mut took = Vec::new();
-    for n in [5usize, 20] {
+    let took = times::in_turn([5usize, 20], |n| {
         let mut text = String::new();
         for i in 0..n {
             text.push_str(&format!("struct S{i} {{\n    a: S{}\n    b: S{}\n}}\n", i + 1, i + 1));
@@ -1185,9 +1187,10 @@ fn structs_held_twice_are_judged_once() {
         text.push_str("fn f(s: S0) {\n    let same = s == s\n    let j = json.encode(s)\n}\n");
         let start = std::time::Instant::now();
         let said: Said = full_in(&small_game(), &text).into_iter().filter(|d| d.0 != code::NOT_DESCRIBED).collect();
-        took.push(start.elapsed());
+        let t = start.elapsed();
         assert_eq!(said, vec![]);
-    }
+        t
+    });
     eprintln!("5: {:?}, 20: {:?}", took[0], took[1]);
     assert!(took[1] < took[0] * 8, "{took:?}");
 }
