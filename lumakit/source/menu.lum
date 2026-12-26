@@ -248,7 +248,7 @@ fn page_slots(n: i32, p: i32) -> list<i32> {
 // The open menu's rows written again, and the game's Back and Quit placed for them (nothing while the pause menu is
 // closed): an entry added, removed or stopped while the menu is open moves them at once.
 fn refresh() {
-    if not pause_open {
+    if not pause_open or covered {
         return
     }
     if let held = pause_menu {
@@ -297,7 +297,12 @@ fn refresh() {
                     shown.push(ids[i])
                 }
                 ui.set_visible(group, true)
-                ui.set_position(bx, row_x[b] / row_scale, row_y[k] / row_scale)
+                if slots.len() == 1 {
+                    // Alone: under the game's buttons, halfway between Quit and Settings.
+                    ui.set_position(bx, 0.0, -86.0 / row_scale)
+                } else {
+                    ui.set_position(bx, row_x[b] / row_scale, row_y[k] / row_scale)
+                }
                 rows.push(ui.MenuRow { pane: bx, enabled: row_on })
                 shown_panes.push(bx)
             } else {
@@ -369,7 +374,60 @@ pub fn close_pause() {
     }
 }
 
+// The rows are put away while the pause menu shows something over its buttons (its yes/no question, a save, Luigi's
+// letter): they would stand over it, and take the highlight.
+var covered: bool = false
+
+fn cover(hide: bool) {
+    if covered == hide {
+        return
+    }
+    covered = hide
+    for sc in screens {
+        if let g = ui.pane(sc, "BackButton") {
+            ui.set_visible(g, not hide)
+        }
+    }
+    if hide {
+        ui.share_rows([])
+    } else {
+        refresh()
+    }
+}
+
+// From the moment such a button is taken: the game plays its press before the question or the letter opens.
+hook before PauseMenu::exeDecided() {
+    if let quit = self.mLowerButton {
+        if quit.mIsSelected {
+            cover(true)
+        }
+    }
+    if let letter = self.mLetterButton {
+        if letter.mIsSelected {
+            cover(true)
+        }
+    }
+}
+
+hook before PauseMenu::exeConfirm() {
+    cover(true)
+}
+
+hook before PauseMenu::exeGameDataSave() {
+    cover(true)
+}
+
+hook before PauseMenu::exeLuigiLetter() {
+    cover(true)
+}
+
+// The menu closing: the game's own buttons go at its start, and it ends (kill) only once its animation has.
+hook before PauseMenu::exeDisappear() {
+    cover(true)
+}
+
 hook before PauseMenu::exeSelecting() {
+    cover(false)
     in_selecting = true
 }
 
@@ -385,6 +443,7 @@ hook after MR::isPressedPause(_) -> pressed {
 
 hook after PauseMenu::appear() {
     pause_open = true
+    covered = false
     pause_menu = ref(self)
     close_wanted = false
     page = 0
